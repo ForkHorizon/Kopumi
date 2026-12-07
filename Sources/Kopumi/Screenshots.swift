@@ -6,14 +6,14 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class Screenshots {
-  let store: Store
+  let capturer: Capturer
   var onChange: () -> Void = {}
   // periphery:ignore - held only to keep the folder watch alive
   private var source: DispatchSourceFileSystemObject?
   private var known: Set<String> = []
   private var folder = ""
 
-  init(store: Store) { self.store = store }
+  init(capturer: Capturer) { self.capturer = capturer }
 
   /// Where ⌘⇧3 saves: the "Save to" folder chosen in ⌘⇧5 → Options, else the Desktop.
   static var folder: String {
@@ -47,19 +47,13 @@ final class Screenshots {
     }
   }
 
+  /// The file is read and stored on the Capturer, not here on the main thread.
   private func add(_ path: String) {
-    guard Prefs.captureScreenshots, !Prefs.isPaused,
-      let data = FileManager.default.contents(atPath: path), data.count < Watcher.maxBlobBytes
-    else { return }
-    let type = UTType(filenameExtension: (path as NSString).pathExtension) ?? .png
-    do {
-      try store.upsert(
-        NewClip(
-          kind: .image, text: nil, sourceApp: "com.apple.screenshot.launcher",
-          contentHash: Watcher.hash("image", data), blobs: [(type.identifier, data)]))
-      try store.prune(maxItems: Prefs.maxItems)
+    guard Prefs.captureScreenshots, !Prefs.isPaused else { return }
+    Task(priority: .userInitiated) {
+      guard let data = await capturer.screenshot(path) else { return }
       onChange()
       if let img = NSImage(data: data) { Toast.show(img) }
-    } catch { print("screenshot:", error) }
+    }
   }
 }

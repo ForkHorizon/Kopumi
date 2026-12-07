@@ -89,7 +89,9 @@ extension Store {
     var dirty = false
     // Another device may not flag what this one does: a secret is stored as one and never pushed.
     var secret = r.text.map(isSensitive) ?? false
-    try run("BEGIN")
+    // Take the write lock now: then busy_timeout waits for the other connection (a plain BEGIN that
+    // reads first fails at once with "database is locked").
+    try run("BEGIN IMMEDIATE")
     do {
       if !r.deleted {
         var twin: (id: String, ts: Int64, secret: Bool)?

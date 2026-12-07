@@ -72,29 +72,34 @@ enum OCR {
 }
 
 /// Slow, async enrichment after capture: OCR for images, an embedding for search by meaning,
-/// and an on-device title for long clips. Secrets are never enriched.
+/// and an on-device title for long clips. Secrets are never enriched. Its DB access goes through
+/// the Capturer (never the main thread's connection), and it waits while the panel is open.
 @MainActor
 final class Enricher {
-  let store: Store
+  /// Set while the ⌘V panel is open: the panel gets the CPU, enrichment waits.
+  static var paused = false
+  let capturer: Capturer
   let embedder: Embedder
   private var running = false
 
-  init(store: Store, embedder: Embedder) {
-    self.store = store
+  init(capturer: Capturer, embedder: Embedder) {
+    self.capturer = capturer
     self.embedder = embedder
   }
 
   func kick() {
     guard !running else { return }  // the running loop re-queries the DB, so it picks up new clips
     running = true
-    Task {
+    Task(priority: .utility) {
       await drain()
       running = false
     }
   }
 
   private func drain() async {
-    while let job = (try? store.nextToEnrich()) ?? nil {
+    while true {
+      while Self.paused { try? await Task.sleep(for: .milliseconds(250)) }
+      guard let job = (try? await capturer.nextToEnrich()) ?? nil else { return }
       do {
         try await enrich(job.clip, image: pictureData(job.blobs))
       } catch {
@@ -106,7 +111,7 @@ final class Enricher {
 
   private func enrich(_ clip: Clip, image: Data?) async throws {
     guard !clip.sensitive else {
-      return try store.saveEnrichment(id: clip.id, title: nil, ocr: nil, embedding: nil)
+      return try await capturer.saveEnrichment(id: clip.id, title: nil, ocr: nil, embedding: nil)
     }
     var title: String?
     var ocr: String?
@@ -121,7 +126,7 @@ final class Enricher {
     if let text = clip.text, needsTitle(clip.kind, text) {
       title = await OnDeviceAI.title(for: text)
     }
-    try store.saveEnrichment(id: clip.id, title: title, ocr: ocr, embedding: embedding)
+    try await capturer.saveEnrichment(id: clip.id, title: title, ocr: ocr, embedding: embedding)
   }
 }
 

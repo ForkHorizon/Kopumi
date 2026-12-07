@@ -134,6 +134,7 @@ struct PanelView: View {
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(spacing: 2) {
+            ForEach(0..<model.pending, id: \.self) { _ in SavingRow() }
             ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, c in
               Row(
                 clip: c, index: i, selected: i == model.selection,

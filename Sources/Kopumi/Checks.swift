@@ -11,6 +11,7 @@ func runChecks() throws {
   checkPasteAndActions()
   checkSearchSyntax()
   checkCapture()
+  try checkCaptureParity()
   checkPrefsAndAppend()
   checkKeyTapOffMain()
   checkAppearance()
@@ -23,6 +24,9 @@ func runChecks() throws {
   try checkSecretFlagAndFTS()
   try checkPairingLinkSecret()
   checkSelectionKept()
+  checkResolveSource()
+  checkAdaptiveInterval()
+  try checkSecretTTLRead()
   print("checks passed")
 }
 

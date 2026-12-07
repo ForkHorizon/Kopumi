@@ -411,7 +411,8 @@ private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) 
       "updatedAt": num(6), "lastUsedAt": num(7), "deviceId": str(8),
     ]
   }
-  if let want = e.live, case let got = try st.recent(limit: 100_000).map(\.id), got != want {
+  if let want = e.live, case let got = try st.recent(limit: 100_000, now: 0).map(\.id), got != want
+  {
     return "live \(got)"
   }
   if let want = e.pending, case let got = try st.pendingSync(limit: 100_000).map(\.id).sorted(),

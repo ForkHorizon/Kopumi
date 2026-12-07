@@ -9,6 +9,12 @@ if CommandLine.arguments.contains("--check") {
   Task {
     do {
       try runChecks()
+      try await checkDoubleCopyMerge()
+      try await checkCaptureOffMain()
+      try await checkCaptureQueue()
+      try await checkEnricherOffMain()
+      try await checkLaunchTime()
+      try await checkTwoConnections()
       try await checkActionCancel()
       try await checkCloud()
       exit(0)
@@ -85,10 +91,15 @@ let deviceId =
   }()
 let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
   .appendingPathComponent("Kopumi")
+/// Two connections to one file: `store` for the main thread (UI reads, sync), the Capturer's for
+/// capture and enrichment writes, off the main thread.
 let store: Store
+let capturer: Capturer
 do {
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-  store = try Store(path: dir.appendingPathComponent("kopumi.sqlite").path, deviceId: deviceId)
+  let path = dir.appendingPathComponent("kopumi.sqlite").path
+  store = try Store(path: path, deviceId: deviceId)
+  capturer = Capturer(store: try Store(path: path, deviceId: deviceId))
 } catch {
   fatalError("Cannot open history database: \(error)")
 }
@@ -115,6 +126,7 @@ final class MenuController: NSObject, NSMenuDelegate {
       note.isEnabled = false
       menu.addItem(.separator())
     }
+    Task(priority: .utility) { await capturer.prune() }  // hard-deletes expired secrets soon
     let clips = (try? store.recent(limit: 10)) ?? []
     if clips.isEmpty {
       menu.addItem(withTitle: "Nothing copied yet", action: nil, keyEquivalent: "").isEnabled =
@@ -181,6 +193,16 @@ let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variable
 statusItem.button?.image = NSImage(
   systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
 statusItem.menu = menuController.menu
+/// Milliseconds since the process started (kernel start time), for the launch log line.
+func msSinceProcessStart() -> Int {
+  var info = kinfo_proc()
+  var size = MemoryLayout<kinfo_proc>.stride
+  var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+  guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return -1 }
+  let t = info.kp_proc.p_starttime
+  return Int(Date().timeIntervalSince1970 * 1000) - (t.tv_sec * 1000 + Int(t.tv_usec) / 1000)
+}
+let statusItemMs = msSinceProcessStart()
 /// Dimmed icon = capture paused. Re-checked every 30 s so a 1-hour pause un-dims by itself.
 @MainActor func refreshStatusIcon() { statusItem.button?.appearsDisabled = Prefs.isPaused }
 menuController.onPauseChange = refreshStatusIcon
@@ -192,9 +214,10 @@ Windows.installEditMenu()
 Windows.applyAppearance()
 
 let embedder = Embedder()
-let enricher = Enricher(store: store, embedder: embedder)
+let enricher = Enricher(capturer: capturer, embedder: embedder)
 let panelController = PanelController(store: store, embedder: embedder)
-let watcher = Watcher(store: store)
+let watcher = Watcher(store: store, capturer: capturer)
+watcher.onPending = { panelController.model.pendingChanged($0) }
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
 sync.onApplied = { records in
@@ -229,7 +252,7 @@ watcher.onChange = {
   sync.kick(.fresh)  // a new local clip skips the backoff (never a block)
 }
 watcher.start()
-let screenshots = Screenshots(store: store)
+let screenshots = Screenshots(capturer: capturer)
 screenshots.onChange = watcher.onChange
 screenshots.start()
 sync.start()
@@ -245,16 +268,27 @@ Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
   }
 }
 enricher.kick()  // backfill anything not enriched yet
-KeyTap.onHold = { panelController.show() }
+Task(priority: .background) {  // the search index is checked later, not at launch
+  try? await Task.sleep(for: .seconds(30))
+  await capturer.checkIndex()
+}
+KeyTap.onHold = {
+  Task(priority: .utility) { await capturer.prune() }  // no prune timer: prune when it opens
+  panelController.show()
+}
 panelController.model.openSettings = {
   panelController.hide()
   menuController.openSettings()
 }
-KeyTap.onCopy = { at, double in watcher.copied(at: at, double: double) }
+KeyTap.onCopy = { app, at, double in watcher.copied(app: app, at: at, double: double) }
 
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.
-if !KeyTap.start() {
+let tapStarted = KeyTap.start()
+print(
+  "launch: status item at \(statusItemMs) ms, KeyTap.start() returned at \(msSinceProcessStart()) ms"
+)
+if !tapStarted {
   Windows.show("onboarding", title: "", chromeless: true, OnboardingView())
   Task {
     while !KeyTap.start() { try? await Task.sleep(for: .seconds(1.5)) }

@@ -85,9 +85,10 @@ struct ReplayQueue<E> {
 /// UI stalls (rendering, search, database), system-wide input must not stall with it.
 /// All tap state below is touched only on that thread; the main thread talks to it via `onTapThread`.
 enum KeyTap {
-  /// Virtual key codes (kVK_ANSI_V, kVK_ANSI_C).
+  /// Virtual key codes (kVK_ANSI_V, kVK_ANSI_C, kVK_ANSI_X).
   static let vKeyCode: CGKeyCode = 9
   static let cKeyCode: CGKeyCode = 8
+  static let xKeyCode: CGKeyCode = 7
   /// Tag on our synthetic events so the tap lets them through untouched.
   static let marker: Int64 = 0x4B4F_5055  // "KOPU"
   /// Apps that read Cmd+V themselves (VMs, remote desktops) — never intercept there.
@@ -96,8 +97,11 @@ enum KeyTap {
     "com.microsoft.rdc.macos",
   ]
   @MainActor static var onHold: () -> Void = {}
-  /// A plain Cmd+C at system uptime `at`; `double` on the second press of a quick pair.
-  @MainActor static var onCopy: (_ at: TimeInterval, _ double: Bool) -> Void = { _, _ in }
+  /// A plain Cmd+C or Cmd+X at system uptime `at` in `app` (frontmost at the key press, not when
+  /// the pasteboard is read); `double` on the second Cmd+C of a quick pair.
+  @MainActor static var onCopy: (_ app: String?, _ at: TimeInterval, _ double: Bool) -> Void = {
+    _, _, _ in
+  }
 
   // Tap-thread state.
   nonisolated(unsafe) private static var port: CFMachPort?
@@ -105,15 +109,21 @@ enum KeyTap {
   nonisolated(unsafe) private static var machine = HoldMachine()
   nonisolated(unsafe) private static var copyTap = DoubleTap()
   nonisolated(unsafe) private static var holdTimer: CFRunLoopTimer?
+  nonisolated(unsafe) private static var holdSpan: OSSignpostIntervalState?
+  /// Whether ⌘ is down, as last seen by the tap.
+  nonisolated(unsafe) private static var cmdDown = false
   nonisolated(unsafe) private static var replay = ReplayQueue<CGEvent>()
   /// Frontmost app, written on the main thread by a workspace notification, read on the tap thread.
   private static let frontmost = Mutex<String?>(nil)
   nonisolated(unsafe) private static var fuse = TapFuse()
   /// Set once macOS keeps timing the tap out: Kopumi stops intercepting so input stays native.
   static let gaveUp = Atomic<Bool>(false)
-  /// Keeps App Nap from throttling the tap thread while Kopumi has no visible windows.
+  /// Keeps App Nap from throttling the hold timer, only while ⌘ is down or the panel is open.
   @MainActor private static var activity: NSObjectProtocol?
+  @MainActor static var cmdHeld = false { didSet { updateActivity() } }
+  @MainActor static var panelOpen = false { didSet { updateActivity() } }
   private static let log = Logger(subsystem: "com.daliys.kopumi", category: "keytap")
+  static let signposter = OSSignposter(subsystem: "com.daliys.kopumi", category: "capture")
 
   /// Creates the tap and its thread. False without Accessibility access (call again later).
   @MainActor
@@ -143,10 +153,21 @@ enum KeyTap {
     thread.name = "Kopumi key tap"
     thread.qualityOfService = .userInteractive
     thread.start()
-    activity = ProcessInfo.processInfo.beginActivity(
-      options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
-      reason: "Global ⌘V key tap must answer every keystroke instantly")
     return true
+  }
+
+  /// Two scopes nest (⌘ held, panel open): the activity runs while either is on. Idempotent
+  /// flags instead of begin/end calls, so a missed ⌘ key-up can't unbalance it for good.
+  @MainActor private static func updateActivity() {
+    let want = cmdHeld || panelOpen
+    if want, activity == nil {
+      activity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiated, .latencyCritical],
+        reason: "⌘ is down or the panel is open: the ⌘V hold timer must fire on time")
+    } else if !want, let a = activity {
+      ProcessInfo.processInfo.endActivity(a)
+      activity = nil
+    }
   }
 
   nonisolated(unsafe) private static var executableWatch: DispatchSourceFileSystemObject?
@@ -192,7 +213,8 @@ enum KeyTap {
       // Key events were missed while disabled (maybe the V key-up), so forget any half-seen
       // ⌘V: otherwise the hold timer could open the panel unasked and keep swallowing V.
       machine.reset()
-      if let holdTimer { CFRunLoopTimerInvalidate(holdTimer) }
+      cancelHoldTimer()
+      setCmdDown(false)  // the ⌘ key-up may have been missed too
       afterCallback { flushReplay() }  // keys typed behind a ⌘V are never lost
       // An untrusted process (permission revoked, bundle replaced) can never answer in time:
       // re-enabling would only stall input again.
@@ -215,12 +237,14 @@ enum KeyTap {
       if replay.hold(copy) { afterCallback { flushReplay() } }  // full: don't wait
       return nil  // goes out after the paste, in order
     }
+    if type == .flagsChanged { setCmdDown(event.flags.contains(.maskCommand)) }
     guard let e = Self.event(type, event) else { return pass }
-    if type == .keyDown, isPlainCmdC(event) {
+    if type == .keyDown, isPlainCmd(cKeyCode, event) || isPlainCmd(xKeyCode, event) {
       let at = ProcessInfo.processInfo.systemUptime
-      let double = copyTap.press(at: at)
-      // observe only: the copy itself always goes through
-      Task { @MainActor in onCopy(at, double) }
+      let app = frontmost.withLock { $0 }
+      let double = isPlainCmd(cKeyCode, event) && copyTap.press(at: at)
+      // observe only: the copy itself always goes through, and nothing here waits on main
+      Task { @MainActor in onCopy(app, at, double) }
     }
     return feed(e, event) ? nil : pass
   }
@@ -229,8 +253,15 @@ enum KeyTap {
     e.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
   }
 
-  private static func isPlainCmdC(_ e: CGEvent) -> Bool {
-    e.getIntegerValueField(.keyboardEventKeycode) == Int64(cKeyCode)
+  /// Tap thread: ⌘ went down or up. Hops to main (FIFO, so down/up stay in order) only on a change.
+  private static func setCmdDown(_ down: Bool) {
+    guard down != cmdDown else { return }
+    cmdDown = down
+    DispatchQueue.main.async { MainActor.assumeIsolated { cmdHeld = down } }
+  }
+
+  private static func isPlainCmd(_ key: CGKeyCode, _ e: CGEvent) -> Bool {
+    e.getIntegerValueField(.keyboardEventKeycode) == Int64(key)
       && modifiers(e) == .maskCommand && e.getIntegerValueField(.keyboardEventAutorepeat) == 0
   }
 
@@ -269,14 +300,27 @@ enum KeyTap {
   }
 
   /// One-shot timer on the tap thread's run loop; a new press replaces a pending one.
+  /// Signposted ("hold"): the interval is the real delay, its end message the lateness.
   private static func startHoldTimer() {
-    if let holdTimer { CFRunLoopTimerInvalidate(holdTimer) }
+    cancelHoldTimer()
     let fire = CFAbsoluteTimeGetCurrent() + Prefs.holdDelaySeconds
+    holdSpan = signposter.beginInterval("hold")
     let timer = CFRunLoopTimerCreateWithHandler(nil, fire, 0, 0, 0) { _ in
+      if let span = holdSpan {
+        let late = Int((CFAbsoluteTimeGetCurrent() - fire) * 1000)
+        signposter.endInterval("hold", span, "fired, late \(late) ms")
+        holdSpan = nil
+      }
       _ = KeyTap.feed(.timerFired)
     }
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
     holdTimer = timer
+  }
+
+  private static func cancelHoldTimer() {
+    if let holdTimer { CFRunLoopTimerInvalidate(holdTimer) }
+    if let span = holdSpan { signposter.endInterval("hold", span, "cancelled") }
+    holdSpan = nil
   }
 
   /// Tap thread only: the paste, then the keys typed behind it, tagged so the tap lets them pass.
