@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// Polls the pasteboard and saves every new copy. Fast and dumb: no AI here.
 @MainActor
 final class Watcher {
-  static let maxBlobBytes = 20_000_000
+  nonisolated static let maxBlobBytes = 20_000_000
   /// Files bigger than this stay a path (the relay takes ~8 MB per file).
   nonisolated static let maxFileSyncBytes = 8_000_000
 
@@ -20,11 +20,17 @@ final class Watcher {
     "com.apple.Passwords", "com.bitwarden.desktop",
   ]
 
+  /// The main thread's connection: reads only. Every write goes through `capturer`.
   let store: Store
+  let capturer: Capturer
   var onChange: () -> Void = {}
+  /// +1 when a copy takes a while to store, -1 once it's stored (the panel's "Saving…" row).
+  var onPending: (Int) -> Void = { _ in }
   private var lastCount = NSPasteboard.general.changeCount
   /// When something was last copied on this Mac (not by Kopumi itself).
   private(set) var lastChangeMs: Int64 = 0
+  /// The newest queued capture: each one waits for the one before, so copies land in order.
+  private var queue: Task<Void, Never>?
 
   /// One stored copy, for the double Cmd+C merge (`storedAt` = system uptime, like key events).
   struct Captured: Equatable {
@@ -37,26 +43,43 @@ final class Watcher {
   /// The last few copies stored, newest last.
   var captures: [Captured] = []
 
-  init(store: Store) { self.store = store }
+  init(store: Store, capturer: Capturer) {
+    self.store = store
+    self.capturer = capturer
+  }
 
   func start() {
     // Something copied while Kopumi wasn't running: keep it, unless it's already in the history.
-    let pb = NSPasteboard.general
-    if !Prefs.isPaused, let clip = Self.capture(pb, sourceApp: nil),
-      (try? store.has(contentHash: clip.contentHash)) == false
-    {
-      try? store.upsert(clip)
-      onChange()
+    if !Prefs.isPaused, let s = Self.snapshot(NSPasteboard.general, sourceApp: nil) {
+      enqueue {
+        if await self.capturer.ingest(s, ifNew: true) != nil { self.onChange() }
+      }
     }
     // The run loop retains scheduled timers, so they need no stored reference.
     Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
     }
     Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { try? self?.store.prune(maxItems: Prefs.maxItems) }
+      MainActor.assumeIsolated {
+        guard let capturer = self?.capturer else { return }
+        Task(priority: .utility) { await capturer.prune() }
+      }
     }
   }
 
+  /// Runs `work` after every capture queued before it.
+  @discardableResult
+  private func enqueue(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    let previous = queue
+    let task = Task(priority: .userInitiated) {
+      await previous?.value
+      await work()
+    }
+    queue = task
+    return task
+  }
+
+  /// Main thread: only notices the copy and snapshots the pasteboard; the Capturer does the rest.
   private func tick() {
     let pb = NSPasteboard.general
     guard pb.changeCount != lastCount else { return }
@@ -64,23 +87,43 @@ final class Watcher {
     // Any copy here (stored or not), so a phone clip arriving later never replaces it.
     if pb.changeCount != Paster.lastWrite { lastChangeMs = nowMs() }
     guard !Prefs.isPaused, pb.changeCount != Paster.lastWrite,  // our own paste-from-history
-      let clip = Self.capture(
+      let snap = Self.snapshot(
         pb, sourceApp: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     else { return }
-    do {
-      let id = try store.upsert(clip)
-      captures =
-        (captures + [
-          Captured(
-            changeCount: pb.changeCount, id: id, storedAt: ProcessInfo.processInfo.systemUptime,
-            sourceApp: clip.sourceApp, sensitive: clip.sensitive)
-        ]).suffix(4)
-      try store.prune(maxItems: Prefs.maxItems)
-      onChange()
-      if clip.kind == .image, let img = pictureData(clip.blobs).flatMap({ NSImage(data: $0) }) {
-        Toast.show(img)  // screenshots to the clipboard get no other feedback
-      }
-    } catch { print("store:", error) }
+    ingest(snap)
+  }
+
+  /// Queues one snapshot behind every capture before it.
+  func ingest(_ snap: PasteSnapshot) {
+    let at = ProcessInfo.processInfo.systemUptime
+    enqueue { await self.store(snap, at: at) }
+  }
+
+  /// Waits until every queued capture is stored.
+  func settled() async { await queue?.value }
+
+  private func store(_ snap: PasteSnapshot, at: TimeInterval) async {
+    // A slow copy (megabytes of text, a big image) shows a blurred "Saving…" row meanwhile.
+    let slow = Task {
+      try? await Task.sleep(for: .milliseconds(50))
+      guard !Task.isCancelled else { return false }
+      onPending(1)
+      return true
+    }
+    let saved = await capturer.ingest(snap)
+    slow.cancel()
+    if await slow.value { onPending(-1) }
+    guard let (id, clip) = saved else { return }
+    captures =
+      (captures + [
+        Captured(
+          changeCount: snap.changeCount, id: id, storedAt: at, sourceApp: clip.sourceApp,
+          sensitive: clip.sensitive)
+      ]).suffix(4)
+    onChange()
+    if clip.kind == .image, let img = pictureData(clip.blobs).flatMap({ NSImage(data: $0) }) {
+      Toast.show(img)  // screenshots to the clipboard get no other feedback
+    }
   }
 
   /// A plain Cmd+C at `pressAt` (system uptime): store the copy as soon as it lands (apps take
@@ -89,10 +132,11 @@ final class Watcher {
     Task {
       for _ in 0..<10 {  // every 40 ms, up to 400 ms
         tick()
+        await queue?.value  // until what tick() saw is stored
         if let last = captures.last, last.storedAt >= pressAt { break }
         try? await Task.sleep(for: .milliseconds(40))
       }
-      if double { mergeLatest(pressAt: pressAt) }
+      if double { await mergeLatest(pressAt: pressAt) }
     }
   }
 
@@ -114,26 +158,28 @@ final class Watcher {
 
   /// Double Cmd+C: append the text just copied to the clip copied right before it, and put the
   /// result on the pasteboard so the next paste gives both. Does nothing at all when unsure.
-  func mergeLatest(pressAt: TimeInterval, pb: NSPasteboard = .general) {
-    guard let pair = Self.doubleCopyPair(captures, pressAt: pressAt, changeCount: pb.changeCount),
-      let clips = try? store.clips(ids: [pair.previous, pair.new]), clips.count == 2,
-      let merged = Self.appended(clips[0], to: clips[1]), let text = merged.text,
-      !isSensitive(text)
-    else { return }
-    do {
-      try store.upsert(merged)
+  /// Queued behind every capture before it, so it sees both copies stored.
+  func mergeLatest(pressAt: TimeInterval, pb: NSPasteboard = .general) async {
+    await enqueue {
+      let count = pb.changeCount
+      guard let pair = Self.doubleCopyPair(self.captures, pressAt: pressAt, changeCount: count),
+        let clips = try? self.store.clips(ids: [pair.previous, pair.new]), clips.count == 2,
+        let text = await self.capturer.merge(clips[0], into: clips[1]),
+        // Something copied during the save wins: the merge then stays in history only.
+        pb.changeCount == count
+      else { return }
       pb.clearContents()
       pb.setString(text, forType: .string)
       Paster.lastWrite = pb.changeCount
       Paster.lastUseMs = nowMs()
-      lastCount = pb.changeCount
-      onChange()
-    } catch { print("append:", error) }
+      self.lastCount = pb.changeCount
+      self.onChange()
+    }.value
   }
 
   /// `previous` + newline + `new`; nil for secrets, pinned clips, images, files, or a repeat of
   /// the same text.
-  static func appended(_ previous: Clip, to new: Clip) -> NewClip? {
+  nonisolated static func appended(_ previous: Clip, to new: Clip) -> NewClip? {
     let nonText: Set<ClipKind> = [.image, .files]
     guard !previous.sensitive, !new.sensitive, !previous.pinned, !new.pinned,
       !nonText.contains(previous.kind),
@@ -145,28 +191,71 @@ final class Watcher {
       contentHash: hash("text", Data(text.utf8)), derivedFrom: previous.id)
   }
 
-  /// Pasteboard → NewClip, or nil if it must not be stored.
+  /// Pasteboard → NewClip, or nil if it must not be stored. Same as the app's two-step capture.
   static func capture(_ pb: NSPasteboard, sourceApp: String?) -> NewClip? {
+    snapshot(pb, sourceApp: sourceApp).flatMap(build)
+  }
+
+  /// The main-thread half of a capture: only the cheap checks and the raw pasteboard bytes.
+  /// No hashing, no regexes, no file contents (those run in `build`, on the Capturer).
+  static func snapshot(_ pb: NSPasteboard, sourceApp: String?) -> PasteSnapshot? {
     guard let types = pb.types, skipTypes.isDisjoint(with: types) else { return nil }
     if let app = sourceApp, ignoredApps.contains(app) || Prefs.ignoredApps.contains(app) {
       return nil
     }
-
+    func snap(_ p: PasteSnapshot.Payload) -> PasteSnapshot {
+      PasteSnapshot(
+        changeCount: pb.changeCount, sourceApp: sourceApp,
+        payload: p)
+    }
     if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
       as? [URL],
       !urls.isEmpty
     {
-      // One image file (Finder, screenshot thumbnails): keep it as an image so it pastes as a
-      // picture anywhere and syncs to the phone; the file URL still pastes the file in Finder.
-      // Size first: never read a huge file (a 6 GB video) into memory on the main thread (QA #19).
+      // Size first: never read a huge file (a 6 GB video) into memory (QA #19). A stat, no read.
       let info =
         urls.count == 1
         ? try? urls[0].resourceValues(forKeys: [
           .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
         ])
         : nil
-      let size = info?.fileSize ?? .max
-      if urls.count == 1, info?.isRegularFile == true, size < maxBlobBytes,
+      return snap(
+        .files(
+          urls,
+          single: info.map {
+            .init(
+              isRegular: $0.isRegularFile == true, size: $0.fileSize ?? .max,
+              mtime: $0.contentModificationDate?.timeIntervalSince1970 ?? 0)
+          }))
+    }
+    // Whitespace only: nothing to keep.
+    if let text = pb.string(forType: .string),
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      // Read even for a secret (not known yet); `build` drops them then.
+      let rich: [Blob] = [NSPasteboard.PasteboardType.rtf, .html].compactMap { t in
+        pb.data(forType: t).flatMap { $0.count < maxBlobBytes ? (t.rawValue, $0) : nil }
+      }
+      return snap(.text(text, rich: rich))
+    }
+    for t in [NSPasteboard.PasteboardType.png, .tiff] {
+      if let img = pb.data(forType: t), img.count < maxBlobBytes {
+        return snap(.image(uti: t.rawValue, data: img))
+      }
+    }
+    return nil
+  }
+
+  /// The heavy half of a capture: hashing, secret regexes, classification, file contents.
+  /// No pasteboard, no main actor: runs on the Capturer.
+  nonisolated static func build(_ s: PasteSnapshot) -> NewClip? {
+    let sourceApp = s.sourceApp
+    switch s.payload {
+    case .files(let urls, let single):
+      let size = single?.size ?? .max
+      // One image file (Finder, screenshot thumbnails): keep it as an image so it pastes as a
+      // picture anywhere and syncs to the phone; the file URL still pastes the file in Finder.
+      if urls.count == 1, single?.isRegular == true, size < maxBlobBytes,
         let type = UTType(filenameExtension: urls[0].pathExtension),
         type.conforms(to: .image), let img = try? Data(contentsOf: urls[0], options: .mappedIfSafe)
       {
@@ -184,7 +273,7 @@ final class Watcher {
       var meta = ["count": "\(urls.count)"]
       var blobs: [Blob] = []
       var stamp = ""
-      if urls.count == 1, info?.isRegularFile == true, size <= maxFileSyncBytes,
+      if urls.count == 1, single?.isRegular == true, size <= maxFileSyncBytes,
         let data = try? Data(contentsOf: urls[0])
       {
         meta["file"] = urls[0].lastPathComponent
@@ -195,41 +284,45 @@ final class Watcher {
           )
         ]
         // The same path with new contents is a new clip, so the phone gets the new file (QA #18).
-        stamp = "\n\(size)\n\(info?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        stamp = "\n\(size)\n\(single?.mtime ?? 0)"
       }
       return NewClip(
         kind: .files, text: paths, sourceApp: sourceApp, meta: meta,
         contentHash: hash("files", Data((paths + stamp).utf8)), blobs: blobs)
-    }
-    // Whitespace only: nothing to keep.
-    if let text = pb.string(forType: .string),
-      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    {
+    case .text(let text, let rich):
       let secret = isSensitive(text)
       let c = classify(text, sourceApp: sourceApp)
-      let rich: [Blob] =
-        secret
-        ? []
-        : [NSPasteboard.PasteboardType.rtf, .html].compactMap { t in
-          pb.data(forType: t).flatMap { $0.count < maxBlobBytes ? (t.rawValue, $0) : nil }
-        }
       return NewClip(
         kind: c.kind, text: text, sourceApp: sourceApp, meta: c.meta,
-        contentHash: hash("text", Data(text.utf8)), sensitive: secret, blobs: rich)
+        contentHash: hash("text", Data(text.utf8)), sensitive: secret, blobs: secret ? [] : rich)
+    case .image(let uti, let img):
+      return NewClip(
+        kind: .image, text: nil, sourceApp: sourceApp, contentHash: hash("image", img),
+        blobs: [(uti, img)])
     }
-    for t in [NSPasteboard.PasteboardType.png, .tiff] {
-      if let img = pb.data(forType: t), img.count < maxBlobBytes {
-        return NewClip(
-          kind: .image, text: nil, sourceApp: sourceApp,
-          contentHash: hash("image", img), blobs: [(t.rawValue, img)])
-      }
-    }
-    return nil
   }
 
-  static func hash(_ prefix: String, _ data: Data) -> String {
+  nonisolated static func hash(_ prefix: String, _ data: Data) -> String {
     prefix + ":" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
+}
+
+/// The raw pasteboard contents of one copy, taken on the main thread and built into a clip later.
+struct PasteSnapshot: Sendable {
+  struct FileInfo: Sendable {
+    var isRegular: Bool
+    var size: Int
+    var mtime: Double
+  }
+  enum Payload: Sendable {
+    case text(String, rich: [Blob])  // + rtf/html
+    case image(uti: String, data: Data)
+    /// `single` = stat of the one file (nil for several files or when stat failed).
+    case files([URL], single: FileInfo?)
+  }
+  var changeCount: Int
+  var sourceApp: String?
+  var payload: Payload
 }
 
 /// Puts a clip back on the pasteboard and pastes it into the frontmost app.

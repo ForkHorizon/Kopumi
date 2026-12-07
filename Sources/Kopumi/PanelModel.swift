@@ -9,6 +9,8 @@ final class PanelModel: ObservableObject {
   @Published var query = "" { didSet { if query != oldValue { refresh() } } }
   @Published private(set) var clips: [Clip] = []
   @Published var selection = 0 { didSet { if selection != oldValue { resetAction() } } }
+  /// Copies still being stored: one blurred row each, never any text (it may be a secret).
+  @Published private(set) var pending = 0
   @Published private(set) var shown = 0  // bumps on every show → refocus search field
   @Published var focus = Focus.clips
   @Published var actionSelection = 0
@@ -62,6 +64,13 @@ final class PanelModel: ObservableObject {
     try? store.setPinned(id: c.id, !c.pinned)
     Sync.shared?.kick()
     refresh()
+  }
+
+  /// A slow copy started (+1) or got stored (-1). The stored clip replaces its placeholder, unless
+  /// the user is in the middle of an action.
+  func pendingChanged(_ delta: Int) {
+    pending = max(0, pending + delta)
+    if delta < 0, focus == .clips, running == nil, result == nil, consent == nil { refresh() }
   }
 
   /// Keyword hits show instantly; meaning-based hits merge in a moment later.

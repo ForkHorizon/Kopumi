@@ -55,9 +55,18 @@ func checkDoubleCopyGuard() throws {
     Watcher.doubleCopyPair([first, second], pressAt: t, changeCount: 3) == nil,
     "pasteboard moved on")
   precondition(Watcher.doubleCopyPair([second], pressAt: t, changeCount: 2) == nil, "one copy")
+}
 
-  try withTempStore { store in
-    let w = Watcher(store: store)
+/// T00 H1, store side: the merge itself, written through the Capturer (T02).
+@MainActor
+func checkDoubleCopyMerge() async throws {
+  typealias C = Watcher.Captured
+  let t: TimeInterval = 1000
+  func cap(_ n: Int, _ id: String, _ at: TimeInterval) -> C {
+    C(changeCount: n, id: id, storedAt: at, sourceApp: "app", sensitive: false)
+  }
+  try await withTempStores { store, capturer in
+    let w = Watcher(store: store, capturer: capturer)
     let pb = NSPasteboard(name: .init("kopumi-check-double"))
     defer { pb.releaseGlobally() }
     let pinned = try store.upsert(textClip("pinned note"), now: 1)
@@ -68,18 +77,18 @@ func checkDoubleCopyGuard() throws {
     let n = pb.changeCount
     // Second press stored nothing: the newest capture is from before it.
     w.captures = [cap(n - 1, pinned, t - 5), cap(n, a, t - 0.3)]
-    w.mergeLatest(pressAt: t, pb: pb)
+    await w.mergeLatest(pressAt: t, pb: pb)
     expect(try store.recent(limit: 9).count == 2, "store untouched")
     precondition(
       pb.changeCount == n && pb.string(forType: .string) == "untouched", "pasteboard untouched")
     // Copying the pinned text again: a pinned clip is never merged.
     w.captures = [cap(n - 1, a, t - 0.3), cap(n, pinned, t + 0.1)]
-    w.mergeLatest(pressAt: t, pb: pb)
+    await w.mergeLatest(pressAt: t, pb: pb)
     expect(try store.recent(limit: 9).count == 2 && pb.changeCount == n, "pinned never merged")
     // Two fresh copies from the same app, a pinned clip in the store: the two copies merge.
     let b = try store.upsert(textClip("newer copy"), now: 4)
     w.captures = [cap(n - 1, a, t - 0.3), cap(n, b, t + 0.1)]
-    w.mergeLatest(pressAt: t, pb: pb)
+    await w.mergeLatest(pressAt: t, pb: pb)
     precondition(
       pb.string(forType: .string) == "older copy\nnewer copy",
       "merged: \(pb.string(forType: .string) ?? "nil")")
@@ -88,7 +97,7 @@ func checkDoubleCopyGuard() throws {
 }
 
 /// T00 H4: once a secret, always a secret; secrets stay out of the index and out of sync, also
-/// after a relaunch (the launch reindex).
+/// after a relaunch (no reindex at launch since T02: the triggers alone keep the index honest).
 @MainActor
 func checkSecretFlagAndFTS() throws {
   let path = NSTemporaryDirectory() + "kopumi-secret-\(UUID()).sqlite"
@@ -140,7 +149,7 @@ func checkSecretFlagAndFTS() throws {
   try s.prune(maxItems: 100, now: 6 + Store.sensitiveTTL + 1)
   try integrity(s)
   store = nil
-  let reopened = try Store(path: path, deviceId: "mac")  // the launch reindex
+  let reopened = try Store(path: path, deviceId: "mac")  // a relaunch
   expect(try hits(reopened) == 0, "secret not indexed after reopening")
   expect(try reopened.search("plain", limit: 9).count == 1, "plain text indexed after reopening")
   try integrity(reopened)
@@ -235,4 +244,4 @@ func checkActionCancel() async throws {
 }
 
 /// precondition for conditions that call throwing code (its autoclosure can't throw).
-private func expect(_ ok: Bool, _ message: String) { precondition(ok, message) }
+func expect(_ ok: Bool, _ message: String) { precondition(ok, message) }
