@@ -205,7 +205,7 @@ final class Watcher {
     }
     func snap(_ p: PasteSnapshot.Payload) -> PasteSnapshot {
       PasteSnapshot(
-        changeCount: pb.changeCount, sourceApp: sourceApp, types: types.map(\.rawValue),
+        changeCount: pb.changeCount, sourceApp: sourceApp,
         payload: p)
     }
     if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
@@ -322,7 +322,6 @@ struct PasteSnapshot: Sendable {
   }
   var changeCount: Int
   var sourceApp: String?
-  var types: [String]
   var payload: Payload
 }
 

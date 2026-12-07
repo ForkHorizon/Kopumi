@@ -164,7 +164,7 @@ func checkCaptureOffMain() async throws {
     // Image bytes and a single file go the same way.
     let img = Data(repeating: 7, count: 10_000_000)
     let image = await capturer.ingest(
-      PasteSnapshot(changeCount: 1, sourceApp: nil, types: [], payload: .image(uti: "x", data: img))
+      PasteSnapshot(changeCount: 1, sourceApp: nil, payload: .image(uti: "x", data: img))
     )
     expect(try store.blobs(id: image!.id).first?.data.count == img.count, "image row")
   }
