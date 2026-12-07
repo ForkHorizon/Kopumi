@@ -1,0 +1,21 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  mac:
+    # Our own runner (CI Scope policy: no GitHub-hosted runners). --check needs macOS 26 and a GUI
+    # session (named pasteboards, AppKit). It never runs --check-ai or --check-sync: no models, no relay.
+    runs-on: [self-hosted, macOS, ARM64, ci-scope]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vectors are reproducible
+        run: node protocol/gen-vectors.mjs && node protocol/gen-fuzz.mjs && git diff --exit-code protocol/ && test -z "$(git status --porcelain protocol/)"
+      - run: node protocol/check-hash.mjs
+      - run: swift build
+      - run: .build/debug/Kopumi --check

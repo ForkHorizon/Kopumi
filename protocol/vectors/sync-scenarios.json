@@ -1,0 +1,964 @@
+[
+  {
+    "name": "LWW tie broken by deviceId",
+    "devices": [
+      "dev-b"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "tie",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:6f595eba3f46ceaa9fd0b0a93cb363cad6c66fedd2699850115c8d85d9e5b852"
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-0",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "tie loses",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:58d54a78ced4f6767683720bf14d1d760e89557f4b0c613123581726ae043cd3"
+        },
+        "now": 12,
+        "expectChanged": false
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-c",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "tie wins",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:aec7281b3f1643baa8743ebf456d92fb580f159cb9d55f09abf4012a1bb1d5a5"
+        },
+        "now": 13,
+        "expectChanged": true
+      }
+    ],
+    "expect": {
+      "dev-b": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "text": "tie wins",
+            "deviceId": "dev-c",
+            "updatedAt": 10
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "tombstone beats older edit",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "hello",
+        "now": 10
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 20,
+          "updatedAt": 20,
+          "lastUsedAt": 20,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": null,
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": true,
+          "contentHash": "deleted:01936c2e-0000-7000-8000-000000000001"
+        },
+        "now": 21,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 15,
+          "updatedAt": 15,
+          "lastUsedAt": 15,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "hello",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        },
+        "now": 22,
+        "expectChanged": false
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "text": null
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "edit newer than tombstone wins",
+    "behavior": "current",
+    "note": "T10 (M6) changes this rule",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "hello",
+        "now": 10
+      },
+      {
+        "op": "delete",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 30,
+          "updatedAt": 30,
+          "lastUsedAt": 30,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "hello",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        },
+        "now": 31,
+        "expectChanged": true
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": false,
+            "text": "hello",
+            "updatedAt": 30
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "delete wins over a newer edit",
+    "pending": "T10",
+    "note": "intended after M6; T10 settles the exact rule and un-pends this",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "hello",
+        "now": 10
+      },
+      {
+        "op": "delete",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 30,
+          "updatedAt": 30,
+          "lastUsedAt": 30,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "hello",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        },
+        "now": 31,
+        "expectChanged": false
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "pinned survives prune",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "one",
+        "now": 10
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "two",
+        "now": 20
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000003",
+        "text": "three",
+        "now": 30
+      },
+      {
+        "op": "setPinned",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": true,
+        "now": 31
+      },
+      {
+        "op": "prune",
+        "maxItems": 1,
+        "now": 40
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000003"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "pinned": true,
+            "deleted": false
+          },
+          "01936c2e-0000-7000-8000-000000000002": {
+            "deleted": true
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "prune keeps blobs of live image and files clips (QA #3)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "image": "old picture",
+        "now": 10
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "image": "new picture",
+        "now": 20
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000003",
+          "createdAt": 30,
+          "updatedAt": 30,
+          "lastUsedAt": 30,
+          "deviceId": "dev-b",
+          "kind": "files",
+          "sourceApp": null,
+          "text": "/Users/me/a.txt",
+          "title": null,
+          "meta": "{\"file\":\"a.txt\"}",
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "files:511556116842f1dafb7aa6d8fda36de0799701093b0eb748935c009913700654"
+        },
+        "now": 31,
+        "expectChanged": true
+      },
+      {
+        "op": "saveBlob",
+        "id": "01936c2e-0000-7000-8000-000000000003",
+        "data": "file contents",
+        "name": "a.txt"
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000004",
+        "text": "some text",
+        "now": 40
+      },
+      {
+        "op": "prune",
+        "maxItems": 3,
+        "now": 50
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000004",
+          "01936c2e-0000-7000-8000-000000000003",
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true
+          }
+        },
+        "blobs": [
+          "01936c2e-0000-7000-8000-000000000002",
+          "01936c2e-0000-7000-8000-000000000003"
+        ]
+      }
+    }
+  },
+  {
+    "name": "prune tombstones are local only and never pending (REVIEW #1)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "first",
+        "now": 10
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "second",
+        "now": 20
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "prune",
+        "maxItems": 1,
+        "now": 30
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": []
+      },
+      {
+        "op": "delete",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 40
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 41
+      },
+      {
+        "op": "setPinned",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": true,
+        "now": 42
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": []
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "pinned": false,
+            "updatedAt": 30
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "markAllDirty skips tombstones",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000003",
+        "text": "pruned",
+        "now": 5
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "kept",
+        "now": 10
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "deleted",
+        "now": 20
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002",
+          "01936c2e-0000-7000-8000-000000000003"
+        ]
+      },
+      {
+        "op": "delete",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "now": 30
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "prune",
+        "maxItems": 1,
+        "now": 40
+      },
+      {
+        "op": "markAllDirty"
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "secrets are never pending",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "AKIAIOSFODNN7EXAMPLE",
+        "now": 10
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "plain",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 30
+      },
+      {
+        "op": "setPinned",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": true,
+        "now": 31
+      },
+      {
+        "op": "markAllDirty"
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "delete",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 40
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "sensitive": true
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      }
+    }
+  },
+  {
+    "name": "a remote secret is stored sensitive (T00 H4)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:47f4ebdc7b354eda0cc065d709ffc86a0aeecf5196944bd21e124114438cdcaf"
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": []
+      },
+      {
+        "op": "delete",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 30
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "sensitive": true
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "same content on both devices keeps the smaller id",
+    "devices": [
+      "dev-a",
+      "dev-b"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "same",
+        "now": 10,
+        "on": "dev-a"
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "same",
+        "now": 20,
+        "on": "dev-b"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 30,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 40,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 50,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 60,
+        "expectApplied": []
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000002": {
+            "deleted": true,
+            "updatedAt": 40
+          }
+        },
+        "pending": []
+      },
+      "dev-b": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000002": {
+            "deleted": true,
+            "updatedAt": 40
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "unknown v, kind and fields are stored as is",
+    "behavior": "current",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
+          "kind": "video",
+          "sourceApp": null,
+          "text": "from a newer app",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:94fdd56f628543d8841ee4f8628353ec708f295224c840e4a5de3bea209dbeda",
+          "future": {
+            "x": 1
+          }
+        },
+        "now": 11,
+        "expectChanged": true
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "text": "from a newer app",
+            "kind": "video"
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "a far-future record sticks",
+    "behavior": "current",
+    "note": "the clock-skew cap is T10",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "skewed",
+        "now": 10
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 9999999999999,
+          "lastUsedAt": 9999999999999,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "skewed",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:44f2f920aee5d31fe422d296b9089a9c1a8a47c7a897f4ecabd97195e2b74b3a"
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 9999999999999,
+          "lastUsedAt": 9999999999999,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "skewed",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:44f2f920aee5d31fe422d296b9089a9c1a8a47c7a897f4ecabd97195e2b74b3a"
+        },
+        "now": 30,
+        "expectChanged": true
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "updatedAt": 9999999999999,
+            "lastUsedAt": 9999999999999
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "expired recent image is a synced tombstone",
+    "platforms": [
+      "android"
+    ],
+    "note": "Android only: the Mac has no recent-image expiry",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "image": "screenshot",
+        "expiresAt": 15,
+        "now": 10
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "prune",
+        "maxItems": 500,
+        "now": 20
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  }
+]
