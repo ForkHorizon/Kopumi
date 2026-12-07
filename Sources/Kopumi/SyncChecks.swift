@@ -262,7 +262,10 @@ private func checkPackVectors() throws {
 
 /// One step or expectation value in protocol/vectors/sync-*.json (format in SYNC.md).
 private enum JSONValue: Decodable, Equatable, CustomStringConvertible {
-  case bool(Bool), num(Int64), str(String), null
+  case bool(Bool)
+  case num(Int64)
+  case str(String)
+  case null
   init(from d: Decoder) throws {
     let c = try d.singleValueContainer()
     if c.decodeNil() {
@@ -418,7 +421,9 @@ private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) 
   }
   if let want = e.blobs {
     var got: [String] = []
-    try st.run("SELECT DISTINCT clipId FROM blobs ORDER BY clipId") { got.append(st.text($0, 0) ?? "") }
+    try st.run("SELECT DISTINCT clipId FROM blobs ORDER BY clipId") {
+      got.append(st.text($0, 0) ?? "")
+    }
     if got != want { return "blobs \(got)" }
   }
   let wantRows = e.rows ?? [:]

@@ -309,7 +309,8 @@ final class Store {
 
   func touch(id: String, now: Int64 = nowMs()) throws {
     try run(
-      "UPDATE clips SET lastUsedAt=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0", [now, now, id])
+      "UPDATE clips SET lastUsedAt=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0",
+      [now, now, id])
   }
 
   // MARK: - Enrichment
