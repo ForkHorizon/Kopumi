@@ -9,7 +9,7 @@ struct HoldMachine {
     case vDown(cmdOnly: Bool, isRepeat: Bool)
     case vUp, cmdReleased, otherKeyDown, timerFired
   }
-  enum Effect: Equatable { case none, startTimer, pasteNative, openPanel }
+  enum Effect: Equatable { case none, startTimer, pasteNative, pasteNativeThenReplay, openPanel }
   enum State { case idle, pending, holding }
 
   private(set) var state = State.idle
@@ -29,10 +29,13 @@ struct HoldMachine {
     case (.pending, .vUp):
       state = .idle
       return (true, .pasteNative)
-    // ponytail: the other key reaches the app before our synthetic paste; rare, fix if anyone notices.
-    case (.pending, .cmdReleased), (.pending, .otherKeyDown):
+    case (.pending, .cmdReleased):
       state = .idle
       return (false, .pasteNative)
+    // ⌘V then a quick ⏎: the key waits and goes out after the paste, so Slack never sends first.
+    case (.pending, .otherKeyDown):
+      state = .idle
+      return (true, .pasteNativeThenReplay)
     case (.pending, .timerFired):
       state = .holding
       return (false, .openPanel)
@@ -44,6 +47,34 @@ struct HoldMachine {
     case (.holding, _):
       return (false, .none)
     }
+  }
+}
+
+/// Keys typed while a ⌘V was being decided: they go out after the paste, in the order typed.
+/// Pure (generic) so the order is checked; the tap keeps one of CGEvents on its own thread.
+struct ReplayQueue<E> {
+  enum Step {
+    case paste
+    case replay(E)
+  }
+  static var limit: Int { 8 }
+  private(set) var events: [E] = []
+  /// A paste is due, and keys wait behind it.
+  var armed: Bool { !events.isEmpty }
+
+  /// The key that ended the ⌘V decision.
+  mutating func arm(_ first: E) { events = [first] }
+
+  /// A key arriving before the replay ran. True = full: replay now.
+  mutating func hold(_ e: E) -> Bool {
+    events.append(e)
+    return events.count >= Self.limit
+  }
+
+  /// Paste first, then every waiting key in arrival order; empties the queue.
+  mutating func flush() -> [Step] {
+    defer { events = [] }
+    return events.isEmpty ? [] : [.paste] + events.map { .replay($0) }
   }
 }
 
@@ -65,7 +96,8 @@ enum KeyTap {
     "com.microsoft.rdc.macos",
   ]
   @MainActor static var onHold: () -> Void = {}
-  @MainActor static var onDoubleCopy: () -> Void = {}
+  /// A plain Cmd+C at system uptime `at`; `double` on the second press of a quick pair.
+  @MainActor static var onCopy: (_ at: TimeInterval, _ double: Bool) -> Void = { _, _ in }
 
   // Tap-thread state.
   nonisolated(unsafe) private static var port: CFMachPort?
@@ -73,6 +105,7 @@ enum KeyTap {
   nonisolated(unsafe) private static var machine = HoldMachine()
   nonisolated(unsafe) private static var copyTap = DoubleTap()
   nonisolated(unsafe) private static var holdTimer: CFRunLoopTimer?
+  nonisolated(unsafe) private static var replay = ReplayQueue<CGEvent>()
   /// Frontmost app, written on the main thread by a workspace notification, read on the tap thread.
   private static let frontmost = Mutex<String?>(nil)
   nonisolated(unsafe) private static var fuse = TapFuse()
@@ -160,6 +193,7 @@ enum KeyTap {
       // ⌘V: otherwise the hold timer could open the panel unasked and keep swallowing V.
       machine.reset()
       if let holdTimer { CFRunLoopTimerInvalidate(holdTimer) }
+      afterCallback { flushReplay() }  // keys typed behind a ⌘V are never lost
       // An untrusted process (permission revoked, bundle replaced) can never answer in time:
       // re-enabling would only stall input again.
       if type == .tapDisabledByTimeout,
@@ -176,14 +210,19 @@ enum KeyTap {
       if let port { CGEvent.tapEnable(tap: port, enable: true) }
       return pass
     }
-    guard event.getIntegerValueField(.eventSourceUserData) != marker,
-      let e = Self.event(type, event)
-    else { return pass }
-    if type == .keyDown, isPlainCmdC(event), copyTap.press(at: ProcessInfo.processInfo.systemUptime)
-    {
-      Task { @MainActor in onDoubleCopy() }  // observe only: the copy itself always goes through
+    guard event.getIntegerValueField(.eventSourceUserData) != marker else { return pass }
+    if replay.armed, type == .keyDown || type == .keyUp, let copy = event.copy() {
+      if replay.hold(copy) { afterCallback { flushReplay() } }  // full: don't wait
+      return nil  // goes out after the paste, in order
     }
-    return feed(e) ? nil : pass
+    guard let e = Self.event(type, event) else { return pass }
+    if type == .keyDown, isPlainCmdC(event) {
+      let at = ProcessInfo.processInfo.systemUptime
+      let double = copyTap.press(at: at)
+      // observe only: the copy itself always goes through
+      Task { @MainActor in onCopy(at, double) }
+    }
+    return feed(e, event) ? nil : pass
   }
 
   private static func modifiers(_ e: CGEvent) -> CGEventFlags {
@@ -210,7 +249,7 @@ enum KeyTap {
   }
 
   /// Tap thread only. Returns whether to swallow the event.
-  private static func feed(_ e: HoldMachine.Event) -> Bool {
+  private static func feed(_ e: HoldMachine.Event, _ event: CGEvent? = nil) -> Bool {
     if machine.state == .idle, case .vDown = e,
       let app = frontmost.withLock({ $0 }), passthroughApps.contains(app)
     {
@@ -221,6 +260,9 @@ enum KeyTap {
     case .none: break
     case .startTimer: startHoldTimer()
     case .pasteNative: afterCallback { postCmdV() }  // never post while macOS waits on us
+    case .pasteNativeThenReplay:
+      if let copy = event?.copy() { replay.arm(copy) }
+      afterCallback { replay.armed ? flushReplay() : postCmdV() }
     case .openPanel: Task { @MainActor in onHold() }
     }
     return swallow
@@ -235,6 +277,19 @@ enum KeyTap {
     }
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
     holdTimer = timer
+  }
+
+  /// Tap thread only: the paste, then the keys typed behind it, tagged so the tap lets them pass.
+  /// Copies keep their original flags (⌘ neither added nor stripped).
+  private static func flushReplay() {
+    for step in replay.flush() {
+      switch step {
+      case .paste: postCmdV()
+      case .replay(let e):
+        e.setIntegerValueField(.eventSourceUserData, value: marker)
+        e.post(tap: .cgSessionEventTap)
+      }
+    }
   }
 
   /// Called when the panel closes, so a lost V key-up can never leave Cmd+V stuck.

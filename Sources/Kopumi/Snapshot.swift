@@ -25,6 +25,13 @@ func snapshotPanel(to dir: String) throws {
       "hi team, i think we shoud move the launch to friday so design has time to finish the onboarding screens",
       "com.tinyspeck.slackmacgap"
     ),
+    // A copied image file (Finder): the preview shows the picture, not the path.
+    (
+      .files,
+      URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appending(path: "../../Resources/AppIcon.icns").standardized.path,
+      "com.apple.finder"
+    ),
   ]
   for (i, s) in samples.enumerated() {
     try store.upsert(
@@ -33,13 +40,16 @@ func snapshotPanel(to dir: String) throws {
   }
   let model = PanelModel(store: store, embedder: Embedder())
   model.reset()
-  try render(PanelView(model: model), "\(dir)/panel-light.png", .aqua)
-  try render(PanelView(model: model), "\(dir)/panel-dark.png", .darkAqua)
+  try render(panel(model), "\(dir)/panel-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-dark.png", .darkAqua)
   model.selection = model.clips.firstIndex { $0.kind == .text } ?? 0  // text clips have AI actions
   model.toggleActions()
   model.move(1)
-  try render(PanelView(model: model), "\(dir)/panel-actions-light.png", .aqua)
-  try render(PanelView(model: model), "\(dir)/panel-actions-dark.png", .darkAqua)
+  try render(panel(model), "\(dir)/panel-actions-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-actions-dark.png", .darkAqua)
+  model.selection = model.clips.firstIndex { $0.kind == .files } ?? 0
+  model.focus = .clips
+  try render(panel(model), "\(dir)/panel-file-image-dark.png", .darkAqua)
   // Full height for the image; in the app the window is smaller and the form scrolls.
   let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
   try render(settings, "\(dir)/settings-light.png", .aqua)
@@ -47,7 +57,7 @@ func snapshotPanel(to dir: String) throws {
   try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
   if let i = model.actions.firstIndex(where: { $0.id == "cloud.summarize" }) {
     model.runAction(i)  // first use of a cloud action → asks before sending
-    try render(PanelView(model: model), "\(dir)/panel-consent-light.png", .aqua)
+    try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
   }
 }
 
@@ -135,7 +145,7 @@ func snapshotLivePanel(to dir: String) throws {
   }
   try copy("first clip", 1)
   model.reset()
-  let window = host(PanelView(model: model), .darkAqua)
+  let window = host(panel(model), .darkAqua)
   try capture(window, "\(dir)/live-1-open.png")
   try copy("second clip", 2)
   try copy("third clip", 3)
@@ -148,4 +158,10 @@ func snapshotLivePanel(to dir: String) throws {
   model.toggleActions()
   model.hovered = model.actions.dropFirst(2).first?.id  // mouse over the third action
   try capture(window, "\(dir)/live-5-hover-actions.png")
+}
+
+/// The panel at its default size: the layout fills whatever frame the window gives it.
+@MainActor
+private func panel(_ model: PanelModel) -> some View {
+  PanelView(model: model).frame(width: 720, height: 400)
 }

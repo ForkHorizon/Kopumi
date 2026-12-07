@@ -8,10 +8,14 @@ enum Prefs {
   static let ignoredAppsKey = "ignoredApps"  // bundle ids, one per line
   static let pausedUntilKey = "pausedUntil"  // seconds since 1970; 0 = capturing
   static let appearanceKey = "appearance"  // "system", "light" or "dark"
+  static let screenshotsKey = "captureScreenshots"  // ⌘⇧3 / ⌘⇧4 files
 
   static var maxItems: Int { int(maxItemsKey, 500) }
   static var holdDelaySeconds: Double { Double(int(holdDelayKey, 300)) / 1000 }
   static var secretTTL: Int64 { Int64(int(secretMinutesKey, 10)) * 60_000 }
+  static var captureScreenshots: Bool {
+    UserDefaults.standard.object(forKey: screenshotsKey) as? Bool ?? true
+  }
 
   static var ignoredApps: [String] {
     get {

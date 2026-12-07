@@ -96,7 +96,7 @@ final class Enricher {
   private func drain() async {
     while let job = (try? store.nextToEnrich()) ?? nil {
       do {
-        try await enrich(job.clip, image: job.blobs.first?.data)
+        try await enrich(job.clip, image: pictureData(job.blobs))
       } catch {
         print("enrich:", error)
         return  // don't spin on a DB error

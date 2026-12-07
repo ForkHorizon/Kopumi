@@ -16,9 +16,9 @@ enum CloudAI {
   static let timeout: Duration = .seconds(300)
   static let commandKey = "cloudCommand"
 
-  /// Empty = cloud actions off.
+  /// Empty = cloud actions off, the default until the user picks a CLI.
   static var command: String {
-    get { UserDefaults.standard.string(forKey: commandKey) ?? presets[0].command }
+    get { UserDefaults.standard.string(forKey: commandKey) ?? "" }
     set { UserDefaults.standard.set(newValue, forKey: commandKey) }
   }
   static var isEnabled: Bool { !command.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -73,12 +73,21 @@ enum CloudAI {
       p.terminate()
     }
     defer { killer.cancel() }
-    try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
-    try input.fileHandleForWriting.close()
     let (out, err) = await withTaskCancellationHandler {
+      // Readers first, writer on its own: a CLI that prints before it has read all of a big prompt
+      // (over the ~64 KB pipe buffer) would otherwise block us writing while it blocks writing.
       async let out = readAll(output.fileHandleForReading)
       async let err = readAll(errors.fileHandleForReading)
-      return await (out, err)
+      let stdin = input.fileHandleForWriting
+      let data = Data(prompt.utf8)
+      // A CLI that exits without reading fails the write (EPIPE): its exit status tells the story.
+      let writer = Task.detached {
+        try? stdin.write(contentsOf: data)
+        try? stdin.close()
+      }
+      let result = await (out, err)
+      await writer.value
+      return result
     } onCancel: {
       p.terminate()
     }

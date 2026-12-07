@@ -25,11 +25,24 @@ struct PanelView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       search
-      HStack(alignment: .top, spacing: 28) {
-        list.frame(width: 300)
-        VStack(alignment: .leading, spacing: 18) {
-          detail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          if !model.actions.isEmpty { ActionList(model: model) }
+      // Clips on the left; on the right the preview takes the spare height and the actions sit
+      // below it, scrolling once they'd need more than ~45% of the height.
+      GeometryReader { geo in
+        HStack(alignment: .top, spacing: 0) {
+          list.frame(width: min(max(geo.size.width * 0.42, 240), 380))
+          Theme.hairline.frame(width: 1).padding(.horizontal, 20)
+          VStack(alignment: .leading, spacing: 0) {
+            detail.frame(
+              maxWidth: .infinity, minHeight: 80, maxHeight: .infinity, alignment: .topLeading)
+            if !model.actions.isEmpty {
+              Theme.hairline.frame(height: 1).padding(.vertical, 14)
+              // ponytail: height from the row count (~27 pt a row + the label); exact enough, and
+              // ViewThatFits switches to scrolling whenever the rows don't fit.
+              ActionList(model: model).frame(
+                height: min(CGFloat(model.actions.count) * 27 + 30, geo.size.height * 0.45),
+                alignment: .top)
+            }
+          }
         }
       }
       hints
@@ -70,7 +83,7 @@ struct PanelView: View {
       } else {
         [
           ("↩", "Paste"), ("⌥↩", "Plain text"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
-          ("esc", "Close"),
+          ("⌘P", "Pin"), ("⌘⌫", "Delete"), ("esc", "Close"),
         ]
       }
     return HStack(spacing: 18) {
@@ -88,7 +101,8 @@ struct PanelView: View {
     if let c = model.consent {
       section("Send to \(CloudAI.name)?") {
         Text(
-          "“\(c.action.title)” sends this clip's text to \(CloudAI.name), using your own "
+          c.escalated.map { $0 + " It leaves this Mac." }
+            ?? "“\(c.action.title)” sends this clip's text to \(CloudAI.name), using your own "
             + "subscription. It leaves this Mac. Kopumi asks once per action."
         )
         .lineSpacing(3)
@@ -208,28 +222,44 @@ private struct ActionList: View {
 
   var body: some View {
     section("Actions") {
-      VStack(alignment: .leading, spacing: 2) {
-        ForEach(Array(model.actions.enumerated()), id: \.element.id) { i, a in
-          let on = model.focus == .actions && i == model.actionSelection
-          HStack(spacing: 10) {
-            Image(systemName: a.symbol).fontWeight(.light).frame(width: 16)
-            Text(a.title).fontWeight(on ? .semibold : .regular)
-            Spacer()
-            if let badge = a.badge {
-              Text(badge).font(.system(size: 9, weight: .medium))
-                .foregroundStyle(on ? Theme.surface : Theme.muted)
+      // Full list when it fits; otherwise a scroll view that follows the keyboard selection.
+      ViewThatFits(in: .vertical) {
+        rows
+        ScrollViewReader { proxy in
+          ScrollView { rows }
+            .onChange(of: model.actionSelection) {
+              if model.actions.indices.contains(model.actionSelection) {
+                proxy.scrollTo(model.actions[model.actionSelection].id)
+              }
             }
-          }
-          .font(.system(size: 12))
-          .foregroundStyle(on ? Theme.surface : Theme.ink)
-          .padding(.horizontal, 10).padding(.vertical, 5)
-          .background(
-            rowFill(inverted: on, hovered: model.hovered == a.id), in: .rect(cornerRadius: 2)
-          )
-          .contentShape(.rect)
-          .hoverTracked(a.id, model)
-          .onTapGesture { model.runAction(i) }
         }
+      }
+    }
+  }
+
+  private var rows: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      ForEach(Array(model.actions.enumerated()), id: \.element.id) { i, a in
+        let on = model.focus == .actions && i == model.actionSelection
+        HStack(spacing: 10) {
+          Image(systemName: a.symbol).fontWeight(.light).frame(width: 16)
+          Text(a.title).fontWeight(on ? .semibold : .regular)
+          Spacer()
+          if let badge = a.badge {
+            Text(badge).font(.system(size: 9, weight: .medium))
+              .foregroundStyle(on ? Theme.surface : Theme.muted)
+          }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(on ? Theme.surface : Theme.ink)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(
+          rowFill(inverted: on, hovered: model.hovered == a.id), in: .rect(cornerRadius: 2)
+        )
+        .contentShape(.rect)
+        .hoverTracked(a.id, model)
+        .onTapGesture { model.runAction(i) }
+        .id(a.id)
       }
     }
   }
@@ -258,9 +288,15 @@ private struct Preview: View {
   @ViewBuilder private var content: some View {
     if clip.sensitive {
       Text("Hidden secret. Paste works, preview doesn't.").foregroundStyle(Theme.muted)
-    } else if clip.kind == .image, let img = model.image(for: clip) {
-      Image(nsImage: img).resizable().scaledToFit()
-        .overlay(Rectangle().strokeBorder(Theme.hairline))
+    } else if [.image, .files].contains(clip.kind), let img = model.image(for: clip) {
+      VStack(alignment: .leading, spacing: 8) {
+        Image(nsImage: img).resizable().scaledToFit()
+          .overlay(Rectangle().strokeBorder(Theme.hairline))
+        if clip.kind == .files, let paths = clip.text {  // which file(s) a paste brings
+          Text(paths).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(3)
+            .truncationMode(.middle)
+        }
+      }
     } else {
       VStack(alignment: .leading, spacing: 12) {
         if clip.kind == .color, let c = hexRGBA(clip.text ?? "") {

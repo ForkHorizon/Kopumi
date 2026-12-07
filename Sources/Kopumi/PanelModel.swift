@@ -1,5 +1,6 @@
 // Panel state: search results, selection, and running clip actions.
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class PanelModel: ObservableObject {
@@ -16,8 +17,9 @@ final class PanelModel: ObservableObject {
   @Published private(set) var running: String?  // title of the action in flight
   @Published private(set) var result: String?
   @Published private(set) var error: String?
-  /// A cloud action waiting for "send this text to the CLI?" confirmation.
-  @Published private(set) var consent: (action: ClipAction, prompt: String)?
+  /// A cloud action waiting for "send this text to the CLI?" confirmation. `escalated` = an
+  /// on-device action too long for the on-device model: always asked, never remembered.
+  @Published private(set) var consent: (action: ClipAction, prompt: String, escalated: String?)?
   var target: NSRunningApplication?
   var close: () -> Void = {}
   var openSettings: () -> Void = {}
@@ -25,6 +27,10 @@ final class PanelModel: ObservableObject {
   let embedder: Embedder
   private var semanticTask: Task<Void, Never>?
   private var actionTask: Task<Void, Never>?
+  /// Bumps on every action start: only the newest action may set a result.
+  private var actionGen = 0
+  /// The clip the current result belongs to.
+  private var actionClip: String?
   private var imageCache: (id: String, image: NSImage?)?
 
   init(store: Store, embedder: Embedder) {
@@ -42,6 +48,22 @@ final class PanelModel: ObservableObject {
     shown += 1
   }
 
+  /// ⌘⌫: deletes the selected clip here and on other devices.
+  func deleteSelected() {
+    guard let c = selected else { return }
+    try? store.delete(id: c.id)
+    Sync.shared?.kick()
+    refresh()
+  }
+
+  /// ⌘P: pins (keeps at the top, never pruned) or unpins the selected clip; syncs.
+  func togglePin() {
+    guard let c = selected else { return }
+    try? store.setPinned(id: c.id, !c.pinned)
+    Sync.shared?.kick()
+    refresh()
+  }
+
   /// Keyword hits show instantly; meaning-based hits merge in a moment later.
   func refresh() {
     let q = SearchQuery(query)
@@ -57,12 +79,16 @@ final class PanelModel: ObservableObject {
       guard !Task.isCancelled else { return }
       let meaning = await semanticSearch(q, store: store, embedder: embedder, limit: 10)
       guard !Task.isCancelled else { return }
-      let keep = selection == 0 ? nil : selected?.id  // don't yank a selection the user moved
-      let byId = Dictionary(
-        (keyword + meaning).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-      clips = fuse([keyword.map(\.id), meaning.map(\.id)]).compactMap { byId[$0] }
-      selection = keep.flatMap { id in clips.firstIndex { $0.id == id } } ?? 0
+      // ↩ must paste the clip the user sees highlighted: keep it by id across the re-sort.
+      (clips, selection) = Self.merged(keyword, meaning, keep: selected?.id)
     }
+  }
+
+  /// Keyword + meaning hits by rank fusion, and where the clip `keep` landed (else the top).
+  static func merged(_ keyword: [Clip], _ meaning: [Clip], keep: String?) -> ([Clip], Int) {
+    let byId = Dictionary((keyword + meaning).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let clips = fuse([keyword.map(\.id), meaning.map(\.id)]).compactMap { byId[$0] }
+    return (clips, keep.flatMap { id in clips.firstIndex { $0.id == id } } ?? 0)
   }
 
   func move(_ delta: Int) {
@@ -124,6 +150,7 @@ final class PanelModel: ObservableObject {
     guard let clip = selected, let text = clip.text, actions.indices.contains(actionSelection)
     else { return }
     let action = actions[actionSelection]
+    actionClip = clip.id
     switch action.engine {
     case .local(let transform):
       if let r = transform(text) {
@@ -132,9 +159,17 @@ final class PanelModel: ObservableObject {
         error = "Couldn't apply “\(action.title)” to this clip."
       }
     case .onDevice(let task):
-      // ponytail: ~4k-token window ≈ 6k chars; longer text goes to the cloud CLI when one is on.
-      if text.count > 6_000, CloudAI.isEnabled {
-        askCloud(action, CloudAI.prompt(task: task, text: text))
+      // ponytail: ~4k-token window ≈ 6k chars; longer text may go to the cloud CLI, but only after
+      // asking every time (consent for this action was given for on-device, not for the cloud).
+      if text.count > 6_000 {
+        guard CloudAI.isEnabled else {
+          error = "Too long for on-device AI (\(text.count) characters)."
+          return
+        }
+        consent = (
+          action, CloudAI.prompt(task: task, text: text),
+          "Too long for on-device AI (\(text.count) characters). Send to \(CloudAI.name)?"
+        )
       } else {
         runOnDevice(action.title, task: task, text: text)
       }
@@ -158,14 +193,14 @@ final class PanelModel: ObservableObject {
     if CloudAI.hasConsent(action.id) {
       runCloud(action.title, prompt)
     } else {
-      consent = (action, prompt)
+      consent = (action, prompt, nil)
     }
   }
 
   private func confirmCloud() {
     guard let c = consent else { return }
     consent = nil
-    CloudAI.grantConsent(c.action.id)
+    if c.escalated == nil { CloudAI.grantConsent(c.action.id) }
     runCloud(c.action.title, c.prompt)
   }
 
@@ -175,19 +210,24 @@ final class PanelModel: ObservableObject {
     }
   }
 
-  /// One cancellable action at a time; esc or a new selection cancels it (and kills a running CLI).
-  private func start(
+  /// One cancellable action at a time; esc, a new selection or a new action cancels it (and kills
+  /// a running CLI). A stale action's result never lands.
+  func start(
     _ label: String, describe: @escaping (Error) -> String,
     _ work: @escaping @MainActor () async throws -> String
   ) {
-    running = label
+    actionTask?.cancel()
+    actionGen += 1
+    let gen = actionGen
+    actionClip = selected?.id
+    (running, result, error) = (label, nil, nil)
     actionTask = Task {
       do {
         let r = try await work()
-        guard !Task.isCancelled else { return }
+        guard gen == actionGen, !Task.isCancelled else { return }
         result = r
       } catch {
-        guard !Task.isCancelled else { return }
+        guard gen == actionGen, !Task.isCancelled else { return }
         self.error = describe(error)
       }
       running = nil
@@ -196,7 +236,7 @@ final class PanelModel: ObservableObject {
 
   /// Saves the result as a new clip (linked to its source) and pastes it.
   private func pasteResult(forcePlain: Bool) {
-    guard let r = result, let source = selected else { return }
+    guard let r = result, let source = selected, source.id == actionClip else { return }
     let new = NewClip(
       kind: classify(r).kind, text: r, sourceApp: source.sourceApp,
       contentHash: Watcher.hash("text", Data(r.utf8)), derivedFrom: source.id)
@@ -214,9 +254,19 @@ final class PanelModel: ObservableObject {
     consent = nil
   }
 
+  /// The picture to preview: an image clip's data, or the first image or PDF of a files clip
+  /// (NSImage draws a PDF's first page).
   func image(for clip: Clip) -> NSImage? {
     if let c = imageCache, c.id == clip.id { return c.image }
-    let img = (try? store.blobs(id: clip.id))?.first.flatMap { NSImage(data: $0.data) }
+    let img =
+      clip.kind == .files
+      ? (clip.text ?? "").split(separator: "\n").lazy.map(String.init)
+        .first {
+          let t = UTType(filenameExtension: ($0 as NSString).pathExtension)
+          return t?.conforms(to: .image) == true || t?.conforms(to: .pdf) == true
+        }
+        .flatMap(NSImage.init(contentsOfFile:))
+      : pictureData((try? store.blobs(id: clip.id)) ?? []).flatMap { NSImage(data: $0) }
     imageCache = (clip.id, img)
     return img
   }

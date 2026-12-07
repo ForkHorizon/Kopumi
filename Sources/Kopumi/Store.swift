@@ -1,8 +1,14 @@
 // SQLite clip store: schema and migrations, upsert, search, enrichment, deletion.
 import Foundation
 import SQLite3
+import UniformTypeIdentifiers
 
 typealias Blob = (uti: String, data: Data)
+
+/// The picture among an image clip's blobs (a Finder copy also keeps its file URL).
+func pictureData(_ blobs: [Blob]) -> Data? {
+  blobs.first { UTType($0.uti)?.conforms(to: .image) == true }?.data
+}
 
 struct Clip {
   let id: String
@@ -12,10 +18,18 @@ struct Clip {
   let sourceApp: String?
   let sensitive: Bool
   let lastUsedAt: Int64
+  var pinned = false
 
   /// One-line title for menus and lists.
   var label: String {
     if sensitive { return "•••••••• secret (auto-deletes)" }
+    if pinned {
+      return "📌 "
+        + Clip(
+          id: id, kind: kind, text: text, title: title, sourceApp: sourceApp, sensitive: false,
+          lastUsedAt: lastUsedAt
+        ).label
+    }
     if let title, !title.isEmpty { return title }
     let line: String
     switch kind {
@@ -101,7 +115,40 @@ final class Store {
     ALTER TABLE clips ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
     CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     """,
+    // v3: secrets and tombstones stay out of the search index. An FTS 'delete' for a row that was
+    // never indexed corrupts the index, so every trigger is guarded both ways. Pairing links (they
+    // hold the sync key) saved before they counted as secrets are deleted, on every device.
+    """
+    DROP TRIGGER IF EXISTS clips_fts_ai; DROP TRIGGER IF EXISTS clips_fts_ad; DROP TRIGGER IF EXISTS clips_fts_au;
+    DROP TRIGGER IF EXISTS clips_fts_au_old; DROP TRIGGER IF EXISTS clips_fts_au_new;
+    CREATE TRIGGER clips_fts_ai AFTER INSERT ON clips WHEN new.sensitive=0 AND new.deleted=0 BEGIN
+      INSERT INTO clips_fts(rowid, text, title, ocr) VALUES (new.rowid, new.text, new.title, new.ocr);
+    END;
+    CREATE TRIGGER clips_fts_ad AFTER DELETE ON clips WHEN old.sensitive=0 AND old.deleted=0 BEGIN
+      INSERT INTO clips_fts(clips_fts, rowid, text, title, ocr) VALUES ('delete', old.rowid, old.text, old.title, old.ocr);
+    END;
+    CREATE TRIGGER clips_fts_au_old AFTER UPDATE OF text, title, ocr, sensitive, deleted ON clips
+      WHEN old.sensitive=0 AND old.deleted=0 BEGIN
+      INSERT INTO clips_fts(clips_fts, rowid, text, title, ocr) VALUES ('delete', old.rowid, old.text, old.title, old.ocr);
+    END;
+    CREATE TRIGGER clips_fts_au_new AFTER UPDATE OF text, title, ocr, sensitive, deleted ON clips
+      WHEN new.sensitive=0 AND new.deleted=0 BEGIN
+      INSERT INTO clips_fts(rowid, text, title, ocr) VALUES (new.rowid, new.text, new.title, new.ocr);
+    END;
+    UPDATE clips SET deleted=1, text=NULL, title=NULL, meta=NULL, ocr=NULL, contentHash='deleted:' || id,
+      updatedAt=CAST(strftime('%s','now') AS INTEGER)*1000, dirty=1
+      WHERE deleted=0 AND text LIKE 'kopumi://pair?%';
+    DELETE FROM embeddings WHERE clipId IN (SELECT id FROM clips WHERE deleted=1);
+    """,
   ]
+
+  /// Search index = live, non-secret clips. Never 'rebuild': on an external-content table that
+  /// re-reads every row, secrets included.
+  static let reindexSQL = """
+    INSERT INTO clips_fts(clips_fts) VALUES('delete-all');
+    INSERT INTO clips_fts(rowid, text, title, ocr) SELECT rowid, text, title, ocr FROM clips
+      WHERE sensitive=0 AND deleted=0;
+    """
 
   init(path: String, deviceId: String) throws {
     self.deviceId = deviceId
@@ -128,8 +175,8 @@ final class Store {
     for (i, sql) in Self.migrations.enumerated() where i >= version {
       try exec("BEGIN; \(sql) PRAGMA user_version = \(i + 1); COMMIT;")
     }
-    // ponytail: full rebuild each launch keeps the index honest (rowids can move); O(history), fine to ~100k.
-    try exec("INSERT INTO clips_fts(clips_fts) VALUES ('rebuild');")
+    // ponytail: full reindex each launch keeps the index honest (rowids can move); O(history), fine to ~100k.
+    try exec("BEGIN; \(Self.reindexSQL) COMMIT;")
   }
 
   /// Insert, or bump the existing row if the same content was copied before. Returns the clip id.
@@ -146,8 +193,12 @@ final class Store {
                           contentHash, sensitive, expiresAt, derivedFrom)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(contentHash) DO UPDATE SET
-          lastUsedAt=excluded.lastUsedAt, updatedAt=excluded.updatedAt,
-          sourceApp=excluded.sourceApp, expiresAt=excluded.expiresAt, dirty=1
+          lastUsedAt=excluded.lastUsedAt, updatedAt=excluded.updatedAt, sourceApp=excluded.sourceApp,
+          -- once a secret, always a secret (pendingSync skips it), and a secret keeps a TTL
+          sensitive=MAX(clips.sensitive, excluded.sensitive),
+          expiresAt=CASE WHEN excluded.sensitive=1 THEN excluded.expiresAt
+            WHEN clips.sensitive=1 THEN clips.expiresAt END,
+          dirty=1
         RETURNING id
         """,
         [
@@ -155,6 +206,8 @@ final class Store {
           c.sensitive, c.sensitive ? now + Self.sensitiveTTL : nil, c.derivedFrom,
         ]
       ) { id = self.text($0, 0)! }
+      // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
+      if c.sensitive { try run("DELETE FROM embeddings WHERE clipId=?", [id]) }
       for b in c.blobs {
         try run(
           "INSERT OR REPLACE INTO blobs(clipId, uti, data) VALUES(?,?,?)", [id, b.uti, b.data])
@@ -202,7 +255,7 @@ final class Store {
     try run(
       """
       SELECT \(Self.cols) FROM \(from) WHERE \(conds.joined(separator: " AND "))
-      ORDER BY clips.lastUsedAt DESC LIMIT ?
+      ORDER BY clips.pinned DESC, clips.lastUsedAt DESC LIMIT ?
       """, args + [limit]
     ) { out.append(self.clip($0)) }
     return out
@@ -230,6 +283,27 @@ final class Store {
     return out
   }
 
+  /// Deletes one clip here and on other devices.
+  func delete(id: String, now: Int64 = nowMs()) throws {
+    try tombstone(where: "id=?", [id], now: now)
+  }
+
+  /// Pins or unpins one clip (pinned stay at the top and are never pruned); syncs.
+  func setPinned(id: String, _ pinned: Bool, now: Int64 = nowMs()) throws {
+    try run(
+      "UPDATE clips SET pinned=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0",
+      [pinned ? 1 : 0, now, id])
+  }
+
+  /// Whether this content is already in the history.
+  func has(contentHash: String) throws -> Bool {
+    var found = false
+    try run("SELECT 1 FROM clips WHERE contentHash=? AND deleted=0 LIMIT 1", [contentHash]) { _ in
+      found = true
+    }
+    return found
+  }
+
   func touch(id: String, now: Int64 = nowMs()) throws {
     try run("UPDATE clips SET lastUsedAt=?, updatedAt=?, dirty=1 WHERE id=?", [now, now, id])
   }
@@ -240,7 +314,11 @@ final class Store {
   func nextToEnrich() throws -> (clip: Clip, blobs: [Blob])? {
     var c: Clip?
     try run(
-      "SELECT \(Self.cols) FROM clips WHERE deleted=0 AND enrichedAt IS NULL ORDER BY lastUsedAt DESC LIMIT 1"
+      // An image from another device waits for its picture (QA #25): saveBlob clears enrichedAt.
+      """
+      SELECT \(Self.cols) FROM clips WHERE deleted=0 AND enrichedAt IS NULL
+        AND NOT (kind='image' AND id NOT IN (SELECT clipId FROM blobs)) ORDER BY lastUsedAt DESC LIMIT 1
+      """
     ) {
       c = self.clip($0)
     }
@@ -314,14 +392,14 @@ final class Store {
   // MARK: - SQLite plumbing
 
   private static let cols =
-    "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt"
+    "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt, clips.pinned"
 
   private func clip(_ st: OpaquePointer) -> Clip {
     Clip(
       id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
       title: text(st, 3),
       sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
-      lastUsedAt: sqlite3_column_int64(st, 6))
+      lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0)
   }
 
   func text(_ st: OpaquePointer, _ i: Int32) -> String? {

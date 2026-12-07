@@ -26,7 +26,11 @@ Plaintext = UTF-8 JSON of one clip (field order doesn't matter, unknown fields a
 - Times are Unix milliseconds. `meta` is a JSON-object string (as stored) or null.
 - `contentHash` = `<prefix>:` + lowercase hex SHA-256 of the raw UTF-8 bytes, no normalization. Prefixes: `text`, `files`, `image`. Tombstones: `deleted:<id>`.
 - Tombstone (`deleted: true`): `text`, `title`, `meta` are null.
-- Never sent: sensitive clips, embeddings, OCR text, blobs (images/rich text — phase 2).
+- Never sent: sensitive clips, embeddings, OCR text, rich-text blobs. Images send their picture as a separate blob (below).
+- A receiver runs its own secret classifier on incoming text and stores matches as sensitive (never indexed, never pushed back). Once a clip is sensitive it stays so. Its tombstone still goes out when the clip came from another device (it holds no content).
+
+## Image and file blobs
+The picture of an `image` clip, or the contents of a single copied file (`files` clip whose `meta` has `"file": "<name>"`, up to 8 MB), travels next to its record: `PUT /v1/a/{accountId}/blobs/{clipId}` (body: sealed text, `Content-Type: text/plain`) → `204`; `GET` the same path → `200` sealed text, or `404` if not there (yet, or expired). Sealed like a record but with AAD = UTF-8 of `"blob:" + clipId`; plaintext = `<mime>\n<image bytes>` (e.g. `image/png`). The device that captured the image uploads it once, before pushing the record; receivers download contents they don't have for such clips from other devices (a file is saved under its `meta.file` name) (created in the last 7 days). Max ~8 MB of image (bigger ones are re-encoded as JPEG or skipped). The relay keeps blobs 7 days in their own per-account budget (oldest dropped first when full); a failed upload or download is retried later and never stops the records from syncing.
 
 Sealed record = base64( nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16) ), key `encKey`, AAD = UTF-8 bytes of the clip `id` (the relay can't move a record to another id).
 
@@ -36,20 +40,30 @@ A version is `(updatedAt, deviceId)`, compared lexicographically. The relay and 
 **Same content on two devices** (`contentHash` is unique per device): when a live remote clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(now, its updatedAt + 1)` and pushed. Both devices reach the same result.
 
 ## HTTP API
-All requests carry `Authorization: Bearer <authToken>`. The first request to an unknown `accountId` claims it (stores `sha256(authToken)`); later requests with a different token get `401`.
+All requests carry `Authorization: Bearer <authToken>`. The first **write** (POST records, PUT blob) to an unknown `accountId` claims it (stores `sha256(authToken)`); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
 | POST | `/v1/a/<accountId>/records` | `{"records":[{"id","ts","dev","data"}]}` (≤ 500) | `{"seq":N,"accepted":k}` |
 | GET | `/v1/a/<accountId>/records?since=S&limit=L` | L ≤ 500 | `{"records":[{"seq","id","ts","dev","data"}],"seq":maxReturnedOrS,"more":bool}` |
 | GET | `/v1/a/<accountId>/ws` | WebSocket upgrade | server sends `{"seq":N}` after every accepted push |
-| DELETE | `/v1/a/<accountId>` | — | `204`; wipes the account (used by "unpair all"). Every later request gets `410`, so unpaired devices can tell |
+| PUT | `/v1/a/<accountId>/blobs/<clipId>` | sealed blob, `text/plain` (≤ 12 MB) | `204` |
+| GET | `/v1/a/<accountId>/blobs/<clipId>` | — | `200` sealed blob, or `404` |
+| DELETE | `/v1/a/<accountId>/blobs/<clipId>` | — | `204` (sent when the clip is deleted) |
+| DELETE | `/v1/a/<accountId>` | — | `204`; wipes the account (used by "unpair all"). Later requests with its token get `410`, so unpaired devices can tell (others get `401`) |
 
-Limits: `data` ≤ 400 000 chars, 50 MB per account (`413`). Every accepted write gets a new `seq`, so `since=` returns each id at most once, at its latest version.
+HEAD works like GET. Errors: `400` malformed (a bad record in a batch: `{"error","id"}` names it, so a client can skip just that one), `401`/`410` auth, `403` relay full, `413` too big or account full, `429` too many uploads at once (retry later).
+
+Limits: `data` ≤ 400 000 chars of standard base64; a body ≤ 10 MB; per account 50 MB of records and 150 MB of blobs (separate, so pictures never block text). When blobs are full the oldest are dropped; they also expire after 7 days. A replacement that is smaller (a tombstone) is always accepted, so a full account can free space. Every accepted write gets a new `seq`, so `since=` returns each id at most once, at its latest version. `since`/`limit` must be integers (else `400`); a `since` past the account's `seq` gets `{"records":[],"seq":<account seq>}`.
+
+Clients: a record whose sealed `data` is over the limit stays on its device (never retried); batches stay under the body limit. A pull reply whose `seq` is **below** the requested `since` means the relay lost data: reset the cursor to 0, pull everything, and push everything again (pictures too).
 
 ## Client loop
 1. Pull `since=<cursor>` until `more=false`; apply each record (decrypt, last-writer-wins, collision rule); save cursor.
 2. Push local changes (dirty, non-sensitive) in batches of ≤ 200; clear dirty for rows that didn't change meanwhile.
 3. Keep the WebSocket open while the app is in use; on `{"seq":N}` with N > cursor, run the loop. Also run on launch, on local change (debounced 1 s), and periodically.
+4. Failures: `401`/`410` (unpaired) and `413` on POST records (account full) stop sync, socket included, until the user taps Sync Now, pairs again, or restarts the app. `413` on a blob PUT skips that blob for good. `400` naming an id skips that record. Anything else (`429`, `5xx`, network) backs off 2 s doubling to 5 min, ±30% jitter; a new local clip, a live hint, wake or a network change retries at once.
+
+Only a real copy takes over another device's clipboard: images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history.
 
 Test vectors for hashes, crypto and the classifier are in `vectors/`, generated by `gen-vectors.mjs` (Node, no deps). Mac (`Kopumi --check`) and Android (unit tests) both verify against them.

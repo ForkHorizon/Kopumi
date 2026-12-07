@@ -24,7 +24,8 @@ struct SyncAccount: Equatable {
     guard let c = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
       c.scheme == "kopumi", c.host == "pair",
       let r = c.queryItems?.first(where: { $0.name == "r" })?.value, let relay = URL(string: r),
-      relay.scheme == "https" || relay.scheme == "http",
+      relay.scheme == "https"
+        || (relay.scheme == "http" && ["localhost", "127.0.0.1"].contains(relay.host() ?? "")),
       let a = c.queryItems?.first(where: { $0.name == "a" })?.value, UUID(uuidString: a) != nil,
       let k = c.queryItems?.first(where: { $0.name == "k" })?.value, let key = base64url(k),
       key.count == 32
@@ -83,7 +84,12 @@ func base64url(_ s: String) -> Data? {
 
 struct SyncError: LocalizedError {
   let message: String
-  init(_ message: String) { self.message = message }
+  /// The relay's HTTP status, if it replied.
+  var code: Int?
+  init(_ message: String, code: Int? = nil) {
+    self.message = message
+    self.code = code
+  }
   var errorDescription: String? { message }
 }
 

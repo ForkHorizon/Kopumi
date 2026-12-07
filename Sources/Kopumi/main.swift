@@ -1,10 +1,15 @@
 // App entry: wiring, menu bar item, and the clip history menu.
 import AppKit
+import UniformTypeIdentifiers
+
+// a cloud CLI that exits before reading its prompt must not kill the app; the write throws instead
+signal(SIGPIPE, SIG_IGN)
 
 if CommandLine.arguments.contains("--check") {
   Task {
     do {
       try runChecks()
+      try await checkActionCancel()
       try await checkCloud()
       exit(0)
     } catch {
@@ -192,14 +197,48 @@ let panelController = PanelController(store: store, embedder: embedder)
 let watcher = Watcher(store: store)
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
-sync.onApplied = { enricher.kick() }
+sync.onApplied = { records in
+  enricher.kick()
+  // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
+  // Never over something copied here later, even what Kopumi didn't store (passwords, ignored apps).
+  let after = max(
+    Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs,
+    Paster.lastUseMs)
+  // (Not the store's newest row: the record just applied may be this Mac's own clip that the phone
+  // copied again, which must win, QA #12.)
+  guard let pick = remotePick(records, after: after, now: nowMs()) else { return }
+  let item = NSPasteboardItem()
+  if let text = pick.text {
+    item.setString(text, forType: .string)
+  } else {
+    let pics = ((try? store.blobs(id: pick.id)) ?? []).filter {
+      UTType($0.uti)?.conforms(to: .image) == true
+    }
+    guard !pics.isEmpty else { return }  // picture not downloaded (yet)
+    for b in pics { item.setData(b.data, forType: .init(b.uti)) }
+    addTIFF(item, pics)
+  }
+  UserDefaults.standard.set(Int(pick.lastUsedAt), forKey: "remoteCopied")
+  let pb = NSPasteboard.general
+  pb.clearContents()
+  pb.writeObjects([item])
+  Paster.lastWrite = pb.changeCount  // already in history: the Watcher must not capture it again
+}
 watcher.onChange = {
   enricher.kick()
-  sync.kick()
+  sync.kick(.fresh)  // a new local clip skips the backoff (never a block)
 }
 watcher.start()
+let screenshots = Screenshots(store: store)
+screenshots.onChange = watcher.onChange
+screenshots.start()
 sync.start()
+// The socket rarely survives sleep: reconnect and pull what other devices sent meanwhile.
+NSWorkspace.shared.notificationCenter.addObserver(
+  forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+) { _ in MainActor.assumeIsolated { sync.reconnect() } }
 // ponytail: deletes, pastes and enrichment don't notify; a cheap poll pushes them within 10 s.
+// kick() itself waits out a block (unpaired, account full) and the backoff after a failure.
 Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
   MainActor.assumeIsolated {
     if sync.account != nil, (try? store.pendingSync(limit: 1).isEmpty) == false { sync.kick() }
@@ -211,7 +250,7 @@ panelController.model.openSettings = {
   panelController.hide()
   menuController.openSettings()
 }
-KeyTap.onDoubleCopy = { watcher.appendLatest() }
+KeyTap.onCopy = { at, double in watcher.copied(at: at, double: double) }
 
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.
