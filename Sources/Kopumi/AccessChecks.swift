@@ -98,12 +98,6 @@ final class GateRig {
     }
     access.onChange = { [unowned self] _, new in if new == .ok { w.captureCurrent() } }
   }
-
-  func copy(_ text: String) {
-    pb.clearContents()
-    pb.setString(text, forType: .string)
-    w.tick()
-  }
 }
 
 /// Asks/denied/suspected: tick reads nothing but `changeCount`; ghosts carry no content; three

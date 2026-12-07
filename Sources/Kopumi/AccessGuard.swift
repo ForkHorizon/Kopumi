@@ -45,7 +45,6 @@ final class AccessGuard: ObservableObject {
   private(set) var ghostTask: Task<Void, Never>?
   private let read: () -> NSPasteboard.AccessBehavior
   private var watchdog = CaptureWatchdog()
-  private var timer: Timer?
   private static let log = Logger(subsystem: "com.daliys.kopumi", category: "access")
 
   init(read: @escaping () -> NSPasteboard.AccessBehavior = { NSPasteboard.general.accessBehavior })
@@ -70,8 +69,7 @@ final class AccessGuard: ObservableObject {
       MainActor.assumeIsolated { self?.refresh() }
     }
     t.tolerance = 60
-    RunLoop.main.add(t, forMode: .common)
-    timer = t
+    RunLoop.main.add(t, forMode: .common)  // the run loop keeps it for the app's lifetime
   }
 
   /// `manual` (Check Again) also clears a suspected block; otherwise only `.alwaysAllow` does,
