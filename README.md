@@ -27,12 +27,13 @@ One-time setup (paid Apple Developer Program): a **Developer ID Application** ce
 Clips sync end-to-end encrypted between the Mac and Android through a small relay you host. Devices only make outbound connections to it, so any mix of Wi-Fi and mobile data works. Wire format and shared test vectors: [protocol/](protocol/SYNC.md).
 
 - Relay server: [KopumiWeb](https://github.com/ForkHorizon/KopumiWeb)
-- Android app: [KopumiAndroind](https://github.com/ForkHorizon/KopumiAndroind) (keeps a copy of `protocol/`; copy it again when the format changes)
+- Android app: [KopumiAndroind](https://github.com/ForkHorizon/KopumiAndroind) (keeps a copy of `protocol/`, as does the relay: `scripts/sync-protocol.sh` is the only way to copy it)
 
 On the Mac: Settings → Sync → enter the relay address → Turn On Sync, then scan the QR code from the Android app (Settings → Scan Pairing Code).
 
 ```sh
-node protocol/gen-vectors.mjs                         # shared vectors, only when the format changes
+node protocol/gen-vectors.mjs && node protocol/gen-fuzz.mjs   # shared vectors + sync scenarios/fuzz (reproducible)
+./scripts/sync-protocol.sh                            # after any protocol/ change: rehash, copy to Android + relay
 .build/debug/Kopumi --check-sync http://localhost:8787   # with a local relay running (KopumiWeb: npm start)
 ```
 

@@ -88,7 +88,8 @@ final class Store {
   let deviceId: String
 
   /// Append-only: index i upgrades user_version i → i+1. Never edit a shipped entry.
-  private static let migrations = [
+  /// Frozen by checkMigrationsFrozen (a hash per entry).
+  static let migrations = [
     // v1: enrichment (OCR, title, embeddings) + FTS over text/title/ocr
     """
     ALTER TABLE clips ADD COLUMN ocr TEXT;
@@ -180,11 +181,12 @@ final class Store {
   }
 
   /// Insert, or bump the existing row if the same content was copied before. Returns the clip id.
+  /// `id` is for tests (shared sync vectors); a new clip gets a fresh UUIDv7 otherwise.
   @discardableResult
-  func upsert(_ c: NewClip, now: Int64 = nowMs()) throws -> String {
+  func upsert(_ c: NewClip, now: Int64 = nowMs(), id: String? = nil) throws -> String {
     let meta =
       c.meta.isEmpty ? nil : String(data: try JSONEncoder().encode(c.meta), encoding: .utf8)
-    var id = uuidv7(now: now)
+    var id = id ?? uuidv7(now: now)
     try run("BEGIN")
     do {
       try run(
@@ -283,9 +285,10 @@ final class Store {
     return out
   }
 
-  /// Deletes one clip here and on other devices.
+  /// Deletes one clip here and on other devices. A tombstone stays as it is (a local-only prune
+  /// one must never become pending).
   func delete(id: String, now: Int64 = nowMs()) throws {
-    try tombstone(where: "id=?", [id], now: now)
+    try tombstone(where: "id=? AND deleted=0", [id], now: now)
   }
 
   /// Pins or unpins one clip (pinned stay at the top and are never pruned); syncs.
@@ -305,7 +308,8 @@ final class Store {
   }
 
   func touch(id: String, now: Int64 = nowMs()) throws {
-    try run("UPDATE clips SET lastUsedAt=?, updatedAt=?, dirty=1 WHERE id=?", [now, now, id])
+    try run(
+      "UPDATE clips SET lastUsedAt=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0", [now, now, id])
   }
 
   // MARK: - Enrichment

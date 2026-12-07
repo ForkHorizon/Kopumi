@@ -3,6 +3,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import SQLite3
 
 private let vectorsDir = URL(fileURLWithPath: #filePath)
   .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -36,6 +37,9 @@ private func hex(_ s: String) -> Data {
 @MainActor
 func checkSync() throws {
   try checkSyncVectors()
+  try checkPackVectors()
+  try checkSyncScenarioVectors()
+  checkMigrationsFrozen()
   try checkSyncMerge()
   checkRemotePick()
   checkRetryPolicy()
@@ -103,14 +107,6 @@ private func checkRemotePick() {
   saved.sourceApp = "com.apple.Preview"
   precondition(
     remotePick([saved], after: 0, now: now)?.id == "dl", "a copied image goes on the pasteboard")
-  // QA #2: a huge record stays local, the rest is batched under the relay's body limit.
-  let pend = (0..<30).map { rec("r\($0)", "mac", now) }
-  let packed = Sync.pack(pend) { r in
-    r.id == "r3" ? String(repeating: "A", count: 400_004) : String(repeating: "A", count: 300_000)
-  }
-  precondition(packed.tooBig.map(\.id) == ["r3"], "too big kept local")
-  precondition(
-    packed.batch.count == 26 && packed.envelopes.count == 26, "8 MB batch: \(packed.batch.count)")
   precondition(
     Sync.relayError(413).contains("full") && Sync.relayError(410).contains("unpaired"),
     "readable errors")
@@ -214,29 +210,225 @@ private func checkSyncMerge() throws {
     try send(a, b, now: 31)
     let ok117 = try b.recent(limit: 9).isEmpty
     precondition(ok117, "delete synced")
-
-    // Same text copied on both devices before they synced: both keep the smaller id.
-    let ia = try a.upsert(clip("same"), now: 40)
-    let ib = try b.upsert(clip("same"), now: 41)
-    try send(a, b, now: 42)
-    try send(b, a, now: 43)
-    try send(a, b, now: 44)
-    try send(b, a, now: 45)
-    let keep = min(ia, ib)
-    let ok128 = try a.recent(limit: 9).map(\.id) == [keep]
-    precondition(ok128, "A twin")
-    let ok130 = try b.recent(limit: 9).map(\.id) == [keep]
-    precondition(ok130, "B twin")
-
-    // Retention is per device: pruning on A must not delete on B.
-    try a.upsert(clip("newest"), now: 50)
-    try send(a, b, now: 51)
-    try a.prune(maxItems: 1, now: 52)
-    let prunedPushes = try a.pendingSync(limit: 9)
-    precondition(prunedPushes.isEmpty, "retention prune stays local")
-    let bCount = try b.recent(limit: 9).count
-    precondition(bCount == 2, "B keeps what A pruned")
+    // Twins and local-only prune tombstones: protocol/vectors/sync-scenarios.json.
   }
+}
+
+/// Every Store migration that shipped, hashed: editing one fails here. A new migration appends
+/// its hash (print it with the failing message).
+private let frozenMigrations = [
+  "2b06a3fb9c5356985df7f958466705ab787cbc16c8af62c0131b6836829659a4",  // v1 enrichment + FTS5
+  "b1fa26379e433332b126f5147d6c57f1d9e89a316966be6360c9bdad10b83052",  // v2 sync
+  "0d9e80fc06ad43a5280724a6b584865d81e7008ec56bc5dfffcb23a99750152c",  // v3 secrets out of FTS
+]
+
+@MainActor
+private func checkMigrationsFrozen() {
+  let got = Store.migrations.map {
+    SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+  precondition(
+    got == frozenMigrations,
+    "Store.migrations changed: never edit a shipped one; a new one appends its hash. Now: \(got)")
+}
+
+private struct PackVector: Decodable {
+  struct Case: Decodable {
+    let name: String
+    let sizes, batch, tooBig: [Int]
+  }
+  let maxSealedRecord, maxBatchBytes: Int
+  let cases: [Case]
+}
+
+/// QA #2: a record too big for the relay stays local; a batch stays under the body limit.
+private func checkPackVectors() throws {
+  let v = try vector("pack.json", PackVector.self)
+  precondition(
+    Sync.maxSealedRecord == v.maxSealedRecord && Sync.maxBatchBytes == v.maxBatchBytes,
+    "pack limits")
+  for c in v.cases {
+    let recs = c.sizes.indices.map {
+      SyncRecord(
+        id: "\($0)", createdAt: 0, updatedAt: 0, lastUsedAt: 0, deviceId: "mac", kind: "text",
+        contentHash: "h\($0)", pinned: false, deleted: false)
+    }
+    let p = Sync.pack(recs) { String(repeating: "A", count: c.sizes[Int($0.id)!]) }
+    precondition(
+      p.batch.map { Int($0.id)! } == c.batch && p.tooBig.map { Int($0.id)! } == c.tooBig
+        && p.envelopes.count == p.batch.count, "pack vector \(c.name)")
+  }
+}
+
+/// One step or expectation value in protocol/vectors/sync-*.json (format in SYNC.md).
+private enum JSONValue: Decodable, Equatable, CustomStringConvertible {
+  case bool(Bool), num(Int64), str(String), null
+  init(from d: Decoder) throws {
+    let c = try d.singleValueContainer()
+    if c.decodeNil() {
+      self = .null
+    } else if let b = try? c.decode(Bool.self) {
+      self = .bool(b)
+    } else if let n = try? c.decode(Int64.self) {
+      self = .num(n)
+    } else {
+      self = .str(try c.decode(String.self))
+    }
+  }
+  var description: String {
+    switch self {
+    case .bool(let b): "\(b)"
+    case .num(let n): "\(n)"
+    case .str(let s): s.debugDescription
+    case .null: "null"
+    }
+  }
+}
+
+private struct SyncVector: Decodable {
+  struct Step: Decodable {
+    let op: String
+    var on, id, text, image, data, from, to: String?
+    var now: Int64?
+    var record: SyncRecord?
+    var expectChanged, pinned: Bool?
+    var maxItems: Int?
+    var expectIds, ids, expectApplied: [String]?
+  }
+  struct Expect: Decodable {
+    var live, pending, blobs: [String]?
+    var rows: [String: [String: JSONValue]]?
+  }
+  let name: String
+  var pending: String?
+  var platforms: [String]?
+  let devices: [String]
+  let steps: [Step]
+  var exactRows: Bool?
+  let expect: [String: Expect]
+}
+
+/// Shared sync scenarios and seeded fuzz sequences (protocol/vectors/sync-*.json, format in
+/// SYNC.md) through the real Store methods, one in-memory store per device.
+@MainActor
+private func checkSyncScenarioVectors() throws {
+  var ran = 0
+  for file in ["sync-scenarios.json", "sync-fuzz.json"] {
+    for v in try vector(file, [SyncVector].self) {
+      if let task = v.pending {
+        print("skipped sync vector \"\(v.name)\": pending \(task)")
+      } else if let only = v.platforms, !only.contains("mac") {
+        print("skipped sync vector \"\(v.name)\": \(only.joined(separator: ", ")) only")
+      } else {
+        try runSyncVector(v)
+        ran += 1
+      }
+    }
+  }
+  precondition(ran >= 212, "sync vectors ran: \(ran)")
+}
+
+@MainActor
+private func runSyncVector(_ v: SyncVector) throws {
+  var stores: [String: Store] = [:]
+  for d in v.devices { stores[d] = try Store(path: ":memory:", deviceId: d) }
+  for (i, s) in v.steps.enumerated() {
+    let ok = try runSyncStep(s, stores: stores, default: v.devices[0])
+    precondition(ok == nil, "sync vector \"\(v.name)\": step \(i) \(s.op): \(ok ?? "")")
+  }
+  for (dev, e) in v.expect {
+    if let bad = try syncMismatch(stores[dev]!, e, exactRows: v.exactRows == true) {
+      preconditionFailure("sync vector \"\(v.name)\": \(dev) \(bad)")
+    }
+  }
+}
+
+/// Runs one step; returns what didn't match, or nil.
+@MainActor
+private func runSyncStep(_ s: SyncVector.Step, stores: [String: Store], default dev: String) throws
+  -> String?
+{
+  let st = stores[s.on ?? dev]!
+  let now = s.now ?? 0
+  let id = s.id ?? ""
+  switch s.op {
+  case "upsertLocal":
+    if let img = s.image {
+      let d = Data(img.utf8)
+      let c = NewClip(
+        kind: .image, text: nil, contentHash: Watcher.hash("image", d), blobs: [("public.png", d)])
+      try st.upsert(c, now: now, id: id)
+    } else if let t = s.text {
+      let c = NewClip(
+        kind: classify(t).kind, text: t, contentHash: Watcher.hash("text", Data(t.utf8)),
+        sensitive: isSensitive(t))
+      try st.upsert(c, now: now, id: id)
+    }
+  case "applyRemote":
+    guard let r = s.record else { return "no record" }
+    let changed = try st.applyRemote(r, now: now)
+    if let want = s.expectChanged, changed != want { return "changed \(changed)" }
+  case "saveBlob": try st.saveBlob(id: id, uti: "public.data", data: Data((s.data ?? "").utf8))
+  case "prune": try st.prune(maxItems: s.maxItems ?? 0, now: now)
+  case "markAllDirty": try st.markAllDirty()
+  case "pendingSync":
+    let got = try st.pendingSync(limit: 100_000).map(\.id).sorted()
+    if got != (s.expectIds ?? []).sorted() { return "\(got)" }
+  case "ackSynced":
+    let ids = Set(s.ids ?? [])
+    try st.markSynced(try st.pendingSync(limit: 100_000).filter { ids.contains($0.id) })
+  case "delete": try st.delete(id: id, now: now)
+  case "setPinned": try st.setPinned(id: id, s.pinned ?? false, now: now)
+  case "touch": try st.touch(id: id, now: now)
+  case "clearHistory": try st.clearHistory(now: now)
+  case "deliver":
+    guard let from = stores[s.from ?? ""], let to = stores[s.to ?? ""] else { return "devices" }
+    let batch = try from.pendingSync(limit: 100_000)
+    var applied: [String] = []
+    for r in batch where try to.applyRemote(r, now: now) { applied.append(r.id) }
+    try from.markSynced(batch)
+    if let want = s.expectApplied, applied.sorted() != want { return "applied \(applied.sorted())" }
+  default: return "unknown op"
+  }
+  return nil
+}
+
+/// Compares one device's store with its `expect`; returns what differs, or nil.
+@MainActor
+private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) throws -> String? {
+  var rows: [String: [String: JSONValue]] = [:]
+  try st.run(
+    "SELECT id, kind, deleted, pinned, text, sensitive, updatedAt, lastUsedAt, deviceId FROM clips"
+  ) { q in
+    let str = { (i: Int32) in st.text(q, i).map(JSONValue.str) ?? .null }
+    let flag = { (i: Int32) in JSONValue.bool(sqlite3_column_int64(q, i) != 0) }
+    let num = { (i: Int32) in JSONValue.num(sqlite3_column_int64(q, i)) }
+    rows[st.text(q, 0) ?? ""] = [
+      "kind": str(1), "deleted": flag(2), "pinned": flag(3), "text": str(4), "sensitive": flag(5),
+      "updatedAt": num(6), "lastUsedAt": num(7), "deviceId": str(8),
+    ]
+  }
+  if let want = e.live, case let got = try st.recent(limit: 100_000).map(\.id), got != want {
+    return "live \(got)"
+  }
+  if let want = e.pending, case let got = try st.pendingSync(limit: 100_000).map(\.id).sorted(),
+    got != want
+  {
+    return "pending \(got)"
+  }
+  if let want = e.blobs {
+    var got: [String] = []
+    try st.run("SELECT DISTINCT clipId FROM blobs ORDER BY clipId") { got.append(st.text($0, 0) ?? "") }
+    if got != want { return "blobs \(got)" }
+  }
+  let wantRows = e.rows ?? [:]
+  if exactRows, Set(rows.keys) != Set(wantRows.keys) { return "row ids \(rows.keys.sorted())" }
+  for (id, fields) in wantRows {
+    for (k, want) in fields where rows[id]?[k] != want {
+      return "\(id) \(k) = \(rows[id]?[k].map(\.description) ?? "(no row)"), want \(want)"
+    }
+  }
+  return nil
 }
 
 /// Throwaway test accounts give their relay slot back.
