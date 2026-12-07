@@ -11,6 +11,7 @@ func runChecks() throws {
   checkPasteAndActions()
   checkSearchSyntax()
   checkCapture()
+  try checkCaptureParity()
   checkPrefsAndAppend()
   checkKeyTapOffMain()
   checkAppearance()

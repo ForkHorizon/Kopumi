@@ -100,6 +100,7 @@ final class PanelController {
 
   func show() {
     guard monitor == nil else { return }
+    Enricher.paused = true
     model.target = NSWorkspace.shared.frontmostApplication
     model.reset()
     panel.setFrame(placement(), display: false)
@@ -117,6 +118,7 @@ final class PanelController {
     guard let m = monitor else { return }
     NSEvent.removeMonitor(m)
     monitor = nil
+    Enricher.paused = false
     panel.orderOut(nil)
     KeyTap.reset()
   }
@@ -182,5 +184,22 @@ final class PanelController {
     let value = unsafeDowncast(bounds, to: AXValue.self)  // type id checked above
     guard AXValueGetValue(value, .cgRect, &rect), rect != .zero else { return nil }
     return rect
+  }
+}
+
+/// A copy still being stored: a blurred bar, no text (it's not known yet whether it's a secret).
+struct SavingRow: View {
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "clock").fontWeight(.light).frame(width: 16)
+      RoundedRectangle(cornerRadius: 3).fill(Theme.muted.opacity(0.5))
+        .frame(width: 160, height: 9).blur(radius: 2)
+      Spacer(minLength: 4)
+    }
+    .font(.system(size: 13))
+    .foregroundStyle(Theme.muted)
+    .padding(.horizontal, 10).padding(.vertical, 7)
+    .accessibilityElement()
+    .accessibilityLabel("Saving…")
   }
 }

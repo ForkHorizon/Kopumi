@@ -42,6 +42,9 @@ func snapshotPanel(to dir: String) throws {
   model.reset()
   try render(panel(model), "\(dir)/panel-light.png", .aqua)
   try render(panel(model), "\(dir)/panel-dark.png", .darkAqua)
+  model.pendingChanged(1)  // a big copy still being stored: a blurred row, no text
+  try render(panel(model), "\(dir)/panel-saving-light.png", .aqua)
+  model.pendingChanged(-1)
   model.selection = model.clips.firstIndex { $0.kind == .text } ?? 0  // text clips have AI actions
   model.toggleActions()
   model.move(1)

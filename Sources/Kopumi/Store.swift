@@ -78,14 +78,16 @@ extension Array where Element == Float {
   init(data: Data) { self = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } }
 }
 
-/// ponytail: one connection on the main thread; heavy work (OCR, models) runs elsewhere and only
-/// reads/writes come back here. Move to an actor if queries ever show up in a profile.
-@MainActor
-final class Store {
+/// One SQLite connection. Rule: one instance per isolation domain (never share an instance across
+/// threads): the main thread has one for UI reads, the Capturer actor another for writes. WAL and
+/// busy_timeout let them work on the same file at once.
+final class Store: @unchecked Sendable {
   static var sensitiveTTL: Int64 { Prefs.secretTTL }
   private var db: OpaquePointer?
   private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
   let deviceId: String
+  /// Checks set this on the Capturer's store: any query on the main thread then fails loudly.
+  var forbidMain = false
 
   /// Append-only: index i upgrades user_version i → i+1. Never edit a shipped entry.
   /// Frozen by checkMigrationsFrozen (a hash per entry).
@@ -154,6 +156,7 @@ final class Store {
   init(path: String, deviceId: String) throws {
     self.deviceId = deviceId
     guard sqlite3_open(path, &db) == SQLITE_OK else { throw DBError(message: "open \(path)") }
+    sqlite3_busy_timeout(db, 3000)  // the other connection's write: wait, don't fail
     try exec(
       """
       PRAGMA journal_mode=WAL;
@@ -176,8 +179,21 @@ final class Store {
     for (i, sql) in Self.migrations.enumerated() where i >= version {
       try exec("BEGIN; \(sql) PRAGMA user_version = \(i + 1); COMMIT;")
     }
-    // ponytail: full reindex each launch keeps the index honest (rowids can move); O(history), fine to ~100k.
-    try exec("BEGIN; \(Self.reindexSQL) COMMIT;")
+    // No index work on a normal launch (the triggers keep it honest; Capturer.checkIndex verifies
+    // it later). Only after a migration, which may have changed what belongs in it.
+    if version < Self.migrations.count { try reindex() }
+  }
+
+  /// Search index = live, non-secret clips, from scratch. O(history).
+  func reindex() throws { try exec("BEGIN; \(Self.reindexSQL) COMMIT;") }
+
+  /// Live clips a prune could remove (pinned ones never are).
+  func liveCount() throws -> Int {
+    var n = 0
+    try run("SELECT count(*) FROM clips WHERE deleted=0 AND pinned=0") {
+      n = Int(sqlite3_column_int64($0, 0))
+    }
+    return n
   }
 
   /// Insert, or bump the existing row if the same content was copied before. Returns the clip id.
@@ -187,7 +203,7 @@ final class Store {
     let meta =
       c.meta.isEmpty ? nil : String(data: try JSONEncoder().encode(c.meta), encoding: .utf8)
     var id = id ?? uuidv7(now: now)
-    try run("BEGIN")
+    try run("BEGIN IMMEDIATE")  // see applyRemote
     do {
       try run(
         """
@@ -427,6 +443,7 @@ final class Store {
   }
 
   func run(_ sql: String, _ args: [Any?] = [], row: ((OpaquePointer) -> Void)? = nil) throws {
+    precondition(!(forbidMain && Thread.isMainThread), "DB call on the main thread: \(sql)")
     var st: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let st else { throw error() }
     defer { sqlite3_finalize(st) }
