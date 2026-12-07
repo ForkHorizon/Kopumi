@@ -101,6 +101,7 @@ final class PanelController {
   func show() {
     guard monitor == nil else { return }
     Enricher.paused = true
+    KeyTap.panelOpen = true
     model.target = NSWorkspace.shared.frontmostApplication
     model.reset()
     panel.setFrame(placement(), display: false)
@@ -119,6 +120,7 @@ final class PanelController {
     NSEvent.removeMonitor(m)
     monitor = nil
     Enricher.paused = false
+    KeyTap.panelOpen = false
     panel.orderOut(nil)
     KeyTap.reset()
   }

@@ -13,6 +13,7 @@ actor Capturer {
   /// Builds and stores one copy. `ifNew`: only when that content isn't in the history yet.
   func ingest(_ s: PasteSnapshot, ifNew: Bool = false) -> (id: String, clip: NewClip)? {
     guard let clip = Watcher.build(s) else { return nil }
+    try? store.dropExpiredSecrets()  // before dedupe: an expired secret copied again is new
     if ifNew, (try? store.has(contentHash: clip.contentHash)) != false { return nil }
     return (try? save(clip)).map { ($0, clip) }
   }
@@ -20,7 +21,8 @@ actor Capturer {
   /// Stores a clip (a merge, a screenshot); prunes only when well over the limit.
   func save(_ clip: NewClip) throws -> String {
     let id = try store.upsert(clip)
-    // ponytail: the full prune (and secret expiry) runs on the 60 s timer; a copy only pays a count.
+    // ponytail: the full prune runs only past +50 and when the panel or menu opens; a copy only
+    // pays a count. Secret expiry is enforced at read time meanwhile.
     if try store.liveCount() > Prefs.maxItems + 50 { try store.prune(maxItems: Prefs.maxItems) }
     return id
   }

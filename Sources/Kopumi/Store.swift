@@ -238,17 +238,23 @@ final class Store: @unchecked Sendable {
     return id
   }
 
-  func recent(limit: Int) throws -> [Clip] { try search(SearchQuery(""), limit: limit) }
+  func recent(limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
+    try search(SearchQuery(""), limit: limit, now: now)
+  }
 
   func search(_ query: String, limit: Int) throws -> [Clip] {
     try search(SearchQuery(query), limit: limit)
   }
 
+  /// Live and not an expired secret: expiry holds at read time, before `prune` deletes the row.
+  static let visible =
+    "clips.deleted=0 AND NOT (clips.sensitive=1 AND clips.expiresAt IS NOT NULL AND clips.expiresAt < ?)"
+
   /// Keyword search (word-prefix match over text, title, OCR) + filters, newest first.
-  func search(_ q: SearchQuery, limit: Int) throws -> [Clip] {
+  func search(_ q: SearchQuery, limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
     var from = "clips"
-    var conds = ["clips.deleted=0"]
-    var args: [Any?] = []
+    var conds = [Self.visible]
+    var args: [Any?] = [now]
     let words = q.text.split(whereSeparator: \.isWhitespace)
     if !words.isEmpty {
       from = "clips_fts JOIN clips ON clips.rowid = clips_fts.rowid"
@@ -282,11 +288,14 @@ final class Store: @unchecked Sendable {
   func clip(id: String) throws -> Clip? { try clips(ids: [id]).first }
 
   /// Live clips for the given ids, in the given order.
-  func clips(ids: [String]) throws -> [Clip] {
+  func clips(ids: [String], now: Int64 = nowMs()) throws -> [Clip] {
     guard !ids.isEmpty else { return [] }
     var byId: [String: Clip] = [:]
     let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
-    try run("SELECT \(Self.cols) FROM clips WHERE deleted=0 AND id IN (\(marks))", ids) {
+    try run(
+      "SELECT \(Self.cols) FROM clips WHERE \(Self.visible) AND id IN (\(marks))",
+      [now as Any?] + ids
+    ) {
       let c = self.clip($0)
       byId[c.id] = c
     }
@@ -392,11 +401,16 @@ final class Store: @unchecked Sendable {
   /// Retention is per device, so these tombstones stay local (a phone keeping 500 clips must not
   /// delete a Mac's 5000).
   func prune(maxItems: Int, now: Int64 = nowMs()) throws {
-    try run("DELETE FROM clips WHERE sensitive=1 AND expiresAt < ?", [now])
+    try dropExpiredSecrets(now: now)
     try tombstone(
       where: """
         id IN (SELECT id FROM clips WHERE deleted=0 AND pinned=0 ORDER BY lastUsedAt DESC LIMIT -1 OFFSET ?)
         """, [maxItems], now: now, sync: false)
+  }
+
+  /// Hard-deletes expired secrets (cheap: run on every capture, so a re-copy starts fresh).
+  func dropExpiredSecrets(now: Int64 = nowMs()) throws {
+    try run("DELETE FROM clips WHERE sensitive=1 AND expiresAt < ?", [now])
   }
 
   // ponytail: tombstones pile up forever; purge old ones once sync defines "everyone has seen it".

@@ -24,6 +24,9 @@ func runChecks() throws {
   try checkSecretFlagAndFTS()
   try checkPairingLinkSecret()
   checkSelectionKept()
+  checkResolveSource()
+  checkAdaptiveInterval()
+  try checkSecretTTLRead()
   print("checks passed")
 }
 

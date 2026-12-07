@@ -338,3 +338,80 @@ func checkTwoConnections() async throws {
   let final = try Store(path: path, deviceId: "mac").liveCount()
   precondition(seen > 0 && final == 600, "both loops ran without errors (\(final) rows)")
 }
+
+// MARK: - T03: event-driven capture
+
+/// Which app a copy is attributed to, and when an unclear source with an ignored app is dropped.
+func checkResolveSource() {
+  let pw = "com.1password.1password"  // built-in ignored
+  typealias H = Watcher.CopyHint
+  let cases: [(String, H?, String?, String?, TimeInterval?, Watcher.SourceDecision)] = [
+    // name, hint, prev, cur, switchedAt (lastTickAt = 10, now = 10.5)
+    ("hint wins", H(app: "a", at: 10.2), "b", "b", nil, .app("a")),
+    ("hint wins over a switch before it", H(app: "a", at: 10.2), "b", "a", 10.1, .app("a")),
+    ("menu copy in ignored, ⌘Tab, ⌘C", H(app: "a", at: 10.2), pw, "a", 10.1, .drop),
+    ("hint, switch before the last tick", H(app: "a", at: 10.2), pw, "a", 9.5, .app("a")),
+    ("hint, then ⌘Tab to ignored", H(app: "a", at: 10.2), "a", pw, 10.3, .drop),
+    ("hint in ignored, then ⌘Tab", H(app: pw, at: 10.2), pw, "a", 10.3, .drop),
+    ("hint, then ⌘Tab, nothing ignored", H(app: "a", at: 10.2), "a", "b", 10.3, .app("a")),
+    ("switch from ignored drops", nil, pw, "a", 10.1, .drop),
+    ("switch to ignored drops", nil, "a", pw, 10.1, .drop),
+    ("switch without ignored uses prev", nil, "a", "b", 10.1, .app("a")),
+    ("no switch uses cur", nil, "a", "a", nil, .app("a")),
+    ("switch before the last tick is no switch", nil, pw, "a", 9.5, .app("a")),
+    ("stale hint ignored", H(app: "a", at: 9.0), "b", "b", nil, .app("b")),
+    ("stale hint, switch to ignored", H(app: "a", at: 9.0), "a", pw, 10.1, .drop),
+  ]
+  for (name, hint, prev, cur, sw, want) in cases {
+    let got = Watcher.resolveSource(
+      hint: hint, apps: (prev, cur), switchedAt: sw, lastTickAt: 10, now: 10.5)
+    expect(got == want, "resolveSource \(name): \(got)")
+  }
+  // A user-ignored app counts too.
+  let saved = Prefs.ignoredApps
+  defer { Prefs.ignoredApps = saved }
+  Prefs.ignoredApps = ["com.example.kopumi-check"]
+  expect(
+    Watcher.resolveSource(
+      hint: nil, apps: ("com.example.kopumi-check", "a"), switchedAt: 10.1, lastTickAt: 10,
+      now: 10.5) == .drop, "resolveSource: Prefs.ignoredApps")
+  // ⌘Tab chains: an ignored app passed through stays the candidate until the next tick.
+  expect(Watcher.nextPrev(prev: "a", leaving: pw) == pw, "chain A → ignored → B keeps ignored")
+  expect(Watcher.nextPrev(prev: "x", leaving: "a") == "x", "chain X → A → B keeps X")
+  expect(Watcher.nextPrev(prev: pw, leaving: "a") == pw, "ignored stays until the next tick")
+}
+
+/// 250 ms / 50 ms leeway for 3 s after a hint or app switch, otherwise 1 s / 200 ms.
+func checkAdaptiveInterval() {
+  func iv(_ now: TimeInterval, _ last: TimeInterval?) -> [TimeInterval] {
+    let r = Watcher.interval(now: now, lastHintOrSwitch: last)
+    return [r.repeat, r.leeway]
+  }
+  expect(iv(100, nil) == [1, 0.2], "idle: 1 s")
+  expect(iv(100, 99) == [0.25, 0.05], "just after a hint: 250 ms")
+  expect(iv(100, 97.1) == [0.25, 0.05], "still fast before 3 s")
+  expect(iv(100, 97) == [1, 0.2], "back to 1 s after 3 s")
+}
+
+/// An expired secret is hidden by every read path even before `prune` deletes it.
+@MainActor
+func checkSecretTTLRead() throws {
+  try withTempStore { store in
+    let plain = try store.upsert(textClip("plain"), now: 1)
+    let secret = try store.upsert(textClip("sk-secret", secret: true), now: 2)
+    let fresh = Int64(3)
+    let expired = 2 + Store.sensitiveTTL + 1
+    expect(try store.recent(limit: 10, now: fresh).count == 2, "fresh secret visible")
+    expect(try store.recent(limit: 10, now: expired).map(\.id) == [plain], "recent hides expired")
+    expect(
+      try store.search(SearchQuery("secret"), limit: 10, now: expired).isEmpty,
+      "search hides expired")
+    expect(
+      try store.clips(ids: [secret, plain], now: expired).map(\.id) == [plain],
+      "clips(ids:) hides expired")
+    expect(try store.clips(ids: [secret], now: fresh).count == 1, "fresh secret by id")
+    // A capture hard-deletes expired secrets first, so the same secret copied again is fresh.
+    try store.dropExpiredSecrets(now: expired)
+    expect(try store.clips(ids: [secret], now: 0).isEmpty, "expired secret deleted")
+  }
+}

@@ -123,20 +123,21 @@ func checkSecretFlagAndFTS() throws {
   // Copied again now that it's a secret.
   c.sensitive = true
   try s.upsert(c, now: 2)
-  expect(try s.clip(id: id)?.sensitive == true, "flag kept")
+  expect(try s.clips(ids: [id], now: 0).first?.sensitive == true, "flag kept")
   expect(try hits(s) == 0, "secret left the index after upsert")
   expect(try s.pendingSync(limit: 9).allSatisfy { $0.id != id }, "secret never pushed")
   // A later copy the classifier doesn't flag (rules change): still a secret (MAX).
   c.sensitive = false
   try s.upsert(c, now: 3)
-  expect(try s.clip(id: id)?.sensitive == true && hits(s) == 0, "MAX keeps the flag")
+  expect(
+    try s.clips(ids: [id], now: 0).first?.sensitive == true && hits(s) == 0, "MAX keeps the flag")
   // A record from a device that didn't flag it.
   let remote = SyncRecord(
     id: "01936c2e-7b1a-7c00-8000-000000000501", createdAt: 4, updatedAt: 4, lastUsedAt: 4,
     deviceId: "phone", kind: "text", text: "ghp_" + String(repeating: "c", count: 36),
     contentHash: "text:remote-secret", pinned: false, deleted: false)
   try s.applyRemote(remote, now: 4)
-  expect(try s.clip(id: remote.id)?.sensitive == true, "remote secret flagged")
+  expect(try s.clips(ids: [remote.id], now: 0).first?.sensitive == true, "remote secret flagged")
   expect(try s.pendingSync(limit: 9).isEmpty, "remote secret never pushed")
   // Deleting and expiring secrets keeps the index sound; ordinary text is still found.
   try s.upsert(textClip("plain words"), now: 5)
@@ -167,7 +168,7 @@ func checkSecretFlagAndFTS() throws {
       contentHash: Watcher.hash("text", Data(text.utf8)),
       pinned: false, deleted: false)
     try t.applyRemote(twin, now: 12)
-    expect(try t.clip(id: twin.id)?.sensitive == true, "kept twin is flagged")
+    expect(try t.clips(ids: [twin.id], now: 0).first?.sensitive == true, "kept twin is flagged")
     expect(try t.clip(id: local) == nil, "local copy gave way")
     expect(try t.pendingSync(limit: 9).allSatisfy { $0.text == nil }, "no secret text pushed")
     expect(try t.search("diary", limit: 9).isEmpty, "not indexed")

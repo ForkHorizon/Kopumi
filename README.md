@@ -13,6 +13,21 @@ A smart clipboard manager for macOS 26+ (Apple Silicon). It lives in the menu ba
 
 Needs only the Xcode Command Line Tools. `run.sh` signs with your "Apple Development" certificate if you have one, so macOS keeps the Accessibility permission across rebuilds; otherwise it signs ad-hoc and may ask again.
 
+### Capture latency and energy
+
+Capture is event-driven: a ⌘C/⌘X seen by the key tap ticks at +40/+150/+400 ms and names the source app at the key press. Other copies (menu, drag, scripts) rely on one timer, 250 ms for 3 s after a copy or an app switch and 1 s otherwise, paused while the screens or the system sleep. Signposts (subsystem `com.daliys.kopumi`, category `capture`):
+
+- `copy`: from the key press reaching the main thread to the stored clip. Its begin message gives the tap→main hop (`tap→main N ms`): add that to the interval. A `seen` event marks when the pasteboard moved. The end message is `stored`, `dropped`, `not stored` or `no change in 400 ms`. Target: p50 under 60 ms.
+- `hold`: the ⌘V hold timer, from its start to the moment it fires. The end message says how late it fired (`fired, late N ms`) or `cancelled`. Target: p95 within 20 ms of the hold delay.
+
+To read them, open Instruments ▸ Points of Interest (or the os_signpost instrument) attached to Kopumi, or run:
+
+```sh
+log stream --predicate 'subsystem == "com.daliys.kopumi" AND category == "capture"' --signpost --style compact
+```
+
+Idle (no copies, panel closed), Activity Monitor's Energy tab should show "Preventing App Nap: No". The `.latencyCritical` activity runs only while ⌘ is down or the panel is open.
+
 ## Release
 
 ```sh

@@ -126,6 +126,7 @@ final class MenuController: NSObject, NSMenuDelegate {
       note.isEnabled = false
       menu.addItem(.separator())
     }
+    Task(priority: .utility) { await capturer.prune() }  // hard-deletes expired secrets soon
     let clips = (try? store.recent(limit: 10)) ?? []
     if clips.isEmpty {
       menu.addItem(withTitle: "Nothing copied yet", action: nil, keyEquivalent: "").isEnabled =
@@ -271,12 +272,15 @@ Task(priority: .background) {  // the search index is checked later, not at laun
   try? await Task.sleep(for: .seconds(30))
   await capturer.checkIndex()
 }
-KeyTap.onHold = { panelController.show() }
+KeyTap.onHold = {
+  Task(priority: .utility) { await capturer.prune() }  // no prune timer: prune when it opens
+  panelController.show()
+}
 panelController.model.openSettings = {
   panelController.hide()
   menuController.openSettings()
 }
-KeyTap.onCopy = { at, double in watcher.copied(at: at, double: double) }
+KeyTap.onCopy = { app, at, double in watcher.copied(app: app, at: at, double: double) }
 
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.
