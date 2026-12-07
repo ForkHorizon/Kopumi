@@ -1,0 +1,1 @@
+This commit holds T03 (event-driven, energy-aware capture, PR #13), not T02. Its message and author were copied from the #12 merge by a mistaken 'git commit --amend' after the pre-commit lint hook rejected the T03 commit. Real #12 merge: 2aa6dc5.
