@@ -29,7 +29,12 @@ final class Watcher {
   var onChange: () -> Void = {}
   /// +1 when a copy takes a while to store, -1 once it's stored (the panel's "Saving…" row).
   var onPending: (Int) -> Void = { _ in }
-  private var lastCount = NSPasteboard.general.changeCount
+  /// Whether macOS lets Kopumi read copies; while not `.ok` only `changeCount` is read.
+  let access: AccessGuard
+  /// Injectable for checks: the pasteboard and the one function that reads its contents.
+  var pasteboard = NSPasteboard.general
+  var read: @MainActor (NSPasteboard, String?) -> SnapResult = Watcher.read
+  private lazy var lastCount = pasteboard.changeCount
   /// When something was last copied on this Mac (not by Kopumi itself).
   private(set) var lastChangeMs: Int64 = 0
   /// The newest queued capture: each one waits for the one before, so copies land in order.
@@ -57,6 +62,8 @@ final class Watcher {
   }
   /// The latest press not yet matched by a pasteboard change.
   private var hint: CopyHint?
+  /// Where the last copy made while reads were blocked came from (for the recovery capture).
+  private var blockedSource: SourceDecision?
   /// Frontmost app now, and the candidate it replaced since the last tick: the app at the last
   /// tick, or an ignored app passed through on the way (sticky until the next tick).
   private var curApp: String?
@@ -76,18 +83,30 @@ final class Watcher {
   private var copySpan: (id: OSSignpostID, state: OSSignpostIntervalState)?
   private static let log = Logger(subsystem: "com.daliys.kopumi", category: "capture")
 
-  init(store: Store, capturer: Capturer) {
+  init(store: Store, capturer: Capturer, access: AccessGuard = AccessGuard(read: { .alwaysAllow }))
+  {
     self.store = store
     self.capturer = capturer
+    self.access = access
+  }
+
+  /// Something copied while Kopumi wasn't running or couldn't read: keep it, unless it's already
+  /// in the history. At launch and once when access comes back.
+  func captureCurrent() {
+    lastCount = pasteboard.changeCount  // a later tick must not see this copy as new
+    // Recovery: the copy's source as the blocked tick saw it (an ignored app stays unread).
+    let source = blockedSource ?? .app(nil)
+    blockedSource = nil
+    guard access.state == .ok, !Prefs.isPaused, case .app(let app) = source,
+      !Self.isIgnored(app), case .snap(let s) = read(pasteboard, app)
+    else { return }
+    enqueue {
+      if await self.capturer.ingest(s, ifNew: true) != nil { self.onChange() }
+    }
   }
 
   func start() {
-    // Something copied while Kopumi wasn't running: keep it, unless it's already in the history.
-    if !Prefs.isPaused, let s = Self.snapshot(NSPasteboard.general, sourceApp: nil) {
-      enqueue {
-        if await self.capturer.ingest(s, ifNew: true) != nil { self.onChange() }
-      }
-    }
+    captureCurrent()
     curApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     prevApp = curApp
     // Created here, not in init: a source released before it was ever resumed would crash.
@@ -205,14 +224,14 @@ final class Watcher {
   }
 
   /// Main thread: only notices the copy and snapshots the pasteboard; the Capturer does the rest.
-  private func tick() {
+  func tick() {
     let now = ProcessInfo.processInfo.systemUptime
     defer {
       lastTickAt = now
       prevApp = curApp
       reschedule(now: now)
     }
-    let pb = NSPasteboard.general
+    let pb = pasteboard
     guard pb.changeCount != lastCount else { return }
     lastCount = pb.changeCount  // also while paused, so resuming doesn't grab an old copy
     lastSeenAt = now
@@ -225,18 +244,40 @@ final class Watcher {
     hint = nil  // used up: a later copy from the menu or a script must not inherit it
     // Any copy here (stored or not), so a phone clip arriving later never replaces it.
     if pb.changeCount != Paster.lastWrite { lastChangeMs = nowMs() }
-    guard case .app(let app) = source else {
+    // Catches a switch to Ask/Deny at the copy, not minutes later (reads only accessBehavior).
+    if access.state == .ok { access.refresh() }
+    if access.state != .ok { blockedSource = source }
+    let outcome: SnapResult
+    if case .app(let app) = source {
+      // Not allowed to read: no types, no contents; only a content-free ghost row.
+      guard access.state == .ok else {
+        if !Prefs.isPaused, pb.changeCount != Paster.lastWrite, !Self.isIgnored(app) {
+          access.ghost(pb, app: app)
+        }
+        if let span { Self.signposter.endInterval("copy", span.state, "not read") }
+        return
+      }
+      outcome =
+        Prefs.isPaused
+        ? .skipped(.paused)
+        : pb.changeCount == Paster.lastWrite  // our own paste-from-history
+          ? .skipped(.ownWrite) : read(pb, app)
+    } else {
       Self.log.debug("copy dropped: app switch with an ignored app, source unclear")
-      if let span { Self.signposter.endInterval("copy", span.state, "dropped") }
-      return
+      outcome = .skipped(.dropped)
     }
-    guard !Prefs.isPaused, pb.changeCount != Paster.lastWrite,  // our own paste-from-history
-      let snap = Self.snapshot(pb, sourceApp: app)
-    else {
+    switch outcome {
+    case .snap(let snap):
+      access.record(.stored)
+      ingest(snap, span: span?.state)
+    case .skipped(let why):
+      access.record(.skipped(why))
       if let span { Self.signposter.endInterval("copy", span.state, "not stored") }
-      return
+    case .failed:
+      Self.log.notice("copy unreadable: every read came back empty")
+      access.record(.failed)
+      if let span { Self.signposter.endInterval("copy", span.state, "read failed") }
     }
-    ingest(snap, span: span?.state)
   }
 
   /// Queues one snapshot behind every capture before it.
@@ -366,12 +407,27 @@ final class Watcher {
     snapshot(pb, sourceApp: sourceApp).flatMap(build)
   }
 
+  enum SnapResult {
+    case snap(PasteSnapshot)
+    case skipped(SkipReason)
+    case failed
+  }
+
+  static func snapshot(_ pb: NSPasteboard, sourceApp: String?) -> PasteSnapshot? {
+    if case .snap(let s) = read(pb, sourceApp: sourceApp) { s } else { nil }
+  }
+
+  /// Types Kopumi reads; all of them coming back empty means the read was blocked. (`.URL` alone
+  /// isn't read, so it can't count: it would trip the watchdog on web-URL-only copies.)
+  static let readTypes: Set<NSPasteboard.PasteboardType> = [.string, .fileURL, .png, .tiff]
+
   /// The main-thread half of a capture: only the cheap checks and the raw pasteboard bytes.
   /// No hashing, no regexes, no file contents (those run in `build`, on the Capturer).
-  static func snapshot(_ pb: NSPasteboard, sourceApp: String?) -> PasteSnapshot? {
-    guard let types = pb.types, skipTypes.isDisjoint(with: types), !isIgnored(sourceApp) else {
-      return nil
-    }
+  static func read(_ pb: NSPasteboard, sourceApp: String?) -> SnapResult {
+    if isIgnored(sourceApp) { return .skipped(.ignoredApp) }
+    // nil (not the empty list a cleared pasteboard gives) = the read itself failed.
+    guard let types = pb.types else { return .failed }
+    guard skipTypes.isDisjoint(with: types) else { return .skipped(.concealed) }
     func snap(_ p: PasteSnapshot.Payload) -> PasteSnapshot {
       PasteSnapshot(
         changeCount: pb.changeCount, sourceApp: sourceApp,
@@ -388,31 +444,37 @@ final class Watcher {
           .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
         ])
         : nil
-      return snap(
-        .files(
-          urls,
-          single: info.map {
-            .init(
-              isRegular: $0.isRegularFile == true, size: $0.fileSize ?? .max,
-              mtime: $0.contentModificationDate?.timeIntervalSince1970 ?? 0)
-          }))
+      return .snap(
+        snap(
+          .files(
+            urls,
+            single: info.map {
+              .init(
+                isRegular: $0.isRegularFile == true, size: $0.fileSize ?? .max,
+                mtime: $0.contentModificationDate?.timeIntervalSince1970 ?? 0)
+            })))
     }
-    // Whitespace only: nothing to keep.
-    if let text = pb.string(forType: .string),
-      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    {
-      // Read even for a secret (not known yet); `build` drops them then.
-      let rich: [Blob] = [NSPasteboard.PasteboardType.rtf, .html].compactMap { t in
-        pb.data(forType: t).flatMap { $0.count < maxBlobBytes ? (t.rawValue, $0) : nil }
+    var skipped: SkipReason?
+    // Whitespace only: nothing to keep (but a picture alongside it still is).
+    if let text = pb.string(forType: .string), !text.isEmpty {
+      if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        skipped = .whitespace
+      } else {
+        // Read even for a secret (not known yet); `build` drops them then.
+        let rich: [Blob] = [NSPasteboard.PasteboardType.rtf, .html].compactMap { t in
+          pb.data(forType: t).flatMap { $0.count < maxBlobBytes ? (t.rawValue, $0) : nil }
+        }
+        return .snap(snap(.text(text, rich: rich)))
       }
-      return snap(.text(text, rich: rich))
     }
     for t in [NSPasteboard.PasteboardType.png, .tiff] {
-      if let img = pb.data(forType: t), img.count < maxBlobBytes {
-        return snap(.image(uti: t.rawValue, data: img))
+      if let img = pb.data(forType: t), !img.isEmpty {
+        if img.count < maxBlobBytes { return .snap(snap(.image(uti: t.rawValue, data: img))) }
+        skipped = .tooBig
       }
     }
-    return nil
+    if let skipped { return .skipped(skipped) }
+    return readTypes.isDisjoint(with: types) ? .skipped(.unsupported) : .failed
   }
 
   /// The heavy half of a capture: hashing, secret regexes, classification, file contents.

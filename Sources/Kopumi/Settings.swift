@@ -173,6 +173,7 @@ struct SettingsView: View {
         }
         LabeledContent("Never record copies from") { Button("Add App…", action: addApp) }
         note("Password managers are always ignored.")
+        if let access = AccessGuard.shared { AccessRow(access: access) }
       }
       cloudSection
       if let sync = Sync.shared { SyncSection(sync: sync) }
