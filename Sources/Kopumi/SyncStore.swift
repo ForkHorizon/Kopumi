@@ -42,12 +42,16 @@ extension Store {
     contentHash, pinned, derivedFrom, deleted
     """
 
-  /// Clips changed here since the last push. Secrets never leave the device.
+  /// Clips changed here since the last push. Secrets never leave the device; the deletion of one
+  /// that came from another device does (a tombstone holds no content), so it goes there too.
   func pendingSync(limit: Int) throws -> [SyncRecord] {
     var out: [SyncRecord] = []
     try run(
-      "SELECT \(Self.syncCols) FROM clips WHERE dirty=1 AND sensitive=0 ORDER BY updatedAt LIMIT ?",
-      [limit]
+      """
+      SELECT \(Self.syncCols) FROM clips WHERE dirty=1 AND (sensitive=0 OR (deleted=1 AND deviceId<>?))
+      ORDER BY updatedAt LIMIT ?
+      """,
+      [deviceId, limit]
     ) { st in
       out.append(
         SyncRecord(
@@ -69,7 +73,8 @@ extension Store {
   }
 
   /// Everything goes up again (new account after "unpair all").
-  func markAllDirty() throws { try run("UPDATE clips SET dirty=1") }
+  // Skips tombstones: prune leaves local-only ones that must never reach other devices.
+  func markAllDirty() throws { try run("UPDATE clips SET dirty=1 WHERE deleted=0") }
 
   /// Applies a record from another device. Returns true if anything changed here.
   @discardableResult
@@ -82,14 +87,18 @@ extension Store {
     var r = remote
     if r.deleted { r.makeTombstone() }
     var dirty = false
+    // Another device may not flag what this one does: a secret is stored as one and never pushed.
+    var secret = r.text.map(isSensitive) ?? false
     try run("BEGIN")
     do {
       if !r.deleted {
-        var twin: (id: String, ts: Int64)?
+        var twin: (id: String, ts: Int64, secret: Bool)?
         try run(
-          "SELECT id, updatedAt FROM clips WHERE contentHash=? AND id<>? AND deleted=0",
+          "SELECT id, updatedAt, sensitive FROM clips WHERE contentHash=? AND id<>? AND deleted=0",
           [r.contentHash, r.id]
-        ) { twin = (self.text($0, 0)!, sqlite3_column_int64($0, 1)) }
+        ) { twin = (self.text($0, 0)!, sqlite3_column_int64($0, 1), sqlite3_column_int($0, 2) != 0) }
+        // A local secret never gives way to an unflagged copy: whichever row stays is flagged.
+        if twin?.secret == true { secret = true }
         if let twin {  // same content on both devices: the smaller id stays
           if twin.id < r.id {
             r.makeTombstone()
@@ -102,8 +111,12 @@ extension Store {
       }
       try run(
         """
-        INSERT INTO clips(\(Self.syncCols), sensitive, dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)
+        INSERT INTO clips(\(Self.syncCols), sensitive, expiresAt, dirty)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
+          sensitive=MAX(clips.sensitive, excluded.sensitive),
+          expiresAt=CASE WHEN excluded.sensitive=1 AND clips.sensitive=0 THEN excluded.expiresAt
+            ELSE clips.expiresAt END,
           createdAt=excluded.createdAt, updatedAt=excluded.updatedAt,
           lastUsedAt=excluded.lastUsedAt, deviceId=excluded.deviceId, kind=excluded.kind,
           sourceApp=excluded.sourceApp, text=excluded.text, title=excluded.title,
@@ -114,8 +127,11 @@ extension Store {
         """,
         [
           r.id, r.createdAt, r.updatedAt, r.lastUsedAt, r.deviceId, r.kind, r.sourceApp, r.text,
-          r.title, r.meta, r.contentHash, r.pinned, r.derivedFrom, r.deleted, dirty,
+          r.title, r.meta, r.contentHash, r.pinned, r.derivedFrom, r.deleted,
+          // A tombstone holds no secret and must reach the other devices.
+          secret && !r.deleted, secret && !r.deleted ? now + Store.sensitiveTTL : nil, dirty,
         ])
+      if secret { try run("DELETE FROM embeddings WHERE clipId=?", [r.id]) }
       if r.deleted {
         try run("DELETE FROM blobs WHERE clipId=?", [r.id])
         try run("DELETE FROM embeddings WHERE clipId=?", [r.id])
@@ -126,6 +142,27 @@ extension Store {
       throw error
     }
     return true
+  }
+
+  /// Images from other devices whose picture isn't here yet, newest first (the relay keeps them 7 days).
+  func imagesMissingBlob(since: Int64, limit: Int) throws -> [String] {
+    var ids: [String] = []
+    try run(
+      """
+      SELECT id FROM clips WHERE kind='image' AND deleted=0 AND deviceId<>? AND lastUsedAt>?
+        AND id NOT IN (SELECT clipId FROM blobs) ORDER BY lastUsedAt DESC LIMIT ?
+      """, [deviceId, since, limit]
+    ) { ids.append(self.text($0, 0)!) }
+    return ids
+  }
+
+  func saveBlob(id: String, uti: String, data: Data) throws {
+    try run("INSERT OR REPLACE INTO blobs(clipId, uti, data) VALUES(?,?,?)", [id, uti, data])
+    try run("UPDATE clips SET enrichedAt=NULL WHERE id=?", [id])  // now its picture can be read
+  }
+
+  func deleteKV(prefix: String) throws {
+    try run("DELETE FROM kv WHERE substr(key, 1, ?) = ?", [prefix.count, prefix])
   }
 
   func kv(_ key: String) throws -> String? {
@@ -142,3 +179,20 @@ extension Store {
     }
   }
 }
+
+/// The clip to put on the pasteboard after a pull: the newest text copied on another device in
+/// the last 5 minutes and after `after` (this Mac's own last copy, or the last one we put there).
+/// Like Android's clipboardPick (plus images), so Cmd+V pastes what was just copied on the phone.
+/// Records here are ones just applied from the relay, i.e. changed elsewhere: also a clip made on
+/// this Mac and copied again on the phone (its deviceId is still this Mac's). Images that only
+/// appeared (screenshots, downloads: `appearedSources`) aren't copies and stay in history.
+func remotePick(_ records: [SyncRecord], after: Int64, now: Int64) -> SyncRecord? {
+  records.filter {
+    !$0.deleted && ($0.text != nil || $0.kind == "image") && $0.kind != "files"
+      && !($0.kind == "image" && appearedSources.contains($0.sourceApp ?? ""))
+      && $0.lastUsedAt > after && $0.lastUsedAt > now - 5 * 60_000
+  }.max { $0.lastUsedAt < $1.lastUsedAt }
+}
+
+/// Image sources that mean "appeared on the device", not "copied" (same set as Android's SyncCore.kt).
+let appearedSources: Set<String> = ["Screenshot", "Saved image", "com.apple.screenshot.launcher"]

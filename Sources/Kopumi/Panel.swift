@@ -130,6 +130,8 @@ final class PanelController {
     case 36, 76: model.enter(forcePlain: flags.contains(.option))  // ↩ / enter
     case 53: if !model.back() { hide() }  // esc
     case 43 where flags.contains(.command): model.openSettings()  // ⌘,
+    case 51 where flags.contains(.command): model.deleteSelected()  // ⌘⌫
+    case 35 where flags.contains(.command): model.togglePin()  // ⌘P
     default:
       guard flags.contains(.command), let n = Int(chars), (1...9).contains(n) else { return false }
       model.paste(n - 1)

@@ -1,11 +1,14 @@
 // Pasteboard watcher (capture) and paster (put a clip back and paste it).
 import AppKit
 import CryptoKit
+import UniformTypeIdentifiers
 
 /// Polls the pasteboard and saves every new copy. Fast and dumb: no AI here.
 @MainActor
 final class Watcher {
   static let maxBlobBytes = 20_000_000
+  /// Files bigger than this stay a path (the relay takes ~8 MB per file).
+  nonisolated static let maxFileSyncBytes = 8_000_000
 
   /// nspasteboard.org conventions used by password managers.
   static let skipTypes: Set<NSPasteboard.PasteboardType> = [
@@ -20,10 +23,31 @@ final class Watcher {
   let store: Store
   var onChange: () -> Void = {}
   private var lastCount = NSPasteboard.general.changeCount
+  /// When something was last copied on this Mac (not by Kopumi itself).
+  private(set) var lastChangeMs: Int64 = 0
+
+  /// One stored copy, for the double Cmd+C merge (`storedAt` = system uptime, like key events).
+  struct Captured: Equatable {
+    var changeCount: Int
+    var id: String
+    var storedAt: TimeInterval
+    var sourceApp: String?
+    var sensitive: Bool
+  }
+  /// The last few copies stored, newest last.
+  var captures: [Captured] = []
 
   init(store: Store) { self.store = store }
 
   func start() {
+    // Something copied while Kopumi wasn't running: keep it, unless it's already in the history.
+    let pb = NSPasteboard.general
+    if !Prefs.isPaused, let clip = Self.capture(pb, sourceApp: nil),
+      (try? store.has(contentHash: clip.contentHash)) == false
+    {
+      try? store.upsert(clip)
+      onChange()
+    }
     // The run loop retains scheduled timers, so they need no stored reference.
     Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
@@ -37,42 +61,80 @@ final class Watcher {
     let pb = NSPasteboard.general
     guard pb.changeCount != lastCount else { return }
     lastCount = pb.changeCount  // also while paused, so resuming doesn't grab an old copy
+    // Any copy here (stored or not), so a phone clip arriving later never replaces it.
+    if pb.changeCount != Paster.lastWrite { lastChangeMs = nowMs() }
     guard !Prefs.isPaused, pb.changeCount != Paster.lastWrite,  // our own paste-from-history
       let clip = Self.capture(
         pb, sourceApp: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     else { return }
     do {
-      try store.upsert(clip)
+      let id = try store.upsert(clip)
+      captures = (captures + [
+        Captured(
+          changeCount: pb.changeCount, id: id, storedAt: ProcessInfo.processInfo.systemUptime,
+          sourceApp: clip.sourceApp, sensitive: clip.sensitive)
+      ]).suffix(4)
       try store.prune(maxItems: Prefs.maxItems)
       onChange()
+      if clip.kind == .image, let img = pictureData(clip.blobs).flatMap({ NSImage(data: $0) }) {
+        Toast.show(img)  // screenshots to the clipboard get no other feedback
+      }
     } catch { print("store:", error) }
   }
 
-  /// Double Cmd+C: append the text just copied to the clip before it, and put the result on the
-  /// pasteboard so the next paste gives both.
-  func appendLatest() {
+  /// A plain Cmd+C at `pressAt` (system uptime): store the copy as soon as it lands (apps take
+  /// 0–300 ms to write the pasteboard), and on the second press of a double Cmd+C merge the two.
+  func copied(at pressAt: TimeInterval, double: Bool) {
     Task {
-      try? await Task.sleep(for: .milliseconds(150))  // let the second copy land
-      tick()
-      guard let recent = try? store.recent(limit: 2), recent.count == 2,
-        let merged = Self.appended(recent[1], to: recent[0]), let text = merged.text
-      else { return }
-      do {
-        try store.upsert(merged)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        Paster.lastWrite = pb.changeCount
-        lastCount = pb.changeCount
-        onChange()
-      } catch { print("append:", error) }
+      for _ in 0..<10 {  // every 40 ms, up to 400 ms
+        tick()
+        if let last = captures.last, last.storedAt >= pressAt { break }
+        try? await Task.sleep(for: .milliseconds(40))
+      }
+      if double { mergeLatest(pressAt: pressAt) }
     }
   }
 
-  /// `previous` + newline + `new`; nil for secrets, images, files, or a repeat of the same text.
+  /// The two copies a double Cmd+C at `pressAt` made, or nil when unsure: the second press stored
+  /// nothing (no selection, password manager, ignored app, pause), the first copy isn't from just
+  /// before it, they come from different apps, either is a secret, or the pasteboard moved on.
+  static func doubleCopyPair(_ log: [Captured], pressAt: TimeInterval, changeCount: Int)
+    -> (previous: String, new: String)?
+  {
+    guard log.count >= 2 else { return nil }
+    let new = log[log.count - 1]
+    let prev = log[log.count - 2]
+    guard new.storedAt >= pressAt, prev.storedAt >= pressAt - DoubleTap().window - 0.5,
+      new.sourceApp == prev.sourceApp, !new.sensitive, !prev.sensitive,
+      new.changeCount == changeCount
+    else { return nil }
+    return (prev.id, new.id)
+  }
+
+  /// Double Cmd+C: append the text just copied to the clip copied right before it, and put the
+  /// result on the pasteboard so the next paste gives both. Does nothing at all when unsure.
+  func mergeLatest(pressAt: TimeInterval, pb: NSPasteboard = .general) {
+    guard let pair = Self.doubleCopyPair(captures, pressAt: pressAt, changeCount: pb.changeCount),
+      let clips = try? store.clips(ids: [pair.previous, pair.new]), clips.count == 2,
+      let merged = Self.appended(clips[0], to: clips[1]), let text = merged.text,
+      !isSensitive(text)
+    else { return }
+    do {
+      try store.upsert(merged)
+      pb.clearContents()
+      pb.setString(text, forType: .string)
+      Paster.lastWrite = pb.changeCount
+      Paster.lastUseMs = nowMs()
+      lastCount = pb.changeCount
+      onChange()
+    } catch { print("append:", error) }
+  }
+
+  /// `previous` + newline + `new`; nil for secrets, pinned clips, images, files, or a repeat of
+  /// the same text.
   static func appended(_ previous: Clip, to new: Clip) -> NewClip? {
     let nonText: Set<ClipKind> = [.image, .files]
-    guard !previous.sensitive, !new.sensitive, !nonText.contains(previous.kind),
+    guard !previous.sensitive, !new.sensitive, !previous.pinned, !new.pinned, !nonText.contains(previous.kind),
       !nonText.contains(new.kind), let a = previous.text, let b = new.text, a != b
     else { return nil }
     let text = a + "\n" + b
@@ -92,12 +154,43 @@ final class Watcher {
       as? [URL],
       !urls.isEmpty
     {
+      // One image file (Finder, screenshot thumbnails): keep it as an image so it pastes as a
+      // picture anywhere and syncs to the phone; the file URL still pastes the file in Finder.
+      // Size first: never read a huge file (a 6 GB video) into memory on the main thread (QA #19).
+      let info = urls.count == 1
+        ? try? urls[0].resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey])
+        : nil
+      let size = info?.fileSize ?? .max
+      if urls.count == 1, info?.isRegularFile == true, size < maxBlobBytes,
+        let type = UTType(filenameExtension: urls[0].pathExtension),
+        type.conforms(to: .image), let img = try? Data(contentsOf: urls[0], options: .mappedIfSafe)
+      {
+        return NewClip(
+          kind: .image, text: nil, sourceApp: sourceApp, meta: ["file": urls[0].lastPathComponent],
+          contentHash: hash("image", img),
+          blobs: [(type.identifier, img), (NSPasteboard.PasteboardType.fileURL.rawValue, Data(urls[0].absoluteString.utf8))])
+      }
       let paths = urls.map(\.path).joined(separator: "\n")
+      // One small file (a PDF, a document): keep its contents too, so the phone gets the file
+      // itself, not a Mac path. Pasting here still pastes the file URL.
+      var meta = ["count": "\(urls.count)"]
+      var blobs: [Blob] = []
+      var stamp = ""
+      if urls.count == 1, info?.isRegularFile == true, size <= maxFileSyncBytes,
+        let data = try? Data(contentsOf: urls[0])
+      {
+        meta["file"] = urls[0].lastPathComponent
+        blobs = [(UTType(filenameExtension: urls[0].pathExtension)?.identifier ?? UTType.data.identifier, data)]
+        // The same path with new contents is a new clip, so the phone gets the new file (QA #18).
+        stamp = "\n\(size)\n\(info?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+      }
       return NewClip(
-        kind: .files, text: paths, sourceApp: sourceApp, meta: ["count": "\(urls.count)"],
-        contentHash: hash("files", Data(paths.utf8)))
+        kind: .files, text: paths, sourceApp: sourceApp, meta: meta,
+        contentHash: hash("files", Data((paths + stamp).utf8)), blobs: blobs)
     }
-    if let text = pb.string(forType: .string), !text.isEmpty {
+    if let text = pb.string(forType: .string),
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty  // whitespace only: nothing to keep
+    {
       let secret = isSensitive(text)
       let c = classify(text, sourceApp: sourceApp)
       let rich: [Blob] =
@@ -130,6 +223,8 @@ final class Watcher {
 enum Paster {
   /// changeCount of our own last write, so the Watcher doesn't re-capture it.
   static var lastWrite = -1
+  /// When the user last put something on the pasteboard through Kopumi (paste from history, ⌘C⌘C).
+  static var lastUseMs: Int64 = 0
 
   /// `target` = bundle id of the app receiving the paste; drives context-aware formatting.
   static func paste(_ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false) {
@@ -142,14 +237,26 @@ enum Paster {
       let item = NSPasteboardItem()
       if style == .asCopied || clip.kind == .image {
         for b in blobs { item.setData(b.data, forType: .init(b.uti)) }
+        if clip.kind == .image { addTIFF(item, blobs) }
       }
       if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
       pb.writeObjects([item])
     }
     lastWrite = pb.changeCount
+    lastUseMs = nowMs()
     Task {
       try? await Task.sleep(for: .milliseconds(80))  // let the menu close and focus return
       KeyTap.postCmdV()
     }
   }
+}
+
+/// Many Mac apps paste only TIFF/PNG: a phone picture (WebP, HEIC, JPEG) gets a TIFF too (QA #21).
+@MainActor
+func addTIFF(_ item: NSPasteboardItem, _ blobs: [Blob]) {
+  let types = Set(blobs.map(\.uti))
+  guard !types.contains(UTType.tiff.identifier), !types.contains(UTType.png.identifier),
+    let data = pictureData(blobs), let tiff = NSImage(data: data)?.tiffRepresentation
+  else { return }
+  item.setData(tiff, forType: .tiff)
 }

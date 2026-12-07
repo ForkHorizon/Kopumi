@@ -136,7 +136,8 @@ struct SettingsView: View {
   @AppStorage(Prefs.holdDelayKey) private var holdDelay = 300
   @AppStorage(Prefs.secretMinutesKey) private var secretMinutes = 10
   @AppStorage(Prefs.ignoredAppsKey) private var ignoredApps = ""
-  @AppStorage(CloudAI.commandKey) private var cloudCommand = CloudAI.presets[0].command
+  @AppStorage(Prefs.screenshotsKey) private var screenshots = true
+  @AppStorage(CloudAI.commandKey) private var cloudCommand = ""
   @StateObject private var model = SettingsModel()
 
   private var apps: [String] { ignoredApps.split(separator: "\n").map(String.init) }
@@ -151,6 +152,7 @@ struct SettingsView: View {
         }
         .onChange(of: appearance) { Windows.applyAppearance() }
         Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: model.setLogin))
+        Toggle("Save screenshots (⌘⇧3, ⌘⇧4)", isOn: $screenshots)
         if let loginNote = model.loginNote { note(loginNote) }
         Picker("Keep history", selection: $maxItems) {
           ForEach([100, 500, 1000, 5000], id: \.self) { Text("\($0) clips") }
@@ -198,6 +200,9 @@ struct SettingsView: View {
         Spacer()
       }
       if let testResult = model.testResult { note(testResult) }
+      if cloudCommand.trimmingCharacters(in: .whitespaces).isEmpty {
+        note("Cloud AI is off until you choose a CLI.")
+      }
       note("Runs in your login shell. Kopumi sends the prompt on stdin and uses what it prints.")
     }
   }

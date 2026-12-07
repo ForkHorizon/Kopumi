@@ -130,11 +130,16 @@ func isSensitive(_ s: String) -> Bool {
     /gh[pousr]_[A-Za-z0-9]{30,}/,
     /github_pat_[A-Za-z0-9_]{20,}/,
     /AKIA[0-9A-Z]{16}/,
-    /xox[abprs]-[A-Za-z0-9\-]{10,}/,
+    /xox[abeprs]-[A-Za-z0-9\-]{10,}/,
+    /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/,  // Stripe secret / restricted keys
+    /AIza[0-9A-Za-z_\-]{35}/,  // Google API keys
+    /glpat-[A-Za-z0-9_\-]{20,}/,  // GitLab tokens
+    /[a-z][a-z0-9+.\-]*:\/\/[^\/\s:@]+:[^\/\s@]+@/,  // user:password@ in a connection string
     /eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}/,
     /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+    /kopumi:\/\/pair\?/,  // a pairing link carries the sync key
   ]
-  if patterns.contains(where: { s.contains($0) }) { return true }
+  if patterns.contains(where: { s.contains($0) }) || passwordLike(s) { return true }
   return s.matches(of: /\b(?:\d[ \-]?){12,18}\d\b/).contains {
     luhn(String($0.output.filter(\.isNumber)))
   }
@@ -152,4 +157,19 @@ func luhn(_ digits: String) -> Bool {
     sum += d
   }
   return sum % 10 == 0
+}
+
+/// One token that looks like a password: 8–64 characters, no spaces, with lower and upper case, a
+/// digit and a symbol (`_ - .` don't count: they're in ordinary identifiers and versions).
+/// Same rule as Android's Classifier.kt (shared vectors in protocol/vectors/classify.json).
+func passwordLike(_ s: String) -> Bool {
+  let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard (8...64).contains(t.count), !t.contains(where: \.isWhitespace), !t.contains("://") else { return false }
+  let ascii = t.unicodeScalars.allSatisfy { $0.isASCII }
+  guard ascii else { return false }
+  let lower = t.contains(where: \.isLowercase)
+  let upper = t.contains(where: \.isUppercase)
+  let digit = t.contains(where: \.isNumber)
+  let symbol = t.contains { !$0.isLetter && !$0.isNumber && !"_-.".contains($0) }
+  return lower && upper && digit && symbol && !t.contains("@")
 }

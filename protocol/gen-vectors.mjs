@@ -61,7 +61,11 @@ save("classify.json", {
   sensitive: [
     "sk-ant-api03-abcdefghijklmnopqrstuvwxyz", "AKIAIOSFODNN7EXAMPLE", "4111 1111 1111 1111",
     "ghp_" + "a".repeat(36), "-----BEGIN OPENSSH PRIVATE KEY-----",
+    // QA 2026-12-03 #15
+    ...["sk_live_abcdefgh12345678", "rk_test_51HabcdefGHIJKLmnop", "AIzaSyD-abcdefghijklmnopqrstuvwxyz012345", "glpat-abcdefghij1234567890", "xoxe-1-abcdefghijkl", "postgres://admin:hunter2@db.example.com/app", "Hunter2!pass", "  Tr0ub4dor&3  "],
+    // T00 H3: a pairing link carries the account key
+    "kopumi://pair?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&k=AAEC",
   ],
-  notSensitive: ["hello world", "4111 1111 1111 1112", "call me at 415 555 0132"],
+  notSensitive: ["hello world", "4111 1111 1111 1112", "call me at 415 555 0132", ...["user_name_2024", "iPhone15Pro", "release-v1.2.3", "https://example.com/path?x=1&y=2", "me@example.com", "Meeting at 10:30! Room B", "pk_live_abcdefghijklmnop1234", "Ünïcode-Wörd_99", "redis://cache.example.com:6379/0"]],
 });
 console.log("vectors written");

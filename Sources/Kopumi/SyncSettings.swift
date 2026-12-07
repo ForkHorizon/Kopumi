@@ -8,6 +8,18 @@ final class SyncForm: ObservableObject {
   @Published var link = ""
   @Published var error: String?
   @Published var confirmRotate = false
+  @Published var showCode = false  // the QR holds the sync key: shown only on request
+}
+
+/// Puts a secret on `pb` for this Mac only (no Universal Clipboard), marked concealed and
+/// transient so Kopumi and other clipboard managers don't keep it (nspasteboard.org).
+@MainActor
+func copySecret(_ text: String, to pb: NSPasteboard = .general) {
+  pb.prepareForNewContents(with: .currentHostOnly)
+  pb.setString(text, forType: .string)
+  for t in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+    pb.setData(Data(), forType: .init(t))
+  }
 }
 
 struct SyncSection: View {
@@ -70,7 +82,7 @@ struct SyncSection: View {
       LabeledContent("Status", value: sync.status)
       LabeledContent("Relay", value: a.relay.host() ?? a.relay.absoluteString)
       HStack(alignment: .top, spacing: 16) {
-        if let qr = qrImage(a.link, size: 140) {
+        if form.showCode, let qr = qrImage(a.link, size: 140) {
           Image(decorative: qr, scale: 2).interpolation(.none)
             .frame(width: 140, height: 140)
         }
@@ -81,14 +93,14 @@ struct SyncSection: View {
               + "show it only to your own devices."
           )
           .font(.caption).foregroundStyle(.secondary)
-          Button("Copy Link") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(a.link, forType: .string)
+          HStack {
+            Button(form.showCode ? "Hide Pairing Code" : "Show Pairing Code") { form.showCode.toggle() }
+            Button("Copy Link") { copySecret(a.link) }
           }
         }
       }
       HStack {
-        Button("Sync Now") { sync.kick() }
+        Button("Sync Now") { sync.kick(.user) }  // also clears "unpaired" / "account full"
         Button("Turn Off on This Mac") { sync.use(nil) }
         Spacer()
         Button("Unpair All Devices…") { form.confirmRotate = true }

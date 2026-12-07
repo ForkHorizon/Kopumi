@@ -1,11 +1,13 @@
 // Self-checks: `Kopumi --check` (logic, no UI) and `Kopumi --check-ai` (real on-device models).
 import AppKit
+import UniformTypeIdentifiers
 
 /// Uses precondition (not assert) so the checks also fail in release builds.
 @MainActor
 func runChecks() throws {
   checkClassifier()
   checkHoldMachine()
+  checkReplayQueue()
   checkPasteAndActions()
   checkSearchSyntax()
   checkCapture()
@@ -16,6 +18,11 @@ func runChecks() throws {
   try checkStoreBasics()
   try checkStoreSearchAndEnrichment()
   try checkSync()
+  try checkQAFixes()
+  try checkDoubleCopyGuard()
+  try checkSecretFlagAndFTS()
+  try checkPairingLinkSecret()
+  checkSelectionKept()
   print("checks passed")
 }
 
@@ -70,7 +77,8 @@ private func checkHoldMachine() {
       ["S:startTimer", "S:none", "P:openPanel", "S:none", "S:none", "idle"]
     ),
     ([down, .cmdReleased, .vUp], ["S:startTimer", "P:pasteNative", "P:none", "idle"]),
-    ([down, .otherKeyDown], ["S:startTimer", "P:pasteNative", "idle"]),
+    // ⌘V then a quick ⏎: the key is held and replayed after the paste (T00 H2).
+    ([down, .otherKeyDown], ["S:startTimer", "S:pasteNativeThenReplay", "idle"]),
     ([.vDown(cmdOnly: false, isRepeat: false)], ["P:none", "idle"]),  // Cmd+Shift+V etc.
     ([.timerFired, .vUp], ["P:none", "P:none", "idle"]),  // stale timer
   ]
@@ -122,7 +130,7 @@ private func checkCapture() {
   precondition(Watcher.capture(pb, sourceApp: nil) == nil, "concealed type")
 }
 
-private func textClip(_ t: String, secret: Bool = false) -> NewClip {
+func textClip(_ t: String, secret: Bool = false) -> NewClip {
   NewClip(
     kind: .text, text: t, contentHash: "text:" + t, sensitive: secret,
     blobs: [("public.rtf", Data(t.utf8))])
@@ -130,7 +138,7 @@ private func textClip(_ t: String, secret: Bool = false) -> NewClip {
 
 /// Runs `body` against a throwaway database.
 @MainActor
-private func withTempStore(_ body: (Store) throws -> Void) throws {
+func withTempStore(_ body: (Store) throws -> Void) throws {
   let path = NSTemporaryDirectory() + "kopumi-check-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   try body(try Store(path: path, deviceId: "check"))
@@ -276,6 +284,11 @@ private func checkFoundationModels() async {
 func checkCloud() async throws {
   let echoed = try await CloudAI.run("héllo\nworld", command: "cat")
   precondition(echoed == "héllo\nworld", "stdin → stdout: \(echoed)")
+  // T00 H6: a prompt far over the pipe buffer, to a CLI that answers while still reading.
+  let big = String(repeating: "0123456789abcdef", count: 65_536)  // 1 MB
+  let bigStart = ContinuousClock.now
+  let bigEcho = try await CloudAI.run(big, command: "cat")
+  precondition(bigEcho == big && ContinuousClock.now - bigStart < .seconds(10), "1 MB through cat")
   for (command, expect) in [("exit 3", "exit 3"), ("kopumi-no-such-cli-xyz", "Is it installed?")] {
     do {
       _ = try await CloudAI.run("x", command: command)
@@ -305,6 +318,28 @@ func checkCloud() async throws {
     id: "s", kind: .text, text: "sk-x", title: nil, sourceApp: nil, sensitive: true, lastUsedAt: 0)
   CloudAI.command = "cat"
   precondition(ClipAction.available(for: secret).isEmpty, "secrets never get actions")
+  // Fresh install: cloud is off until the user picks a CLI.
+  UserDefaults.standard.removeObject(forKey: CloudAI.commandKey)
+  precondition(!CloudAI.isEnabled, "cloud off by default")
+  // Too long for on-device: always asks, even with consent stored for that action.
+  CloudAI.command = "cat"
+  let path = NSTemporaryDirectory() + "kopumi-escalate-\(UUID()).sqlite"
+  defer { try? FileManager.default.removeItem(atPath: path) }
+  let store = try Store(path: path, deviceId: "mac")
+  try store.upsert(textClip(String(repeating: "long text ", count: 700)))
+  let model = PanelModel(store: store, embedder: Embedder())
+  model.refresh()
+  guard let i = model.actions.firstIndex(where: { if case .onDevice = $0.engine { true } else { false } })
+  else { preconditionFailure("an on-device action") }
+  let consentKey = "cloudConsent.cat.\(model.actions[i].id)"
+  defer { UserDefaults.standard.removeObject(forKey: consentKey) }
+  CloudAI.grantConsent(model.actions[i].id)
+  model.runAction(i)
+  precondition(model.consent?.escalated?.contains("7000 characters") == true && model.running == nil, "escalation asks")
+  CloudAI.command = ""
+  _ = model.back()
+  model.runAction(i)
+  precondition(model.consent == nil && model.error?.contains("Too long") == true, "no cloud: an error")
   precondition(CloudAI.prompt(task: "T1", text: "X2").contains("Task: T1\n\nText:\nX2"))
   print("cloud checks passed")
 }
@@ -409,4 +444,118 @@ private func checkInputSafety() {
   try? FileManager.default.removeItem(atPath: file)
   precondition(gone.wait(timeout: .now() + 2) == .success, "deleted executable noticed")
   watch?.cancel()
+}
+
+/// Regression checks for the QA report of 2026-12-03 (QA-2026-12-03.md), Mac side.
+@MainActor
+private func checkQAFixes() throws {
+  let dir = NSTemporaryDirectory() + "kopumi-qa-\(UUID())"
+  try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(atPath: dir) }
+  let store = try Store(path: dir + "/qa.sqlite", deviceId: "mac")
+  func text(_ t: String) -> NewClip { NewClip(kind: .text, text: t, contentHash: Watcher.hash("text", Data(t.utf8))) }
+
+  // Panel ⌘⌫ / ⌘P: delete syncs a deletion, pin syncs and sorts first.
+  let a = try store.upsert(text("alpha"), now: 1)
+  let b = try store.upsert(text("beta"), now: 2)
+  try store.markSynced(try store.pendingSync(limit: 9))
+  try store.setPinned(id: a, true, now: 3)
+  let top = try store.search(SearchQuery(""), limit: 9)
+  precondition(top.first?.id == a && top.first?.pinned == true, "pinned first")
+  precondition(top.first?.label.hasPrefix("📌") == true, "pin shown")
+  let pinPushed = try store.pendingSync(limit: 9).contains { $0.id == a && $0.pinned }
+  precondition(pinPushed, "pin syncs")
+  try store.delete(id: b, now: 4)
+  let gone = try store.search(SearchQuery(""), limit: 9).allSatisfy { $0.id != b }
+  precondition(gone, "deleted")
+  let delPushed = try store.pendingSync(limit: 9).contains { $0.id == b && $0.deleted }
+  precondition(delPushed, "delete syncs")
+  let has = try store.has(contentHash: Watcher.hash("text", Data("alpha".utf8)))
+  precondition(has, "has content")
+
+  // QA #25: an image from another device isn't enriched before its picture arrives.
+  var remote = SyncRecord(
+    id: "01936c2e-7b1a-7c00-8000-000000000301", createdAt: 5, updatedAt: 5, lastUsedAt: 5,
+    deviceId: "phone", kind: "image", contentHash: "image:x", pinned: false, deleted: false)
+  remote.sourceApp = "Screenshot"
+  try store.applyRemote(remote)
+  while let job = try store.nextToEnrich() {
+    precondition(job.clip.id != remote.id, "waits for the picture")
+    try store.saveEnrichment(id: job.clip.id, title: nil, ocr: nil, embedding: nil)
+  }
+  let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+  let jpeg = rep.representation(using: .jpeg, properties: [:])!
+  try store.saveBlob(id: remote.id, uti: UTType.jpeg.identifier, data: jpeg)
+  let next = try store.nextToEnrich()?.clip.id
+  precondition(next == remote.id, "enriched once the picture is here")
+
+  // QA #21: a phone picture (JPEG/WebP/HEIC) also goes on the pasteboard as TIFF.
+  let item = NSPasteboardItem()
+  addTIFF(item, [(UTType.jpeg.identifier, jpeg)])
+  precondition(item.data(forType: .tiff) != nil, "tiff added")
+  let pngItem = NSPasteboardItem()
+  addTIFF(pngItem, [(UTType.png.identifier, rep.representation(using: .png, properties: [:])!)])
+  precondition(pngItem.data(forType: .tiff) == nil, "png pastes as is")
+
+  try checkQAFinderFiles(dir)
+  print("qa checks passed")
+}
+
+/// QA #19, #18 and blank copies; pairing links. Part of checkQAFixes (`dir` = its temp folder).
+@MainActor
+private func checkQAFinderFiles(_ dir: String) throws {
+  // QA #19 and #18: Finder files. A big file is never read; a changed file is a new clip.
+  let pb = NSPasteboard(name: .init("kopumi-check-qa"))
+  defer { pb.releaseGlobally() }
+  let small = URL(fileURLWithPath: dir + "/report.pdf")
+  try Data("%PDF-1 one".utf8).write(to: small)
+  pb.clearContents()
+  pb.writeObjects([small as NSURL])
+  let c1 = Watcher.capture(pb, sourceApp: nil)!
+  precondition(c1.kind == .files && c1.meta["file"] == "report.pdf" && c1.blobs.count == 1, "small file kept")
+  try Data("%PDF-1 two, longer".utf8).write(to: small)
+  let c2 = Watcher.capture(pb, sourceApp: nil)!
+  precondition(c1.contentHash != c2.contentHash, "new contents, new clip")
+  let big = URL(fileURLWithPath: dir + "/big.mov")
+  FileManager.default.createFile(atPath: big.path, contents: nil)
+  let h = try FileHandle(forWritingTo: big)
+  try h.truncate(atOffset: 3_000_000_000)  // sparse: 3 GB on paper, nothing on disk
+  try h.close()
+  pb.clearContents()
+  pb.writeObjects([big as NSURL])
+  let t0 = Date()
+  let c3 = Watcher.capture(pb, sourceApp: nil)!
+  precondition(Date().timeIntervalSince(t0) < 0.5, "big file not read")
+  precondition(c3.kind == .files && c3.blobs.isEmpty && c3.meta["file"] == nil, "big file stays a path")
+  let bigImage = URL(fileURLWithPath: dir + "/huge.png")
+  FileManager.default.createFile(atPath: bigImage.path, contents: nil)
+  let h2 = try FileHandle(forWritingTo: bigImage)
+  try h2.truncate(atOffset: 2_000_000_000)
+  try h2.close()
+  pb.clearContents()
+  pb.writeObjects([bigImage as NSURL])
+  precondition(Watcher.capture(pb, sourceApp: nil)?.kind == .files, "huge image file not read as an image")
+
+  // Whitespace-only copies aren't kept (QA low).
+  for blank in ["   ", "\n\n", "\t", " \n\t "] {
+    pb.clearContents()
+    pb.setString(blank, forType: .string)
+    precondition(Watcher.capture(pb, sourceApp: nil) == nil, "blank copy kept")
+  }
+  pb.clearContents()
+  pb.setString(" x ", forType: .string)
+  precondition(Watcher.capture(pb, sourceApp: nil)?.text == " x ", "text with spaces kept as is")
+
+  // Pairing links: https only (plain http just for a relay on this Mac); strict account id.
+  let key = base64url(Data(count: 32))
+  func link(_ r: String, _ a: String) -> String {
+    "kopumi://pair?r=\(r.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&a=\(a)&k=\(key)"
+  }
+  let id = "01936c2e-7b1a-7c00-8000-000000000001"
+  precondition(SyncAccount(link: link("https://kopumi.example.com", id)) != nil, "https link")
+  precondition(SyncAccount(link: link("http://evil.example.com", id)) == nil, "no plain http")
+  precondition(SyncAccount(link: link("http://localhost:8787", id)) != nil, "local test relay")
+  precondition(SyncAccount(link: link("https://kopumi.example.com", "1-1-1-1-1")) == nil, "strict id")
 }
