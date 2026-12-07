@@ -13,11 +13,13 @@ func checkReplayQueue() {
   precondition(q.armed)
   precondition(!q.hold("⏎ up"), "room left")
   precondition(
-    names(q.flush()) == ["post ⌘V", "replay ⏎ down", "replay ⏎ up"], "paste first, then keys in order")
+    names(q.flush()) == ["post ⌘V", "replay ⏎ down", "replay ⏎ up"],
+    "paste first, then keys in order")
   precondition(!q.armed && q.flush().isEmpty, "flushed once")
   q.arm("a")
   let full = (1..<ReplayQueue<String>.limit).map { q.hold("k\($0)") }
-  precondition(full.last == true && full.dropLast().allSatisfy { !$0 }, "full at the cap: replay at once")
+  precondition(
+    full.last == true && full.dropLast().allSatisfy { !$0 }, "full at the cap: replay at once")
   precondition(names(q.flush()).count == 1 + ReplayQueue<String>.limit)
 }
 
@@ -27,16 +29,31 @@ func checkReplayQueue() {
 func checkDoubleCopyGuard() throws {
   typealias C = Watcher.Captured
   let t: TimeInterval = 1000
-  func cap(_ n: Int, _ id: String, _ at: TimeInterval, app: String? = "app", secret: Bool = false) -> C {
+  func cap(_ n: Int, _ id: String, _ at: TimeInterval, app: String? = "app", secret: Bool = false)
+    -> C
+  {
     C(changeCount: n, id: id, storedAt: at, sourceApp: app, sensitive: secret)
   }
-  let first = cap(1, "a", t - 0.2), second = cap(2, "b", t + 0.1)
-  precondition(Watcher.doubleCopyPair([first, second], pressAt: t, changeCount: 2)! == ("a", "b"), "fresh pair")
-  precondition(Watcher.doubleCopyPair([cap(1, "x", t - 30), first], pressAt: t, changeCount: 1) == nil, "second press stored nothing")
-  precondition(Watcher.doubleCopyPair([cap(1, "x", t - 30), second], pressAt: t, changeCount: 2) == nil, "first copy is old")
-  precondition(Watcher.doubleCopyPair([first, cap(2, "b", t + 0.1, app: "other")], pressAt: t, changeCount: 2) == nil, "other app")
-  precondition(Watcher.doubleCopyPair([first, cap(2, "b", t + 0.1, secret: true)], pressAt: t, changeCount: 2) == nil, "secret")
-  precondition(Watcher.doubleCopyPair([first, second], pressAt: t, changeCount: 3) == nil, "pasteboard moved on")
+  let first = cap(1, "a", t - 0.2)
+  let second = cap(2, "b", t + 0.1)
+  precondition(
+    Watcher.doubleCopyPair([first, second], pressAt: t, changeCount: 2)! == ("a", "b"), "fresh pair"
+  )
+  precondition(
+    Watcher.doubleCopyPair([cap(1, "x", t - 30), first], pressAt: t, changeCount: 1) == nil,
+    "second press stored nothing")
+  precondition(
+    Watcher.doubleCopyPair([cap(1, "x", t - 30), second], pressAt: t, changeCount: 2) == nil,
+    "first copy is old")
+  precondition(
+    Watcher.doubleCopyPair([first, cap(2, "b", t + 0.1, app: "other")], pressAt: t, changeCount: 2)
+      == nil, "other app")
+  precondition(
+    Watcher.doubleCopyPair([first, cap(2, "b", t + 0.1, secret: true)], pressAt: t, changeCount: 2)
+      == nil, "secret")
+  precondition(
+    Watcher.doubleCopyPair([first, second], pressAt: t, changeCount: 3) == nil,
+    "pasteboard moved on")
   precondition(Watcher.doubleCopyPair([second], pressAt: t, changeCount: 2) == nil, "one copy")
 
   try withTempStore { store in
@@ -53,7 +70,8 @@ func checkDoubleCopyGuard() throws {
     w.captures = [cap(n - 1, pinned, t - 5), cap(n, a, t - 0.3)]
     w.mergeLatest(pressAt: t, pb: pb)
     expect(try store.recent(limit: 9).count == 2, "store untouched")
-    precondition(pb.changeCount == n && pb.string(forType: .string) == "untouched", "pasteboard untouched")
+    precondition(
+      pb.changeCount == n && pb.string(forType: .string) == "untouched", "pasteboard untouched")
     // Copying the pinned text again: a pinned clip is never merged.
     w.captures = [cap(n - 1, a, t - 0.3), cap(n, pinned, t + 0.1)]
     w.mergeLatest(pressAt: t, pb: pb)
@@ -62,7 +80,9 @@ func checkDoubleCopyGuard() throws {
     let b = try store.upsert(textClip("newer copy"), now: 4)
     w.captures = [cap(n - 1, a, t - 0.3), cap(n, b, t + 0.1)]
     w.mergeLatest(pressAt: t, pb: pb)
-    precondition(pb.string(forType: .string) == "older copy\nnewer copy", "merged: \(pb.string(forType: .string) ?? "nil")")
+    precondition(
+      pb.string(forType: .string) == "older copy\nnewer copy",
+      "merged: \(pb.string(forType: .string) ?? "nil")")
     expect(try store.search("older newer", limit: 9).count == 1, "merged clip stored")
   }
 }
@@ -77,10 +97,14 @@ func checkSecretFlagAndFTS() throws {
   let token = "abcdefghijklmnopqrstuvwxyz"
   func hits(_ s: Store) throws -> Int {
     var n = -1
-    try s.run("SELECT count(*) FROM clips_fts WHERE clips_fts MATCH ?", [token]) { n = Int(sqlite3_column_int($0, 0)) }
+    try s.run("SELECT count(*) FROM clips_fts WHERE clips_fts MATCH ?", [token]) {
+      n = Int(sqlite3_column_int($0, 0))
+    }
     return n
   }
-  func integrity(_ s: Store) throws { try s.run("INSERT INTO clips_fts(clips_fts) VALUES('integrity-check')") }
+  func integrity(_ s: Store) throws {
+    try s.run("INSERT INTO clips_fts(clips_fts) VALUES('integrity-check')")
+  }
   var store: Store? = try Store(path: path, deviceId: "mac")
   let s = store!
   // Saved before the classifier knew the pattern: plain, indexed, pending.
@@ -110,7 +134,9 @@ func checkSecretFlagAndFTS() throws {
   try s.markSynced(try s.pendingSync(limit: 9))
   try s.delete(id: remote.id, now: 6)
   let gone = try s.pendingSync(limit: 9)
-  precondition(gone.count == 1 && gone[0].id == remote.id && gone[0].deleted && gone[0].text == nil, "its deletion syncs")
+  precondition(
+    gone.count == 1 && gone[0].id == remote.id && gone[0].deleted && gone[0].text == nil,
+    "its deletion syncs")
   try s.prune(maxItems: 100, now: 6 + Store.sensitiveTTL + 1)
   try integrity(s)
   store = nil
@@ -123,10 +149,13 @@ func checkSecretFlagAndFTS() throws {
   try withTempStore { t in
     let text = "the diary entry nobody else may read"
     let local = try t.upsert(
-      NewClip(kind: .text, text: text, contentHash: Watcher.hash("text", Data(text.utf8)), sensitive: true), now: 10)
+      NewClip(
+        kind: .text, text: text, contentHash: Watcher.hash("text", Data(text.utf8)), sensitive: true
+      ), now: 10)
     let twin = SyncRecord(
       id: "00000000-0000-7000-8000-000000000001", createdAt: 11, updatedAt: 11, lastUsedAt: 11,
-      deviceId: "phone", kind: "text", text: text, contentHash: Watcher.hash("text", Data(text.utf8)),
+      deviceId: "phone", kind: "text", text: text,
+      contentHash: Watcher.hash("text", Data(text.utf8)),
       pinned: false, deleted: false)
     try t.applyRemote(twin, now: 12)
     expect(try t.clip(id: twin.id)?.sensitive == true, "kept twin is flagged")
@@ -146,21 +175,25 @@ func checkPairingLinkSecret() throws {
   defer { pb.releaseGlobally() }
   copySecret(link, to: pb)
   precondition(pb.string(forType: .string) == link, "link copied")
-  precondition(Watcher.capture(pb, sourceApp: "com.daliys.kopumi") == nil, "Copy Link skips history")
+  precondition(
+    Watcher.capture(pb, sourceApp: "com.daliys.kopumi") == nil, "Copy Link skips history")
 
   // A v2 database (before T00) holding a link: the migration deletes it and syncs the deletion.
   let path = NSTemporaryDirectory() + "kopumi-link-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   var store: Store? = try Store(path: path, deviceId: "mac")
-  let id = try store!.upsert(NewClip(kind: .text, text: link, contentHash: Watcher.hash("text", Data(link.utf8))))
+  let id = try store!.upsert(
+    NewClip(kind: .text, text: link, contentHash: Watcher.hash("text", Data(link.utf8))))
   let keep = try store!.upsert(textClip("keep me"))
-  try store!.run("UPDATE clips SET sensitive=0, expiresAt=NULL, dirty=0")  // as stored before the fix
+  // as stored before the fix
+  try store!.run("UPDATE clips SET sensitive=0, expiresAt=NULL, dirty=0")
   try store!.run("PRAGMA user_version = 2")
   store = nil
   let migrated = try Store(path: path, deviceId: "mac")
   expect(try migrated.clip(id: id) == nil && migrated.clip(id: keep) != nil, "link gone, rest kept")
   let pushed = try migrated.pendingSync(limit: 9)
-  precondition(pushed.map(\.id) == [id] && pushed[0].deleted && pushed[0].text == nil, "deletion syncs")
+  precondition(
+    pushed.map(\.id) == [id] && pushed[0].deleted && pushed[0].text == nil, "deletion syncs")
   expect(try migrated.search("kopumi", limit: 9).isEmpty, "not searchable")
 }
 
@@ -183,16 +216,22 @@ func checkActionCancel() async throws {
   let path = NSTemporaryDirectory() + "kopumi-action-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let model = PanelModel(store: try Store(path: path, deviceId: "mac"), embedder: Embedder())
-  model.start("first", describe: { _ in "error" }) {
-    try? await Task.sleep(for: .milliseconds(300))  // ignores cancellation on purpose
-    return "first result"
-  }
-  model.start("second", describe: { _ in "error" }) {
-    try await Task.sleep(for: .milliseconds(50))
-    return "second result"
-  }
+  model.start(
+    "first", describe: { _ in "error" },
+    {
+      try? await Task.sleep(for: .milliseconds(300))  // ignores cancellation on purpose
+      return "first result"
+    })
+  model.start(
+    "second", describe: { _ in "error" },
+    {
+      try await Task.sleep(for: .milliseconds(50))
+      return "second result"
+    })
   try await Task.sleep(for: .milliseconds(500))
-  precondition(model.result == "second result" && model.running == nil, "only the newest action lands: \(model.result ?? "nil")")
+  precondition(
+    model.result == "second result" && model.running == nil,
+    "only the newest action lands: \(model.result ?? "nil")")
 }
 
 /// precondition for conditions that call throwing code (its autoclosure can't throw).

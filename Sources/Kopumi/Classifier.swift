@@ -164,7 +164,9 @@ func luhn(_ digits: String) -> Bool {
 /// Same rule as Android's Classifier.kt (shared vectors in protocol/vectors/classify.json).
 func passwordLike(_ s: String) -> Bool {
   let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard (8...64).contains(t.count), !t.contains(where: \.isWhitespace), !t.contains("://") else { return false }
+  guard (8...64).contains(t.count), !t.contains(where: \.isWhitespace), !t.contains("://") else {
+    return false
+  }
   let ascii = t.unicodeScalars.allSatisfy { $0.isASCII }
   guard ascii else { return false }
   let lower = t.contains(where: \.isLowercase)

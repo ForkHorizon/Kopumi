@@ -96,7 +96,9 @@ extension Store {
         try run(
           "SELECT id, updatedAt, sensitive FROM clips WHERE contentHash=? AND id<>? AND deleted=0",
           [r.contentHash, r.id]
-        ) { twin = (self.text($0, 0)!, sqlite3_column_int64($0, 1), sqlite3_column_int($0, 2) != 0) }
+        ) {
+          twin = (self.text($0, 0)!, sqlite3_column_int64($0, 1), sqlite3_column_int($0, 2) != 0)
+        }
         // A local secret never gives way to an unflagged copy: whichever row stays is flagged.
         if twin?.secret == true { secret = true }
         if let twin {  // same content on both devices: the smaller id stays

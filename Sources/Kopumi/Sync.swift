@@ -21,7 +21,10 @@ private struct PullReply: Decodable {
 /// What a failed relay call means for the sync loop. Pure, so it's checked (same rules on Android).
 struct RetryPolicy {
   enum Block: Equatable { case unpaired, accountFull }
-  enum Outcome: Equatable { case terminal(Block), transient, skipItem }
+  enum Outcome: Equatable {
+    case terminal(Block)
+    case transient, skipItem
+  }
 
   /// `code` nil = no reply (network). `blob` = a picture PUT; `hasId` = a 400 naming one record.
   static func classify(_ code: Int?, blob: Bool = false, hasId: Bool = false) -> Outcome {
@@ -136,12 +139,16 @@ final class Sync: ObservableObject {
       again = false
       do {
         let applied = try await pull(a)
-        let fetched = await fetchImages(a)  // before onApplied, so a fresh phone image can go on the pasteboard
+        // before onApplied, so a fresh phone image can go on the pasteboard
+        let fetched = await fetchImages(a)
         let pushed = try await push(a)
         status = "Synced \(Date().formatted(date: .omitted, time: .shortened))"
         (attempt, retryAt) = (0, nil)
-        if !applied.isEmpty || fetched > 0 { onApplied(applied) }  // a new picture also needs reading (OCR)
-        if pushed > 0 || !applied.isEmpty { print("sync: pulled \(applied.count), pushed \(pushed)") }
+        // a new picture also needs reading (OCR)
+        if !applied.isEmpty || fetched > 0 { onApplied(applied) }
+        if pushed > 0 || !applied.isEmpty {
+          print("sync: pulled \(applied.count), pushed \(pushed)")
+        }
       } catch {
         if case .terminal(let b) = RetryPolicy.classify((error as? SyncError)?.code), account == a {
           blocked = b
@@ -157,10 +164,10 @@ final class Sync: ObservableObject {
     } while again && account == a
   }
 
-
   private func pull(_ a: SyncAccount) async throws -> [SyncRecord] {
     var applied: [SyncRecord] = []
-    let cursorKey = "cursor:" + a.id  // the pulled account, not self.account: it may change mid-pull
+    // the pulled account, not self.account: it may change mid-pull
+    let cursorKey = "cursor:" + a.id
     var since = Int64(try store.kv(cursorKey) ?? "0") ?? 0
     while true {
       let reply: PullReply = try await call(
@@ -202,7 +209,9 @@ final class Sync: ObservableObject {
     while true {
       let pending = try store.pendingSync(limit: 200)
       if pending.isEmpty { return pushed }
-      let (batch, envelopes, tooBig) = try Self.pack(pending) { try a.seal(try JSONEncoder().encode($0), id: $0.id) }
+      let (batch, envelopes, tooBig) = try Self.pack(pending) {
+        try a.seal(try JSONEncoder().encode($0), id: $0.id)
+      }
       if !tooBig.isEmpty {
         // ponytail: a huge clip (a log, a dump) stays here instead of blocking every later sync.
         try store.markSynced(tooBig)
@@ -215,7 +224,8 @@ final class Sync: ObservableObject {
       let (data, resp) = try await URLSession.shared.data(for: req)
       let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
       if code == 400,
-        let bad = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String,
+        let bad = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"]
+          as? String,
         let r = batch.first(where: { $0.id == bad })
       {
         try store.markSynced([r])  // the relay refuses this one: keep it here, push the rest
@@ -292,14 +302,19 @@ final class Sync: ObservableObject {
         }
         guard now - upAt > Self.blobReupload else { continue }
         let blobs = try store.blobs(id: r.id)
-        guard let img = r.kind == "image" ? imagePayload(blobs) : filePayload(blobs) else { continue }
+        guard let img = r.kind == "image" ? imagePayload(blobs) : filePayload(blobs) else {
+          continue
+        }
         var req = request(a, "/blobs/\(r.id)", method: "PUT")
         req.setValue("text/plain", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 120
-        req.httpBody = Data(try a.seal(Data((img.mime + "\n").utf8) + img.data, id: "blob:" + r.id).utf8)
+        req.httpBody = Data(
+          try a.seal(Data((img.mime + "\n").utf8) + img.data, id: "blob:" + r.id).utf8)
         let (_, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 204 else { throw SyncError(Self.relayError(code) + " to a picture", code: code) }
+        guard code == 204 else {
+          throw SyncError(Self.relayError(code) + " to a picture", code: code)
+        }
         try store.setKV(key, String(now))
         blobRetryAt[r.id] = nil
       } catch {
@@ -385,7 +400,10 @@ final class Sync: ObservableObject {
           while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(30))
             if Task.isCancelled { return }
-            if Date.now.timeIntervalSince(lastPong) > 75 { ws.cancel(); return }
+            if Date.now.timeIntervalSince(lastPong) > 75 {
+              ws.cancel()
+              return
+            }
             ws.sendPing { error in
               if error == nil { Task { @MainActor in self.lastPong = .now } }
             }

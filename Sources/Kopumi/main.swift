@@ -2,7 +2,8 @@
 import AppKit
 import UniformTypeIdentifiers
 
-signal(SIGPIPE, SIG_IGN)  // a cloud CLI that exits before reading its prompt must not kill the app; the write throws instead
+// a cloud CLI that exits before reading its prompt must not kill the app; the write throws instead
+signal(SIGPIPE, SIG_IGN)
 
 if CommandLine.arguments.contains("--check") {
   Task {
@@ -201,7 +202,8 @@ sync.onApplied = { records in
   // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
   // Never over something copied here later, even what Kopumi didn't store (passwords, ignored apps).
   let after = max(
-    Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs, Paster.lastUseMs)
+    Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs,
+    Paster.lastUseMs)
   // (Not the store's newest row: the record just applied may be this Mac's own clip that the phone
   // copied again, which must win, QA #12.)
   guard let pick = remotePick(records, after: after, now: nowMs()) else { return }
@@ -209,7 +211,9 @@ sync.onApplied = { records in
   if let text = pick.text {
     item.setString(text, forType: .string)
   } else {
-    let pics = ((try? store.blobs(id: pick.id)) ?? []).filter { UTType($0.uti)?.conforms(to: .image) == true }
+    let pics = ((try? store.blobs(id: pick.id)) ?? []).filter {
+      UTType($0.uti)?.conforms(to: .image) == true
+    }
     guard !pics.isEmpty else { return }  // picture not downloaded (yet)
     for b in pics { item.setData(b.data, forType: .init(b.uti)) }
     addTIFF(item, pics)

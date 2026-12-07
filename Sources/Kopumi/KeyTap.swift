@@ -53,7 +53,10 @@ struct HoldMachine {
 /// Keys typed while a ⌘V was being decided: they go out after the paste, in the order typed.
 /// Pure (generic) so the order is checked; the tap keeps one of CGEvents on its own thread.
 struct ReplayQueue<E> {
-  enum Step { case paste, replay(E) }
+  enum Step {
+    case paste
+    case replay(E)
+  }
   static var limit: Int { 8 }
   private(set) var events: [E] = []
   /// A paste is due, and keys wait behind it.
@@ -216,7 +219,8 @@ enum KeyTap {
     if type == .keyDown, isPlainCmdC(event) {
       let at = ProcessInfo.processInfo.systemUptime
       let double = copyTap.press(at: at)
-      Task { @MainActor in onCopy(at, double) }  // observe only: the copy itself always goes through
+      // observe only: the copy itself always goes through
+      Task { @MainActor in onCopy(at, double) }
     }
     return feed(e, event) ? nil : pass
   }

@@ -23,7 +23,13 @@ struct Clip {
   /// One-line title for menus and lists.
   var label: String {
     if sensitive { return "•••••••• secret (auto-deletes)" }
-    if pinned { return "📌 " + Clip(id: id, kind: kind, text: text, title: title, sourceApp: sourceApp, sensitive: false, lastUsedAt: lastUsedAt).label }
+    if pinned {
+      return "📌 "
+        + Clip(
+          id: id, kind: kind, text: text, title: title, sourceApp: sourceApp, sensitive: false,
+          lastUsedAt: lastUsedAt
+        ).label
+    }
     if let title, !title.isEmpty { return title }
     let line: String
     switch kind {
@@ -284,13 +290,17 @@ final class Store {
 
   /// Pins or unpins one clip (pinned stay at the top and are never pruned); syncs.
   func setPinned(id: String, _ pinned: Bool, now: Int64 = nowMs()) throws {
-    try run("UPDATE clips SET pinned=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0", [pinned ? 1 : 0, now, id])
+    try run(
+      "UPDATE clips SET pinned=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0",
+      [pinned ? 1 : 0, now, id])
   }
 
   /// Whether this content is already in the history.
   func has(contentHash: String) throws -> Bool {
     var found = false
-    try run("SELECT 1 FROM clips WHERE contentHash=? AND deleted=0 LIMIT 1", [contentHash]) { _ in found = true }
+    try run("SELECT 1 FROM clips WHERE contentHash=? AND deleted=0 LIMIT 1", [contentHash]) { _ in
+      found = true
+    }
     return found
   }
 

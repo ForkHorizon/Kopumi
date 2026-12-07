@@ -69,11 +69,12 @@ final class Watcher {
     else { return }
     do {
       let id = try store.upsert(clip)
-      captures = (captures + [
-        Captured(
-          changeCount: pb.changeCount, id: id, storedAt: ProcessInfo.processInfo.systemUptime,
-          sourceApp: clip.sourceApp, sensitive: clip.sensitive)
-      ]).suffix(4)
+      captures =
+        (captures + [
+          Captured(
+            changeCount: pb.changeCount, id: id, storedAt: ProcessInfo.processInfo.systemUptime,
+            sourceApp: clip.sourceApp, sensitive: clip.sensitive)
+        ]).suffix(4)
       try store.prune(maxItems: Prefs.maxItems)
       onChange()
       if clip.kind == .image, let img = pictureData(clip.blobs).flatMap({ NSImage(data: $0) }) {
@@ -134,7 +135,8 @@ final class Watcher {
   /// the same text.
   static func appended(_ previous: Clip, to new: Clip) -> NewClip? {
     let nonText: Set<ClipKind> = [.image, .files]
-    guard !previous.sensitive, !new.sensitive, !previous.pinned, !new.pinned, !nonText.contains(previous.kind),
+    guard !previous.sensitive, !new.sensitive, !previous.pinned, !new.pinned,
+      !nonText.contains(previous.kind),
       !nonText.contains(new.kind), let a = previous.text, let b = new.text, a != b
     else { return nil }
     let text = a + "\n" + b
@@ -157,8 +159,11 @@ final class Watcher {
       // One image file (Finder, screenshot thumbnails): keep it as an image so it pastes as a
       // picture anywhere and syncs to the phone; the file URL still pastes the file in Finder.
       // Size first: never read a huge file (a 6 GB video) into memory on the main thread (QA #19).
-      let info = urls.count == 1
-        ? try? urls[0].resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey])
+      let info =
+        urls.count == 1
+        ? try? urls[0].resourceValues(forKeys: [
+          .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
+        ])
         : nil
       let size = info?.fileSize ?? .max
       if urls.count == 1, info?.isRegularFile == true, size < maxBlobBytes,
@@ -168,7 +173,10 @@ final class Watcher {
         return NewClip(
           kind: .image, text: nil, sourceApp: sourceApp, meta: ["file": urls[0].lastPathComponent],
           contentHash: hash("image", img),
-          blobs: [(type.identifier, img), (NSPasteboard.PasteboardType.fileURL.rawValue, Data(urls[0].absoluteString.utf8))])
+          blobs: [
+            (type.identifier, img),
+            (NSPasteboard.PasteboardType.fileURL.rawValue, Data(urls[0].absoluteString.utf8)),
+          ])
       }
       let paths = urls.map(\.path).joined(separator: "\n")
       // One small file (a PDF, a document): keep its contents too, so the phone gets the file
@@ -180,7 +188,12 @@ final class Watcher {
         let data = try? Data(contentsOf: urls[0])
       {
         meta["file"] = urls[0].lastPathComponent
-        blobs = [(UTType(filenameExtension: urls[0].pathExtension)?.identifier ?? UTType.data.identifier, data)]
+        blobs = [
+          (
+            UTType(filenameExtension: urls[0].pathExtension)?.identifier ?? UTType.data.identifier,
+            data
+          )
+        ]
         // The same path with new contents is a new clip, so the phone gets the new file (QA #18).
         stamp = "\n\(size)\n\(info?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
       }
@@ -188,8 +201,9 @@ final class Watcher {
         kind: .files, text: paths, sourceApp: sourceApp, meta: meta,
         contentHash: hash("files", Data((paths + stamp).utf8)), blobs: blobs)
     }
+    // Whitespace only: nothing to keep.
     if let text = pb.string(forType: .string),
-      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty  // whitespace only: nothing to keep
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
       let secret = isSensitive(text)
       let c = classify(text, sourceApp: sourceApp)

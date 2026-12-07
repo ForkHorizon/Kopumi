@@ -94,7 +94,9 @@ struct SyncSection: View {
           )
           .font(.caption).foregroundStyle(.secondary)
           HStack {
-            Button(form.showCode ? "Hide Pairing Code" : "Show Pairing Code") { form.showCode.toggle() }
+            Button(form.showCode ? "Hide Pairing Code" : "Show Pairing Code") {
+              form.showCode.toggle()
+            }
             Button("Copy Link") { copySecret(a.link) }
           }
         }

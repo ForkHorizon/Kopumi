@@ -329,17 +329,23 @@ func checkCloud() async throws {
   try store.upsert(textClip(String(repeating: "long text ", count: 700)))
   let model = PanelModel(store: store, embedder: Embedder())
   model.refresh()
-  guard let i = model.actions.firstIndex(where: { if case .onDevice = $0.engine { true } else { false } })
+  guard
+    let i = model.actions.firstIndex(where: {
+      if case .onDevice = $0.engine { true } else { false }
+    })
   else { preconditionFailure("an on-device action") }
   let consentKey = "cloudConsent.cat.\(model.actions[i].id)"
   defer { UserDefaults.standard.removeObject(forKey: consentKey) }
   CloudAI.grantConsent(model.actions[i].id)
   model.runAction(i)
-  precondition(model.consent?.escalated?.contains("7000 characters") == true && model.running == nil, "escalation asks")
+  precondition(
+    model.consent?.escalated?.contains("7000 characters") == true && model.running == nil,
+    "escalation asks")
   CloudAI.command = ""
   _ = model.back()
   model.runAction(i)
-  precondition(model.consent == nil && model.error?.contains("Too long") == true, "no cloud: an error")
+  precondition(
+    model.consent == nil && model.error?.contains("Too long") == true, "no cloud: an error")
   precondition(CloudAI.prompt(task: "T1", text: "X2").contains("Task: T1\n\nText:\nX2"))
   print("cloud checks passed")
 }
@@ -453,7 +459,9 @@ private func checkQAFixes() throws {
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   let store = try Store(path: dir + "/qa.sqlite", deviceId: "mac")
-  func text(_ t: String) -> NewClip { NewClip(kind: .text, text: t, contentHash: Watcher.hash("text", Data(t.utf8))) }
+  func text(_ t: String) -> NewClip {
+    NewClip(kind: .text, text: t, contentHash: Watcher.hash("text", Data(t.utf8)))
+  }
 
   // Panel ⌘⌫ / ⌘P: delete syncs a deletion, pin syncs and sorts first.
   let a = try store.upsert(text("alpha"), now: 1)
@@ -514,7 +522,8 @@ private func checkQAFinderFiles(_ dir: String) throws {
   pb.clearContents()
   pb.writeObjects([small as NSURL])
   let c1 = Watcher.capture(pb, sourceApp: nil)!
-  precondition(c1.kind == .files && c1.meta["file"] == "report.pdf" && c1.blobs.count == 1, "small file kept")
+  precondition(
+    c1.kind == .files && c1.meta["file"] == "report.pdf" && c1.blobs.count == 1, "small file kept")
   try Data("%PDF-1 two, longer".utf8).write(to: small)
   let c2 = Watcher.capture(pb, sourceApp: nil)!
   precondition(c1.contentHash != c2.contentHash, "new contents, new clip")
@@ -528,7 +537,8 @@ private func checkQAFinderFiles(_ dir: String) throws {
   let t0 = Date()
   let c3 = Watcher.capture(pb, sourceApp: nil)!
   precondition(Date().timeIntervalSince(t0) < 0.5, "big file not read")
-  precondition(c3.kind == .files && c3.blobs.isEmpty && c3.meta["file"] == nil, "big file stays a path")
+  precondition(
+    c3.kind == .files && c3.blobs.isEmpty && c3.meta["file"] == nil, "big file stays a path")
   let bigImage = URL(fileURLWithPath: dir + "/huge.png")
   FileManager.default.createFile(atPath: bigImage.path, contents: nil)
   let h2 = try FileHandle(forWritingTo: bigImage)
@@ -536,7 +546,8 @@ private func checkQAFinderFiles(_ dir: String) throws {
   try h2.close()
   pb.clearContents()
   pb.writeObjects([bigImage as NSURL])
-  precondition(Watcher.capture(pb, sourceApp: nil)?.kind == .files, "huge image file not read as an image")
+  precondition(
+    Watcher.capture(pb, sourceApp: nil)?.kind == .files, "huge image file not read as an image")
 
   // Whitespace-only copies aren't kept (QA low).
   for blank in ["   ", "\n\n", "\t", " \n\t "] {
@@ -557,5 +568,6 @@ private func checkQAFinderFiles(_ dir: String) throws {
   precondition(SyncAccount(link: link("https://kopumi.example.com", id)) != nil, "https link")
   precondition(SyncAccount(link: link("http://evil.example.com", id)) == nil, "no plain http")
   precondition(SyncAccount(link: link("http://localhost:8787", id)) != nil, "local test relay")
-  precondition(SyncAccount(link: link("https://kopumi.example.com", "1-1-1-1-1")) == nil, "strict id")
+  precondition(
+    SyncAccount(link: link("https://kopumi.example.com", "1-1-1-1-1")) == nil, "strict id")
 }
