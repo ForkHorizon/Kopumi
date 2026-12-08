@@ -6,6 +6,7 @@ enum Prefs {
   static let holdDelayKey = "holdDelayMs"
   static let secretMinutesKey = "secretMinutes"
   static let ignoredAppsKey = "ignoredApps"  // bundle ids, one per line
+  static let passthroughAppsKey = "passthroughApps"  // bundle ids, one per line
   static let pausedUntilKey = "pausedUntil"  // seconds since 1970; 0 = capturing
   static let appearanceKey = "appearance"  // "system", "light" or "dark"
   static let screenshotsKey = "captureScreenshots"  // ⌘⇧3 / ⌘⇧4 files
@@ -23,6 +24,12 @@ enum Prefs {
         .split(separator: "\n").map(String.init)
     }
     set { UserDefaults.standard.set(newValue.joined(separator: "\n"), forKey: ignoredAppsKey) }
+  }
+
+  /// Extra VM / remote-desktop apps: a paste from history only fills the clipboard there.
+  static var passthroughApps: [String] {
+    (UserDefaults.standard.string(forKey: passthroughAppsKey) ?? "")
+      .split(separator: "\n").map(String.init)
   }
 
   static var pausedUntil: Date? {

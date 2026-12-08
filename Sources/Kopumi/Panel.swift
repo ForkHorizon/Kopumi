@@ -133,9 +133,10 @@ final class PanelController {
     case 48: model.toggleActions()  // ⇥
     case 36, 76: model.enter(forcePlain: flags.contains(.option))  // ↩ / enter
     case 53: if !model.back() { hide() }  // esc
-    case 43 where flags.contains(.command): model.openSettings()  // ⌘,
+    // ⌘, and ⌘P by the key that types them with ⌘ on this layout (not QWERTY 43/35)
+    case KeyLayout.commaKey where flags.contains(.command): model.openSettings()
     case 51 where flags.contains(.command): model.deleteSelected()  // ⌘⌫
-    case 35 where flags.contains(.command): model.togglePin()  // ⌘P
+    case KeyLayout.pKey where flags.contains(.command): model.togglePin()
     default:
       guard flags.contains(.command), let n = Int(chars), (1...9).contains(n) else { return false }
       model.paste(n - 1)

@@ -377,6 +377,8 @@ KeyTap.onCopy = { app, at, double in watcher.copied(app: app, at: at, double: do
 
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.
+KeyLayout.track()  // the tap must see this layout's V/C from its first event
+KeyTap.trackPassthrough()
 let tapStarted = KeyTap.start()
 hook.start()
 print(
