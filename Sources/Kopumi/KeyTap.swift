@@ -126,8 +126,13 @@ enum KeyTap {
   static let signposter = OSSignposter(subsystem: "com.daliys.kopumi", category: "capture")
 
   /// Creates the tap and its thread. False without Accessibility access (call again later).
+  /// Safe to call again: an existing tap is re-enabled on its thread, never created twice.
   @MainActor
   static func start() -> Bool {
+    if port != nil {
+      reenable(countFuse: false)
+      return true
+    }
     let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
       $0 | 1 << $1.rawValue
     }
@@ -156,6 +161,58 @@ enum KeyTap {
     return true
   }
 
+  /// Main thread: whether the tap exists and macOS has it enabled.
+  @MainActor static var isEnabled: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+
+  /// "Restart Keyboard Hook": forget the timeouts and turn the tap back on (or create it).
+  /// Does nothing without Accessibility access: an untrusted tap would only stall input.
+  @MainActor static func restart(trusted: Bool = AXIsProcessTrusted()) {
+    guard trusted else { return }
+    onTapThread { fuse = TapFuse() }  // runs before start()'s re-enable: blocks run in order
+    gaveUp.store(false, ordering: .relaxed)
+    _ = start()
+  }
+
+  /// Main thread: ticks in a row the watchdog saw the tap off. One tick may be macOS mid-timeout
+  /// (the callback re-enables it and counts the fuse itself), so act only from the second.
+  @MainActor private(set) static var offTicks = 0
+  /// For the health state: the tap exists and wasn't off for two ticks in a row.
+  @MainActor static var running: Bool { port != nil && offTicks < 2 }
+
+  /// The watchdog's rule, pure so it's checked: never after giving up, never without AX, never
+  /// on the first tick off (that timeout is the callback's to count).
+  static func shouldRevive(gaveUp: Bool, offTicks: Int, trusted: @autoclosure () -> Bool) -> Bool {
+    !gaveUp && offTicks >= 2 && trusted()
+  }
+
+  /// Main thread, every tick: macOS can turn a tap off without telling the callback. Each revival
+  /// counts on the same fuse as a timeout, so it can never loop.
+  @MainActor static func watchdog() {
+    guard port != nil else { return }
+    offTicks = isEnabled ? 0 : offTicks + 1
+    guard
+      shouldRevive(
+        gaveUp: gaveUp.load(ordering: .relaxed), offTicks: offTicks, trusted: AXIsProcessTrusted())
+    else { return }
+    reenable(countFuse: true)
+  }
+
+  /// Turns the existing tap back on, on the tap thread, unless Kopumi gave up on it meanwhile.
+  private static func reenable(countFuse: Bool) {
+    onTapThread {
+      guard let port, !gaveUp.load(ordering: .relaxed), !CGEvent.tapIsEnabled(tap: port) else {
+        return
+      }
+      if countFuse, fuse.trip(at: ProcessInfo.processInfo.systemUptime) {
+        gaveUp.store(true, ordering: .relaxed)
+        log.fault("key tap keeps turning off; leaving it off so system input stays responsive")
+        return
+      }
+      log.error("key tap was off, re-enabling")
+      CGEvent.tapEnable(tap: port, enable: true)
+    }
+  }
+
   /// Two scopes nest (⌘ held, panel open): the activity runs while either is on. Idempotent
   /// flags instead of begin/end calls, so a missed ⌘ key-up can't unbalance it for good.
   @MainActor private static func updateActivity() {
@@ -180,6 +237,7 @@ enum KeyTap {
     guard let path = Bundle.main.executablePath else { return }
     executableWatch = watchFileGone(path) {
       executableWatch?.cancel()  // one-shot
+      gaveUp.store(true, ordering: .relaxed)  // the watchdog must not turn it back on
       if let port { CGEvent.tapEnable(tap: port, enable: false) }
       log.fault("executable was deleted or replaced on disk; quitting so input stays responsive")
       DispatchQueue.main.async { NSApp.terminate(nil) }
@@ -340,6 +398,7 @@ enum KeyTap {
   @MainActor static func reset() { onTapThread { machine.reset() } }
 
   /// `@Sendable` keeps the block nonisolated even when the caller is on the main actor.
+  /// A no-op until the tap thread has started (that thread enables the tap itself).
   private static func onTapThread(_ work: @escaping @Sendable () -> Void) {
     guard let loop else { return }
     CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, work)
