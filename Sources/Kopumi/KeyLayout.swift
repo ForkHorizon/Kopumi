@@ -31,9 +31,12 @@ enum KeyLayout {
 
   /// The macOS rule for ⌘ shortcuts: the current layout, then the ASCII-capable one, then `fallback`.
   static func code(
-    for ch: Character, current: TISInputSource?, asciiFallback: TISInputSource?, or fallback: CGKeyCode
+    for ch: Character, current: TISInputSource?, asciiFallback: TISInputSource?,
+    or fallback: CGKeyCode
   ) -> CGKeyCode {
-    current.flatMap { keyCode(for: ch, in: $0) } ?? asciiFallback.flatMap { keyCode(for: ch, in: $0) }
+    current.flatMap { keyCode(for: ch, in: $0) } ?? asciiFallback.flatMap {
+      keyCode(for: ch, in: $0)
+    }
       ?? fallback
   }
 

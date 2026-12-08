@@ -85,7 +85,8 @@ func checkPassthrough() {
   expect(KeyTap.isPassthrough("com.citrix.receiver.icaviewer.mac"), "passthrough: built-in")
   expect(!KeyTap.isPassthrough("com.example.kopumi-check"), "passthrough: not yet")
   // (the didChange observer calls refreshPassthrough; a nested run loop here can't drain main)
-  UserDefaults.standard.set("com.example.kopumi-check\ncom.example.two", forKey: Prefs.passthroughAppsKey)
+  UserDefaults.standard.set(
+    "com.example.kopumi-check\ncom.example.two", forKey: Prefs.passthroughAppsKey)
   KeyTap.refreshPassthrough()
   expect(KeyTap.isPassthrough("com.example.kopumi-check"), "passthrough: user pref merged")
   expect(KeyTap.isPassthrough("com.example.two"), "passthrough: one id per line")

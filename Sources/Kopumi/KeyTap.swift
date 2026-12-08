@@ -87,7 +87,8 @@ struct ReplayQueue<E> {
 enum KeyTap {
   /// The keys that type "v", "c" and "x" with ⌘ on the current layout, packed (`KeyLayout.pack`).
   /// Written on the main thread by `KeyLayout.track()`; the tap does one load, no TIS calls.
-  static let codes = Atomic<UInt32>(KeyLayout.pack(v: KeyLayout.fallback.v, c: KeyLayout.fallback.c))
+  static let codes = Atomic<UInt32>(
+    KeyLayout.pack(v: KeyLayout.fallback.v, c: KeyLayout.fallback.c))
   static var vKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).v }
   static var cKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).c }
   static var xKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).x }
