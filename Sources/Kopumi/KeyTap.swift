@@ -85,17 +85,29 @@ struct ReplayQueue<E> {
 /// UI stalls (rendering, search, database), system-wide input must not stall with it.
 /// All tap state below is touched only on that thread; the main thread talks to it via `onTapThread`.
 enum KeyTap {
-  /// Virtual key codes (kVK_ANSI_V, kVK_ANSI_C, kVK_ANSI_X).
-  static let vKeyCode: CGKeyCode = 9
-  static let cKeyCode: CGKeyCode = 8
-  static let xKeyCode: CGKeyCode = 7
+  /// The keys that type "v", "c" and "x" with ⌘ on the current layout, packed (`KeyLayout.pack`).
+  /// Written on the main thread by `KeyLayout.track()`; the tap does one load, no TIS calls.
+  static let codes = Atomic<UInt32>(
+    KeyLayout.pack(v: KeyLayout.fallback.v, c: KeyLayout.fallback.c))
+  static var vKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).v }
+  static var cKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).c }
+  static var xKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).x }
   /// Tag on our synthetic events so the tap lets them through untouched.
   static let marker: Int64 = 0x4B4F_5055  // "KOPU"
-  /// Apps that read Cmd+V themselves (VMs, remote desktops) — never intercept there.
-  static let passthroughApps: Set<String> = [
+  /// Apps that read Cmd+V themselves (VMs, remote desktops): the tap never intercepts there, and a
+  /// paste from history only fills the clipboard. Ids past the first four are best-known, unverified.
+  static let builtInPassthrough: Set<String> = [
     "com.parallels.desktop.console", "com.vmware.fusion", "com.utmapp.UTM",
-    "com.microsoft.rdc.macos",
+    "com.microsoft.rdc.macos", "com.citrix.receiver.icaviewer.mac", "com.p5sys.jump.mac.viewer",
+    "com.edovia.screens5", "com.teamviewer.TeamViewer", "com.philandro.anydesk",
+    "com.realvnc.vncviewer", "codes.rambo.VirtualBuddy",
   ]
+  /// Built-in ∪ the user's list. Set on the main thread (`trackPassthrough`), read on any thread.
+  static let passthrough = Mutex<Set<String>>(builtInPassthrough)
+  static func isPassthrough(_ app: String?) -> Bool {
+    guard let app else { return false }
+    return passthrough.withLock { $0.contains(app) }
+  }
   @MainActor static var onHold: () -> Void = {}
   /// A plain Cmd+C or Cmd+X at system uptime `at` in `app` (frontmost at the key press, not when
   /// the pasteboard is read); `double` on the second Cmd+C of a quick pair.
@@ -318,7 +330,7 @@ enum KeyTap {
     DispatchQueue.main.async { MainActor.assumeIsolated { cmdHeld = down } }
   }
 
-  private static func isPlainCmd(_ key: CGKeyCode, _ e: CGEvent) -> Bool {
+  static func isPlainCmd(_ key: CGKeyCode, _ e: CGEvent) -> Bool {
     e.getIntegerValueField(.keyboardEventKeycode) == Int64(key)
       && modifiers(e) == .maskCommand && e.getIntegerValueField(.keyboardEventAutorepeat) == 0
   }
@@ -340,7 +352,7 @@ enum KeyTap {
   /// Tap thread only. Returns whether to swallow the event.
   private static func feed(_ e: HoldMachine.Event, _ event: CGEvent? = nil) -> Bool {
     if machine.state == .idle, case .vDown = e,
-      let app = frontmost.withLock({ $0 }), passthroughApps.contains(app)
+      isPassthrough(frontmost.withLock({ $0 }))
     {
       return false
     }
@@ -415,14 +427,36 @@ enum KeyTap {
     ) { _ in update() }
   }
 
-  /// Thread-safe: posting events needs no particular thread.
+  /// Main thread: merge the user's list into `passthrough` now and whenever defaults change.
+  @MainActor static func trackPassthrough() {
+    let update: @Sendable () -> Void = { refreshPassthrough() }
+    update()
+    // queue nil + async hop: with `queue: .main`, a defaults write on another thread would block
+    // until main ran this, and deadlock if main were waiting on that thread.
+    NotificationCenter.default.addObserver(
+      forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+    ) { _ in DispatchQueue.main.async(execute: update) }
+  }
+
+  static func refreshPassthrough() {
+    let merged = builtInPassthrough.union(Prefs.passthroughApps)
+    passthrough.withLock { $0 = merged }
+  }
+
+  /// Thread-safe: posting events needs no particular thread. Posts the key we detect as V.
   static func postCmdV() {
+    for e in cmdVEvents() { e.post(tap: .cgSessionEventTap) }  // session level, not as hardware
+  }
+
+  /// The ⌘V down/up pair, tagged, on the resolved V key (checked without posting).
+  static func cmdVEvents() -> [CGEvent] {
     let source = pasteSource()
-    for down in [true, false] {
-      let e = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: down)
+    let v = vKeyCode
+    return [true, false].compactMap { down in
+      let e = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: down)
       e?.flags = [.maskCommand, leftCommandBit]  // some apps check which Command key
       e?.setIntegerValueField(.eventSourceUserData, value: marker)
-      e?.post(tap: .cgSessionEventTap)  // session level, like an app would; not as hardware
+      return e
     }
   }
 

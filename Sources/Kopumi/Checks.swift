@@ -14,6 +14,8 @@ func runChecks() throws {
   try checkCaptureParity()
   checkPrefsAndAppend()
   checkKeyTapOffMain()
+  checkKeyLayout()
+  checkPassthrough()
   checkAppearance()
   checkInputSafety()
   try checkStoreBasics()

@@ -136,11 +136,12 @@ struct SettingsView: View {
   @AppStorage(Prefs.holdDelayKey) private var holdDelay = 300
   @AppStorage(Prefs.secretMinutesKey) private var secretMinutes = 10
   @AppStorage(Prefs.ignoredAppsKey) private var ignoredApps = ""
+  @AppStorage(Prefs.passthroughAppsKey) private var passthroughApps = ""
   @AppStorage(Prefs.screenshotsKey) private var screenshots = true
   @AppStorage(CloudAI.commandKey) private var cloudCommand = ""
   @StateObject private var model = SettingsModel()
 
-  private var apps: [String] { ignoredApps.split(separator: "\n").map(String.init) }
+  private var apps: [String] { lines(ignoredApps) }
 
   var body: some View {
     Form {
@@ -164,15 +165,30 @@ struct SettingsView: View {
           Text("\(holdDelay) ms").monospacedDigit().frame(width: 56, alignment: .trailing)
         }
         if let hook = HookMonitor.shared { HookRow(hook: hook) }
+        ForEach(lines(passthroughApps), id: \.self) { id in
+          LabeledContent(appDisplayName(id) ?? id) {
+            Button("Remove") { removeApp(id, from: &passthroughApps) }
+          }
+        }
+        LabeledContent("Only copy when pasting into") {
+          Button("Add App…") { addApp(to: &passthroughApps) }
+        }
+        note(
+          "For VMs and remote desktops: ⌘V there stays the app's own (no Kopumi panel), and pasting "
+            + "from the menu-bar history only fills the clipboard.")
       }
       Section("Privacy") {
         Picker("Delete secrets after", selection: $secretMinutes) {
           ForEach([1, 5, 10, 30, 60], id: \.self) { Text("\($0) min") }
         }
         ForEach(apps, id: \.self) { id in
-          LabeledContent(appDisplayName(id) ?? id) { Button("Remove") { removeApp(id) } }
+          LabeledContent(appDisplayName(id) ?? id) {
+            Button("Remove") { removeApp(id, from: &ignoredApps) }
+          }
         }
-        LabeledContent("Never record copies from") { Button("Add App…", action: addApp) }
+        LabeledContent("Never record copies from") {
+          Button("Add App…") { addApp(to: &ignoredApps) }
+        }
         note("Password managers are always ignored.")
         if let access = AccessGuard.shared { AccessRow(access: access) }
       }
@@ -213,18 +229,21 @@ struct SettingsView: View {
     Text(text).font(.caption).foregroundStyle(.secondary)
   }
 
-  private func addApp() {
+  private func lines(_ list: String) -> [String] { list.split(separator: "\n").map(String.init) }
+
+  /// `list`: a newline-separated bundle-id pref (ignored apps, passthrough apps).
+  private func addApp(to list: inout String) {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.application]
     panel.directoryURL = URL(fileURLWithPath: "/Applications")
     guard panel.runModal() == .OK, let url = panel.url,
-      let id = Bundle(url: url)?.bundleIdentifier, !apps.contains(id)
+      let id = Bundle(url: url)?.bundleIdentifier, !lines(list).contains(id)
     else { return }
-    ignoredApps = (apps + [id]).joined(separator: "\n")
+    list = (lines(list) + [id]).joined(separator: "\n")
   }
 
-  private func removeApp(_ id: String) {
-    ignoredApps = apps.filter { $0 != id }.joined(separator: "\n")
+  private func removeApp(_ id: String, from list: inout String) {
+    list = lines(list).filter { $0 != id }.joined(separator: "\n")
   }
 
 }

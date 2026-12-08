@@ -80,6 +80,9 @@ private func snapshotHook(to dir: String) throws {
   let hud = ToastView(text: SecureInput.explain(name: "Terminal")).frame(width: 320)
   try render(hud, "\(dir)/hud-secure-input-light.png", .aqua)
   try render(hud, "\(dir)/hud-secure-input-dark.png", .darkAqua)
+  try render(
+    ToastView(text: Paster.passthroughNote).frame(width: 320), "\(dir)/hud-passthrough-light.png",
+    .aqua)
 }
 
 /// macOS blocking reads (forced, macOS isn't asked): the banner, ghost rows, Settings, explainer.

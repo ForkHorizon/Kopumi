@@ -1,4 +1,4 @@
-// Pasteboard watcher (capture) and paster (put a clip back and paste it).
+// Pasteboard watcher (capture). The paster is in Paster.swift.
 import AppKit
 import CryptoKit
 import UniformTypeIdentifiers
@@ -554,47 +554,4 @@ struct PasteSnapshot: Sendable {
   var changeCount: Int
   var sourceApp: String?
   var payload: Payload
-}
-
-/// Puts a clip back on the pasteboard and pastes it into the frontmost app.
-@MainActor
-enum Paster {
-  /// changeCount of our own last write, so the Watcher doesn't re-capture it.
-  static var lastWrite = -1
-  /// When the user last put something on the pasteboard through Kopumi (paste from history, ⌘C⌘C).
-  static var lastUseMs: Int64 = 0
-
-  /// `target` = bundle id of the app receiving the paste; drives context-aware formatting.
-  static func paste(_ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false) {
-    let style = pasteStyle(for: target, forcePlain: forcePlain)
-    let pb = NSPasteboard.general
-    pb.clearContents()
-    if clip.kind == .files, style == .asCopied, let paths = clip.text {
-      pb.writeObjects(paths.split(separator: "\n").map { NSURL(fileURLWithPath: String($0)) })
-    } else {
-      let item = NSPasteboardItem()
-      if style == .asCopied || clip.kind == .image {
-        for b in blobs { item.setData(b.data, forType: .init(b.uti)) }
-        if clip.kind == .image { addTIFF(item, blobs) }
-      }
-      if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
-      pb.writeObjects([item])
-    }
-    lastWrite = pb.changeCount
-    lastUseMs = nowMs()
-    Task {
-      try? await Task.sleep(for: .milliseconds(80))  // let the menu close and focus return
-      KeyTap.postCmdV()
-    }
-  }
-}
-
-/// Many Mac apps paste only TIFF/PNG: a phone picture (WebP, HEIC, JPEG) gets a TIFF too (QA #21).
-@MainActor
-func addTIFF(_ item: NSPasteboardItem, _ blobs: [Blob]) {
-  let types = Set(blobs.map(\.uti))
-  guard !types.contains(UTType.tiff.identifier), !types.contains(UTType.png.identifier),
-    let data = pictureData(blobs), let tiff = NSImage(data: data)?.tiffRepresentation
-  else { return }
-  item.setData(tiff, forType: .tiff)
 }
