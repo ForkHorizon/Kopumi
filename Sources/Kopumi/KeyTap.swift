@@ -4,9 +4,12 @@ import Synchronization
 import os
 
 /// Cmd+V: quick tap = native paste, hold = open the panel. Pure state machine so it can be checked.
+/// The trigger is ⌘V, or ⌥⌘V in native mode (`KeyTap.shouldIntercept` decides `trigger`).
 struct HoldMachine {
   enum Event: Equatable {
-    case vDown(cmdOnly: Bool, isRepeat: Bool)
+    /// `trigger`: V with exactly the trigger modifiers, in an app where Kopumi intercepts.
+    case vDown(trigger: Bool, isRepeat: Bool)
+    /// `cmdReleased`: the trigger modifiers are no longer all down.
     case vUp, cmdReleased, otherKeyDown, timerFired
   }
   enum Effect: Equatable { case none, startTimer, pasteNative, pasteNativeThenReplay, openPanel }
@@ -19,7 +22,7 @@ struct HoldMachine {
   /// Whether to swallow the event, and what to do about it.
   mutating func handle(_ e: Event) -> (swallow: Bool, effect: Effect) {
     switch (state, e) {
-    case (.idle, .vDown(cmdOnly: true, isRepeat: false)):
+    case (.idle, .vDown(trigger: true, isRepeat: false)):
       state = .pending
       return (true, .startTimer)
     case (.idle, _):
@@ -102,12 +105,20 @@ enum KeyTap {
     "com.edovia.screens5", "com.teamviewer.TeamViewer", "com.philandro.anydesk",
     "com.realvnc.vncviewer", "codes.rambo.VirtualBuddy",
   ]
-  /// Built-in ∪ the user's list. Set on the main thread (`trackPassthrough`), read on any thread.
+  /// Built-in ∪ the user's list. Set on the main thread (`refreshTapPrefs`), read on any thread.
   static let passthrough = Mutex<Set<String>>(builtInPassthrough)
   static func isPassthrough(_ app: String?) -> Bool {
     guard let app else { return false }
     return passthrough.withLock { $0.contains(app) }
   }
+  /// Where the tap never intercepts ⌘V: `passthrough` ∪ the user's "Pure native ⌘V" list.
+  /// Set on the main thread (`refreshTapPrefs`), read by the tap.
+  static let nativeApps = Mutex<Set<String>>(builtInPassthrough)
+  /// Global "Native ⌘V mode": ⌘V is never intercepted, ⌥⌘V is the trigger instead.
+  static let nativeMode = Atomic<Bool>(false)
+  /// The hold delay in force (manual or Auto), published so the tap never reads UserDefaults.
+  static let holdDelayMs = Atomic<Int>(300)
+
   @MainActor static var onHold: () -> Void = {}
   /// A plain Cmd+C or Cmd+X at system uptime `at` in `app` (frontmost at the key press, not when
   /// the pasteboard is read); `double` on the second Cmd+C of a quick pair.
@@ -125,6 +136,15 @@ enum KeyTap {
   /// Whether ⌘ is down, as last seen by the tap.
   nonisolated(unsafe) private static var cmdDown = false
   nonisolated(unsafe) private static var replay = ReplayQueue<CGEvent>()
+  /// The chord of the pending decision (⌘ or ⌥⌘), and its V-down time (ns, CLOCK_UPTIME_RAW).
+  nonisolated(unsafe) private static var pendingTrigger = CGEventFlags.maskCommand
+  nonisolated(unsafe) private static var vDownAt: UInt64 = 0
+  nonisolated(unsafe) private static var tapSpan: OSSignpostIntervalState?
+  /// V-down → paste posted, and V-down → V-up of taps. Seeded from defaults by `start()`.
+  nonisolated(unsafe) private static var latency = SampleRing()
+  nonisolated(unsafe) private static var tapDurations = SampleRing()
+  nonisolated(unsafe) private static var lastPersist: UInt64 = 0
+  nonisolated(unsafe) private static var persistTimer: CFRunLoopTimer?
   /// Frontmost app, written on the main thread by a workspace notification, read on the tap thread.
   private static let frontmost = Mutex<String?>(nil)
   nonisolated(unsafe) private static var fuse = TapFuse()
@@ -156,6 +176,9 @@ enum KeyTap {
         userInfo: nil)
     else { return false }
     port = tap
+    // before the thread starts, so the tap thread never reads UserDefaults
+    latency = SampleRing(Prefs.ints(Prefs.tapLatencyKey))
+    tapDurations = SampleRing(Prefs.ints(Prefs.tapDurationsKey))
     quitWhenExecutableReplaced()
     trackFrontmostApp()
     let thread = Thread {
@@ -284,6 +307,7 @@ enum KeyTap {
       // ⌘V: otherwise the hold timer could open the panel unasked and keep swallowing V.
       machine.reset()
       cancelHoldTimer()
+      endTapSpan("reset")
       setCmdDown(false)  // the ⌘ key-up may have been missed too
       afterCallback { flushReplay() }  // keys typed behind a ⌘V are never lost
       // An untrusted process (permission revoked, bundle replaced) can never answer in time:
@@ -339,41 +363,106 @@ enum KeyTap {
     let isV = event.getIntegerValueField(.keyboardEventKeycode) == Int64(vKeyCode)
     switch type {
     case .keyDown where isV:
+      let app = frontmost.withLock { $0 }
       return .vDown(
-        cmdOnly: modifiers(event) == .maskCommand,
+        trigger: shouldIntercept(
+          frontmost: app, nativeSet: nativeApps.withLock { $0 },
+          nativeMode: nativeMode.load(ordering: .relaxed), modifiers: modifiers(event)),
         isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
     case .keyUp where isV: return .vUp
     case .keyDown: return .otherKeyDown
-    case .flagsChanged where !event.flags.contains(.maskCommand): return .cmdReleased
+    case .flagsChanged where triggerReleased(event.flags, trigger: pendingTrigger):
+      return .cmdReleased
     default: return nil
     }
   }
 
   /// Tap thread only. Returns whether to swallow the event.
   private static func feed(_ e: HoldMachine.Event, _ event: CGEvent? = nil) -> Bool {
-    if machine.state == .idle, case .vDown = e,
-      isPassthrough(frontmost.withLock({ $0 }))
-    {
-      return false
-    }
     let (swallow, effect) = machine.handle(e)
     switch effect {
     case .none: break
-    case .startTimer: startHoldTimer()
-    case .pasteNative: afterCallback { postCmdV() }  // never post while macOS waits on us
+    case .startTimer:
+      pendingTrigger = event.map(modifiers) ?? .maskCommand  // intercepted: exactly the trigger
+      vDownAt = event.map { uptimeNs($0.timestamp) } ?? 0
+      endTapSpan("replaced")
+      tapSpan = signposter.beginInterval("tapPaste")
+      startHoldTimer()
+    case .pasteNative:
+      // a V-up ended it: that's a tap's own duration, for Auto
+      if e == .vUp, let up = event.map({ uptimeNs($0.timestamp) }), vDownAt > 0, up > vDownAt {
+        let ms = Int((up - vDownAt) / 1_000_000)
+        // a near-miss hold isn't a tap: counting it would ratchet Auto up to its 400 ms clamp
+        if ms < holdDelayMs.load(ordering: .relaxed) - 30 { tapDurations.add(ms) }
+      }
+      afterCallback { postTapPaste() }  // never post while macOS waits on us
     case .pasteNativeThenReplay:
       if let copy = event?.copy() { replay.arm(copy) }
-      afterCallback { replay.armed ? flushReplay() : postCmdV() }
-    case .openPanel: Task { @MainActor in onHold() }
+      afterCallback { replay.armed ? flushReplay() : postTapPaste() }
+    case .openPanel:
+      endTapSpan("hold")
+      vDownAt = 0
+      Task { @MainActor in onHold() }
     }
     return swallow
+  }
+
+  /// An event's timestamp as ns of CLOCK_UPTIME_RAW (0 stays 0: synthetic, unmeasurable).
+  private static func uptimeNs(_ ts: CGEventTimestamp) -> UInt64 {
+    var tb = mach_timebase_info_data_t()
+    mach_timebase_info(&tb)
+    return eventUptimeNs(
+      ts, nowNs: clock_gettime_nsec_np(CLOCK_UPTIME_RAW), nowTicks: mach_absolute_time(),
+      numer: tb.numer, denom: tb.denom)
+  }
+
+  private static func endTapSpan(_ how: StaticString) {
+    if let span = tapSpan { signposter.endInterval("tapPaste", span, "\(how)") }
+    tapSpan = nil
+  }
+
+  /// Tap thread: the paste a tap decided, with the trigger's own flags (⌥⌘V stays ⌥⌘V for
+  /// Finder's "Move item here"). Records the latency the tap added: V-down → this post.
+  private static func postTapPaste() {
+    let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    if vDownAt > 0, now > vDownAt {
+      let ms = Int((now - vDownAt) / 1_000_000)
+      if ms < 2000 { latency.add(ms) }  // a stale timestamp is no measurement
+    }
+    vDownAt = 0
+    endTapSpan("pasted")
+    postPaste(flags: pendingTrigger)
+    persistStats(now: now)
+  }
+
+  /// At most every 30 s: copy the rings to UserDefaults on main (on-device only, never synced).
+  /// A skipped write is caught up by one timer at the end of the window, so nothing is left behind.
+  private static func persistStats(now: UInt64) {
+    guard persistDue(now: now, last: lastPersist) else {
+      guard persistTimer == nil else { return }
+      let wait = Double(lastPersist &+ persistEveryNs &- now) / 1e9
+      let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + wait, 0, 0, 0) {
+        _ in
+        persistTimer = nil
+        persistStats(now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+      }
+      CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
+      persistTimer = timer
+      return
+    }
+    lastPersist = now
+    let (l, t) = (latency.samples, tapDurations.samples)
+    Task { @MainActor in
+      Prefs.setInts(l, Prefs.tapLatencyKey)
+      Prefs.setInts(t, Prefs.tapDurationsKey)
+    }
   }
 
   /// One-shot timer on the tap thread's run loop; a new press replaces a pending one.
   /// Signposted ("hold"): the interval is the real delay, its end message the lateness.
   private static func startHoldTimer() {
     cancelHoldTimer()
-    let fire = CFAbsoluteTimeGetCurrent() + Prefs.holdDelaySeconds
+    let fire = CFAbsoluteTimeGetCurrent() + Double(holdDelayMs.load(ordering: .relaxed)) / 1000
     holdSpan = signposter.beginInterval("hold")
     let timer = CFRunLoopTimerCreateWithHandler(nil, fire, 0, 0, 0) { _ in
       if let span = holdSpan {
@@ -398,7 +487,7 @@ enum KeyTap {
   private static func flushReplay() {
     for step in replay.flush() {
       switch step {
-      case .paste: postCmdV()
+      case .paste: postTapPaste()
       case .replay(let e):
         e.setIntegerValueField(.eventSourceUserData, value: marker)
         e.post(tap: .cgSessionEventTap)
@@ -427,9 +516,10 @@ enum KeyTap {
     ) { _ in update() }
   }
 
-  /// Main thread: merge the user's list into `passthrough` now and whenever defaults change.
-  @MainActor static func trackPassthrough() {
-    let update: @Sendable () -> Void = { refreshPassthrough() }
+  /// Main thread: publish the tap's prefs (lists, native mode, hold delay) now and whenever
+  /// defaults change.
+  @MainActor static func trackTapPrefs() {
+    let update: @Sendable () -> Void = { refreshTapPrefs() }
     update()
     // queue nil + async hop: with `queue: .main`, a defaults write on another thread would block
     // until main ran this, and deadlock if main were waiting on that thread.
@@ -438,30 +528,14 @@ enum KeyTap {
     ) { _ in DispatchQueue.main.async(execute: update) }
   }
 
-  static func refreshPassthrough() {
+  static func refreshTapPrefs() {
     let merged = builtInPassthrough.union(Prefs.passthroughApps)
     passthrough.withLock { $0 = merged }
+    let native = merged.union(Prefs.nativePasteApps)
+    nativeApps.withLock { $0 = native }
+    nativeMode.store(Prefs.nativeMode, ordering: .relaxed)
+    holdDelayMs.store(Prefs.holdDelayMs, ordering: .relaxed)
   }
-
-  /// Thread-safe: posting events needs no particular thread. Posts the key we detect as V.
-  static func postCmdV() {
-    for e in cmdVEvents() { e.post(tap: .cgSessionEventTap) }  // session level, not as hardware
-  }
-
-  /// The ⌘V down/up pair, tagged, on the resolved V key (checked without posting).
-  static func cmdVEvents() -> [CGEvent] {
-    let source = pasteSource()
-    let v = vKeyCode
-    return [true, false].compactMap { down in
-      let e = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: down)
-      e?.flags = [.maskCommand, leftCommandBit]  // some apps check which Command key
-      e?.setIntegerValueField(.eventSourceUserData, value: marker)
-      return e
-    }
-  }
-
-  /// Device-dependent "left Command" flag (NX_DEVICELCMDKEYMASK).
-  static let leftCommandBit = CGEventFlags(rawValue: 0x8)
 
   /// A fresh, private event source for our synthetic paste. A default source reports a 0.25 s
   /// suppression interval with nothing permitted (Apple's header says local events aren't

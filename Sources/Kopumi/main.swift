@@ -151,6 +151,7 @@ final class MenuController: NSObject, NSMenuDelegate {
       add("Pause Until Resumed", #selector(pauseIndefinitely))
     }
     add("Clear History", #selector(clearHistory))
+    addNativeToggle()
     menu.addItem(.separator())
     add("Settings…", #selector(openSettings), key: ",")
     menu.addItem(
@@ -189,6 +190,22 @@ final class MenuController: NSObject, NSMenuDelegate {
       image.draw(in: $0)
       return true
     }
+  }
+
+  /// "Use Native ⌘V in <app>": the status menu doesn't activate Kopumi, so the frontmost app is
+  /// still the one you were typing in. Built-in VM / passthrough apps are always native: no row.
+  private func addNativeToggle() {
+    guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+      id != Bundle.main.bundleIdentifier, !KeyTap.isPassthrough(id)
+    else { return }
+    let item = add("Use Native ⌘V in \(app.localizedName ?? id)", #selector(toggleNative(_:)))
+    item.representedObject = id
+    item.state = Prefs.nativePasteApps.contains(id) ? .on : .off
+  }
+
+  @objc func toggleNative(_ sender: NSMenuItem) {
+    guard let id = sender.representedObject as? String else { return }
+    Prefs.nativePasteApps = Prefs.toggled(id, in: Prefs.nativePasteApps)  // the tap follows
   }
 
   @objc func bringHolderForward(_ sender: NSMenuItem) {
@@ -378,7 +395,7 @@ KeyTap.onCopy = { app, at, double in watcher.copied(app: app, at: at, double: do
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.
 KeyLayout.track()  // the tap must see this layout's V/C from its first event
-KeyTap.trackPassthrough()
+KeyTap.trackTapPrefs()
 let tapStarted = KeyTap.start()
 hook.start()
 print(

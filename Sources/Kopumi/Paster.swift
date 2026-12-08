@@ -36,7 +36,7 @@ enum Paster {
     }
     Task {
       try? await Task.sleep(for: .milliseconds(80))  // let the menu close and focus return
-      KeyTap.postCmdV()
+      KeyTap.postPaste()
     }
   }
 

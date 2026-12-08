@@ -34,6 +34,14 @@ func runChecks() throws {
   checkGhostExpiry()
   checkReadOutcomes()
   checkSecureInput()
+  checkNativeCmdV()
+  // the installed app's numbers (its own defaults domain), else this binary's
+  let csv =
+    UserDefaults(suiteName: "com.daliys.kopumi")?.string(forKey: Prefs.tapLatencyKey)
+    ?? UserDefaults.standard.string(forKey: Prefs.tapLatencyKey) ?? ""
+  if let line = TapStats.latencyLine(csv.split(separator: ",").compactMap { Int($0) }) {
+    print(line + " (this Mac, last \(SampleRing.capacity) taps)")
+  }
   print("checks passed")
 }
 
@@ -79,8 +87,8 @@ private func checkHoldMachine() {
     }
     return steps + ["\(m.state)"]
   }
-  let down = HoldMachine.Event.vDown(cmdOnly: true, isRepeat: false)
-  let rep = HoldMachine.Event.vDown(cmdOnly: true, isRepeat: true)
+  let down = HoldMachine.Event.vDown(trigger: true, isRepeat: false)
+  let rep = HoldMachine.Event.vDown(trigger: true, isRepeat: true)
   let cases: [([HoldMachine.Event], [String])] = [
     ([down, .vUp], ["S:startTimer", "S:pasteNative", "idle"]),  // quick tap
     (
@@ -90,7 +98,13 @@ private func checkHoldMachine() {
     ([down, .cmdReleased, .vUp], ["S:startTimer", "P:pasteNative", "P:none", "idle"]),
     // ⌘V then a quick ⏎: the key is held and replayed after the paste (T00 H2).
     ([down, .otherKeyDown], ["S:startTimer", "S:pasteNativeThenReplay", "idle"]),
-    ([.vDown(cmdOnly: false, isRepeat: false)], ["P:none", "idle"]),  // Cmd+Shift+V etc.
+    // ⌘V, x, V-up: x decided "tap" (paste, then x); the late V-up and timer change nothing, so a
+    // key typed behind ⌘V can never be followed by the panel.
+    (
+      [down, .otherKeyDown, .vUp, .timerFired],
+      ["S:startTimer", "S:pasteNativeThenReplay", "P:none", "P:none", "idle"]
+    ),
+    ([.vDown(trigger: false, isRepeat: false)], ["P:none", "idle"]),  // Cmd+Shift+V etc.
     ([.timerFired, .vUp], ["P:none", "P:none", "idle"]),  // stale timer
   ]
   for (events, want) in cases {
