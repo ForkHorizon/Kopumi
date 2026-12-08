@@ -85,7 +85,7 @@ struct PanelView: View {
         [
           ("↩", "Paste"), ("⌥↩", "Plain text"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
           ("⌘P", "Pin"), ("⌘⌫", "Delete"), ("esc", "Close"),
-        ]
+        ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
       }
     return HStack(spacing: 18) {
       ForEach(pairs, id: \.1) { key, label in

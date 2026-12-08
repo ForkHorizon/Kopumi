@@ -1,5 +1,5 @@
 // User settings (UserDefaults keys + typed accessors). The Settings window binds to the same keys.
-import Foundation
+import AppKit
 
 enum Prefs {
   static let maxItemsKey = "maxItems"
@@ -10,9 +10,27 @@ enum Prefs {
   static let pausedUntilKey = "pausedUntil"  // seconds since 1970; 0 = capturing
   static let appearanceKey = "appearance"  // "system", "light" or "dark"
   static let screenshotsKey = "captureScreenshots"  // ⌘⇧3 / ⌘⇧4 files
+  static let holdAutoKey = "holdDelayAuto"  // learn the hold delay from my taps; off by default
+  static let nativePasteAppsKey = "nativePasteApps"  // bundle ids, one per line: ⌘V stays native
+  static let nativeModeKey = "nativeCmdVMode"  // ⌘V never intercepted anywhere; hold ⌥⌘V instead
+  // Tap-paste samples in ms, comma-separated. On this Mac only: never synced.
+  static let tapLatencyKey = "tapLatencyMs"
+  static let tapDurationsKey = "tapDurationsMs"
 
   static var maxItems: Int { int(maxItemsKey, 500) }
-  static var holdDelaySeconds: Double { Double(int(holdDelayKey, 300)) / 1000 }
+  /// The slider value, never below the slider's minimum (a value saved by the old 200 ms slider).
+  static var manualHoldDelayMs: Int { max(minHoldMs, int(holdDelayKey, 300)) }
+  /// Not below the key-repeat delay (`max(200, keyRepeatDelay)`), but capped at the 300 ms
+  /// default: macOS's own 500 ms repeat delay would otherwise make the default invalid.
+  static var minHoldMs: Int {
+    min(300, max(200, Int((NSEvent.keyRepeatDelay * 1000 / 50).rounded(.up)) * 50))
+  }
+  static var holdAuto: Bool { UserDefaults.standard.bool(forKey: holdAutoKey) }
+  /// The hold delay in force: Auto (once learned) or the slider.
+  static var holdDelayMs: Int {
+    TapStats.holdDelay(manual: manualHoldDelayMs, auto: holdAuto, taps: ints(tapDurationsKey))
+  }
+  static var nativeMode: Bool { UserDefaults.standard.bool(forKey: nativeModeKey) }
   static var secretTTL: Int64 { Int64(int(secretMinutesKey, 10)) * 60_000 }
   static var captureScreenshots: Bool {
     UserDefaults.standard.object(forKey: screenshotsKey) as? Bool ?? true
@@ -30,6 +48,27 @@ enum Prefs {
   static var passthroughApps: [String] {
     (UserDefaults.standard.string(forKey: passthroughAppsKey) ?? "")
       .split(separator: "\n").map(String.init)
+  }
+
+  /// Apps where ⌘V stays fully native (no tap-or-hold, native key repeat).
+  static var nativePasteApps: [String] {
+    get {
+      (UserDefaults.standard.string(forKey: nativePasteAppsKey) ?? "")
+        .split(separator: "\n").map(String.init)
+    }
+    set { UserDefaults.standard.set(newValue.joined(separator: "\n"), forKey: nativePasteAppsKey) }
+  }
+
+  /// The menu-bar toggle: adds `app` to the native list, or removes it.
+  static func toggled(_ app: String, in list: [String]) -> [String] {
+    list.contains(app) ? list.filter { $0 != app } : list + [app]
+  }
+
+  static func ints(_ key: String) -> [Int] {
+    (UserDefaults.standard.string(forKey: key) ?? "").split(separator: ",").compactMap { Int($0) }
+  }
+  static func setInts(_ xs: [Int], _ key: String) {
+    UserDefaults.standard.set(xs.map(String.init).joined(separator: ","), forKey: key)
   }
 
   static var pausedUntil: Date? {

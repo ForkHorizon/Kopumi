@@ -55,7 +55,7 @@ func checkKeyLayout() {
   expect(KeyTap.isPlainCmd(KeyTap.cKeyCode, cmd(34)), "tap: Dvorak ⌘C seen")
   expect(!KeyTap.isPlainCmd(KeyTap.cKeyCode, cmd(8)), "tap: key 8 is ⌘J on Dvorak")
   expect(KeyTap.isPlainCmd(KeyTap.xKeyCode, cmd(11)), "tap: Dvorak ⌘X seen")
-  let posted = KeyTap.cmdVEvents().map { $0.getIntegerValueField(.keyboardEventKeycode) }
+  let posted = KeyTap.pasteEvents().map { $0.getIntegerValueField(.keyboardEventKeycode) }
   expect(posted == [47, 47], "paste posts the resolved V, not 9: \(posted)")
   // publish() stores what resolve() gives for the layout in use right now.
   KeyLayout.publish()
@@ -78,16 +78,16 @@ func checkPassthrough() {
   let saved = UserDefaults.standard.string(forKey: Prefs.passthroughAppsKey)
   defer {
     UserDefaults.standard.set(saved, forKey: Prefs.passthroughAppsKey)
-    KeyTap.refreshPassthrough()
+    KeyTap.refreshTapPrefs()
   }
   UserDefaults.standard.removeObject(forKey: Prefs.passthroughAppsKey)
-  KeyTap.refreshPassthrough()
+  KeyTap.refreshTapPrefs()
   expect(KeyTap.isPassthrough("com.citrix.receiver.icaviewer.mac"), "passthrough: built-in")
   expect(!KeyTap.isPassthrough("com.example.kopumi-check"), "passthrough: not yet")
-  // (the didChange observer calls refreshPassthrough; a nested run loop here can't drain main)
+  // (the didChange observer calls refreshTapPrefs; a nested run loop here can't drain main)
   UserDefaults.standard.set(
     "com.example.kopumi-check\ncom.example.two", forKey: Prefs.passthroughAppsKey)
-  KeyTap.refreshPassthrough()
+  KeyTap.refreshTapPrefs()
   expect(KeyTap.isPassthrough("com.example.kopumi-check"), "passthrough: user pref merged")
   expect(KeyTap.isPassthrough("com.example.two"), "passthrough: one id per line")
   expect(KeyTap.isPassthrough("com.utmapp.UTM"), "passthrough: built-ins kept")

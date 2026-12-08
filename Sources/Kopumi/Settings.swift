@@ -138,6 +138,11 @@ struct SettingsView: View {
   @AppStorage(Prefs.ignoredAppsKey) private var ignoredApps = ""
   @AppStorage(Prefs.passthroughAppsKey) private var passthroughApps = ""
   @AppStorage(Prefs.screenshotsKey) private var screenshots = true
+  @AppStorage(Prefs.holdAutoKey) private var holdAuto = false
+  @AppStorage(Prefs.nativeModeKey) private var nativeMode = false
+  @AppStorage(Prefs.nativePasteAppsKey) private var nativeApps = ""
+  @AppStorage(Prefs.tapLatencyKey) private var tapLatency = ""
+  @AppStorage(Prefs.tapDurationsKey) private var tapDurations = ""
   @AppStorage(CloudAI.commandKey) private var cloudCommand = ""
   @StateObject private var model = SettingsModel()
 
@@ -158,12 +163,7 @@ struct SettingsView: View {
         Picker("Keep history", selection: $maxItems) {
           ForEach([100, 500, 1000, 5000], id: \.self) { Text("\($0) clips") }
         }
-        LabeledContent("Hold ⌘V to open") {
-          Slider(
-            value: Binding(get: { Double(holdDelay) }, set: { holdDelay = Int($0) }),
-            in: 200...800, step: 50)
-          Text("\(holdDelay) ms").monospacedDigit().frame(width: 56, alignment: .trailing)
-        }
+        holdRows
         if let hook = HookMonitor.shared { HookRow(hook: hook) }
         ForEach(lines(passthroughApps), id: \.self) { id in
           LabeledContent(appDisplayName(id) ?? id) {
@@ -177,6 +177,7 @@ struct SettingsView: View {
           "For VMs and remote desktops: ⌘V there stays the app's own (no Kopumi panel), and pasting "
             + "from the menu-bar history only fills the clipboard.")
       }
+      nativeSection
       Section("Privacy") {
         Picker("Delete secrets after", selection: $secretMinutes) {
           ForEach([1, 5, 10, 30, 60], id: \.self) { Text("\($0) min") }
@@ -198,6 +199,47 @@ struct SettingsView: View {
     .formStyle(.grouped)
     .frame(minWidth: 480, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
   }
+
+  @ViewBuilder private var holdRows: some View {
+    let taps = ints(tapDurations)
+    let manual = max(Prefs.minHoldMs, holdDelay)
+    let delay = TapStats.holdDelay(manual: manual, auto: holdAuto, taps: taps)
+    LabeledContent(nativeMode ? "Hold ⌥⌘V to open" : "Hold ⌘V to open") {
+      Slider(
+        value: Binding(get: { Double(delay) }, set: { holdDelay = Int($0) }),
+        in: Double(Prefs.minHoldMs)...800, step: 50
+      )
+      .disabled(holdAuto)
+      Text("\(delay) ms").monospacedDigit().frame(width: 56, alignment: .trailing)
+    }
+    Toggle("Auto (learn from my taps)", isOn: $holdAuto)
+    if holdAuto, TapStats.autoHoldDelay(samples: taps) == nil {
+      note("Learning: \(taps.count) of 30 taps. Until then the slider value is used.")
+    }
+    if let line = TapStats.latencyLine(ints(tapLatency)) { note(line + ", measured on this Mac.") }
+  }
+
+  private var nativeSection: some View {
+    Section("Native ⌘V") {
+      Toggle("Native ⌘V mode", isOn: $nativeMode)
+      note(
+        "⌘V is never touched: it pastes and repeats exactly like macOS. Hold ⌥⌘V to open "
+          + "Kopumi; a quick ⌥⌘V still does the app's own ⌥⌘V (in Finder: Move Item Here).")
+      ForEach(lines(nativeApps), id: \.self) { id in
+        LabeledContent(appDisplayName(id) ?? id) {
+          Button("Remove") { removeApp(id, from: &nativeApps) }
+        }
+      }
+      LabeledContent("Pure native ⌘V in") {
+        Button("Add App…") { addApp(to: &nativeApps) }
+      }
+      note(
+        "Games, terminals, apps that read ⌘V themselves: there ⌘V is never intercepted and holding "
+          + "it repeats natively. Also from the menu bar: Use Native ⌘V in …")
+    }
+  }
+
+  private func ints(_ csv: String) -> [Int] { csv.split(separator: ",").compactMap { Int($0) } }
 
   private var cloudSection: some View {
     Section("Cloud AI") {
