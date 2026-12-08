@@ -59,10 +59,27 @@ func snapshotPanel(to dir: String) throws {
   try render(settings, "\(dir)/settings-dark.png", .darkAqua)
   try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
   try snapshotAccess(model, to: dir)
+  try snapshotHook(to: dir)
   if let i = model.actions.firstIndex(where: { $0.id == "cloud.summarize" }) {
     model.runAction(i)  // first use of a cloud action → asks before sending
     try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
   }
+}
+
+/// Secure Input held by an app (forced): the Settings row and the text HUD.
+@MainActor
+private func snapshotHook(to dir: String) throws {
+  let hook = HookMonitor()
+  HookMonitor.shared = hook
+  defer { HookMonitor.shared = nil }
+  let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
+  hook.force(.pausedBySecureInput(holder: NSRunningApplication.current))
+  try render(settings, "\(dir)/settings-hook-paused-light.png", .aqua)
+  hook.force(.off(timedOut: true))
+  try render(settings, "\(dir)/settings-hook-off-dark.png", .darkAqua)
+  let hud = ToastView(text: SecureInput.explain(name: "Terminal")).frame(width: 320)
+  try render(hud, "\(dir)/hud-secure-input-light.png", .aqua)
+  try render(hud, "\(dir)/hud-secure-input-dark.png", .darkAqua)
 }
 
 /// macOS blocking reads (forced, macOS isn't asked): the banner, ghost rows, Settings, explainer.

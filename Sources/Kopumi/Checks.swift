@@ -31,6 +31,7 @@ func runChecks() throws {
   checkCaptureWatchdog()
   checkGhostExpiry()
   checkReadOutcomes()
+  checkSecureInput()
   print("checks passed")
 }
 

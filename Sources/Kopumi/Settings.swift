@@ -163,6 +163,7 @@ struct SettingsView: View {
             in: 200...800, step: 50)
           Text("\(holdDelay) ms").monospacedDigit().frame(width: 56, alignment: .trailing)
         }
+        if let hook = HookMonitor.shared { HookRow(hook: hook) }
       }
       Section("Privacy") {
         Picker("Delete secrets after", selection: $secretMinutes) {
@@ -226,6 +227,22 @@ struct SettingsView: View {
     ignoredApps = apps.filter { $0 != id }.joined(separator: "\n")
   }
 
+}
+
+/// Settings ▸ General: whether hold-⌘V and double-⌘C can see keys, and a way to restart the hook.
+struct HookRow: View {
+  @ObservedObject var hook: HookMonitor
+
+  var body: some View {
+    LabeledContent("Keyboard hook") {
+      Text(hook.state.label).foregroundStyle(.secondary)
+      Button("Restart") { KeyTap.restart() }  // the next tick shows the result
+    }
+    if case .pausedBySecureInput(let h) = hook.state {
+      Text(SecureInput.fix(bundleId: h?.bundleIdentifier, name: h?.localizedName))
+        .font(.caption).foregroundStyle(.secondary)
+    }
+  }
 }
 
 /// Shown while Kopumi lacks Accessibility access; closes itself once access is granted.

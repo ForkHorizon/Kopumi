@@ -8,8 +8,13 @@ enum Toast {
   private static var panel: NSPanel?
   private static var hide: DispatchWorkItem?
 
-  static func show(_ image: NSImage) {
-    let size = NSSize(width: 220, height: 170)
+  static func show(_ image: NSImage) { present(ToastView(image: image), width: 220, seconds: 1.5) }
+
+  /// A one-line text HUD (non-activating, clicks pass through). T06/T18 extend it.
+  static func show(text: String) { present(ToastView(text: text), width: 320, seconds: 2.5) }
+
+  private static func present(_ view: ToastView, width: CGFloat, seconds: Double) {
+    let size = NSSize(width: width, height: 170)
     let p =
       panel
       ?? {
@@ -26,7 +31,7 @@ enum Toast {
         panel = p
         return p
       }()
-    p.contentView = NSHostingView(rootView: ToastView(image: image).frame(width: size.width))
+    p.contentView = NSHostingView(rootView: view.frame(width: size.width))
     p.setContentSize(p.contentView?.fittingSize ?? size)
     // Bottom-right of the screen with the mouse, where macOS shows its own screenshot thumbnail.
     let screen =
@@ -46,18 +51,22 @@ enum Toast {
       }
     }
     hide = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
   }
 }
 
-private struct ToastView: View {
-  let image: NSImage
+struct ToastView: View {
+  var image: NSImage?
+  var text: String?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 110)
-        .overlay(Rectangle().strokeBorder(Theme.hairline))
-      Label("Saved to Kopumi", systemImage: "checkmark").font(.system(size: 12, weight: .medium))
+      if let image {
+        Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 110)
+          .overlay(Rectangle().strokeBorder(Theme.hairline))
+        Label("Saved to Kopumi", systemImage: "checkmark").font(.system(size: 12, weight: .medium))
+      }
+      if let text { Text(text).font(.system(size: 12, weight: .medium)) }
     }
     .padding(12)
     .foregroundStyle(Theme.ink)

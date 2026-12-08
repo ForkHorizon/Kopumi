@@ -120,14 +120,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-    if KeyTap.gaveUp.load(ordering: .relaxed) {
-      let note = menu.addItem(
-        withTitle:
-          "⌘V panel is off: macOS kept timing out the keyboard hook. Quit and reopen Kopumi.",
-        action: nil, keyEquivalent: "")
-      note.isEnabled = false
-      menu.addItem(.separator())
-    }
+    addHookRows(AccessGuard.shared?.health.hook ?? .active)
     if let note = AccessGuard.shared?.health.menuNote {
       add(note, #selector(showAccessSheet))
       add("Check Again", #selector(checkAccess))
@@ -163,6 +156,45 @@ final class MenuController: NSObject, NSMenuDelegate {
     menu.addItem(
       withTitle: "Quit Kopumi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }
+
+  /// Why hold-⌘V is silent and how to fix it: a disabled explanation, then one fix per holder.
+  private func addHookRows(_ state: KeyboardHookState) {
+    @discardableResult func note(_ title: String) -> NSMenuItem {
+      let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+      item.isEnabled = false
+      return item
+    }
+    switch state {
+    case .active: return
+    case .pausedBySecureInput(let holder):
+      let name = holder?.localizedName
+      note(SecureInput.explain(name: name)).image = holder?.icon.map(menuIcon)
+      note(SecureInput.fix(bundleId: holder?.bundleIdentifier, name: name))
+      if let holder, let id = holder.bundleIdentifier, SecureInput.terminals.contains(id) {
+        add("Bring \(name ?? "Terminal") to Front", #selector(bringHolderForward(_:)))
+          .representedObject = holder
+      }
+    case .off(let timedOut):
+      note(
+        timedOut
+          ? "⌘V panel is off: macOS kept timing out the keyboard hook."
+          : "⌘V panel is off: the keyboard hook isn't running.")
+      add("Restart Keyboard Hook", #selector(restartHook))
+    }
+    menu.addItem(.separator())
+  }
+
+  private func menuIcon(_ image: NSImage) -> NSImage {
+    NSImage(size: NSSize(width: 16, height: 16), flipped: false) {
+      image.draw(in: $0)
+      return true
+    }
+  }
+
+  @objc func bringHolderForward(_ sender: NSMenuItem) {
+    (sender.representedObject as? NSRunningApplication)?.activate()
+  }
+  @objc func restartHook() { KeyTap.restart() }  // the next tick shows the result
 
   @discardableResult
   private func add(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
@@ -213,14 +245,25 @@ func msSinceProcessStart() -> Int {
 }
 let statusItemMs = msSinceProcessStart()
 /// Dimmed icon = capture paused (re-checked every 30 s so a 1-hour pause un-dims by itself);
-/// slashed = macOS doesn't let Kopumi read copies. Both can show at once.
+/// lock = Secure Input pauses hold-⌘V; slashed = macOS doesn't let Kopumi read copies.
 @MainActor func refreshStatusIcon() {
-  statusItem.button?.image =
-    AccessGuard.shared?.health.menuNote != nil
-    ? Health.blockedIcon
-    : NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
+  let health = AccessGuard.shared?.health
+  var tip: String?
+  if case .pausedBySecureInput(let holder) = health?.hook {
+    statusItem.button?.image = lockIcon
+    tip = SecureInput.explain(name: holder?.localizedName)
+  } else {
+    statusItem.button?.image =
+      health?.menuNote != nil
+      ? Health.blockedIcon
+      : NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
+  }
+  statusItem.button?.toolTip = tip ?? health?.menuNote
   statusItem.button?.appearsDisabled = Prefs.isPaused
 }
+let lockIcon =
+  NSImage(systemSymbolName: "lock.doc", accessibilityDescription: "Kopumi: hold-⌘V paused")
+  ?? NSImage(systemSymbolName: "lock", accessibilityDescription: "Kopumi: hold-⌘V paused")
 /// Explains `.asks`: one in-app window, no deep link (Apple asks apps not to link from the alert).
 @MainActor func showAccessHelp() {
   guard let access = AccessGuard.shared else { return }
@@ -230,6 +273,18 @@ let statusItemMs = msSinceProcessStart()
 menuController.onPauseChange = refreshStatusIcon
 let access = AccessGuard()
 AccessGuard.shared = access
+let hook = HookMonitor()
+HookMonitor.shared = hook
+hook.onChange = { old, new in
+  refreshStatusIcon()
+  // The first time it shows, per holder per day: one quiet line, then only the icon and menu.
+  if case .pausedBySecureInput(let holder) = new, old != new,
+    SecureInput.hudDue(
+      holder: holder?.bundleIdentifier ?? holder?.localizedName ?? "unknown", now: Date())
+  {
+    Toast.show(text: SecureInput.explain(name: holder?.localizedName))
+  }
+}
 refreshStatusIcon()
 Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
   MainActor.assumeIsolated { refreshStatusIcon() }
@@ -323,6 +378,7 @@ KeyTap.onCopy = { app, at, double in watcher.copied(app: app, at: at, double: do
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.
 let tapStarted = KeyTap.start()
+hook.start()
 print(
   "launch: status item at \(statusItemMs) ms, KeyTap.start() returned at \(msSinceProcessStart()) ms"
 )

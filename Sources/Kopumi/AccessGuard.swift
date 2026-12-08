@@ -5,6 +5,7 @@ import os
 /// Shared status for the icon, menu row and Settings. Secure Input (T05) and sync (T12) join here.
 struct Health: Equatable {
   var access: AccessState
+  var hook = KeyboardHookState.active
 
   static let pausedNote = "History paused by macOS: hold ⌘V and ⌘1–9 still paste saved clips"
   var menuNote: String? { access == .ok ? nil : Self.pausedNote }
@@ -54,7 +55,7 @@ final class AccessGuard: ObservableObject {
     sheetPending = state == .asks
   }
 
-  var health: Health { Health(access: state) }
+  var health: Health { Health(access: state, hook: HookMonitor.shared?.state ?? .active) }
 
   /// Re-reads at activation, on wake and every 5 minutes.
   func start() {
