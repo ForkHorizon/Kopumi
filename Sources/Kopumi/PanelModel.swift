@@ -25,6 +25,8 @@ final class PanelModel: ObservableObject {
   var target: NSRunningApplication?
   var close: () -> Void = {}
   var openSettings: () -> Void = {}
+  /// Pasteboard access: a banner and ghost rows while macOS blocks reading.
+  var access: AccessGuard?
   let store: Store
   let embedder: Embedder
   private var semanticTask: Task<Void, Never>?

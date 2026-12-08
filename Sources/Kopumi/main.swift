@@ -12,6 +12,8 @@ if CommandLine.arguments.contains("--check") {
       try await checkDoubleCopyMerge()
       try await checkCaptureOffMain()
       try await checkCaptureQueue()
+      try await checkAccessGate()
+      try await checkAccessWatchdog()
       try await checkEnricherOffMain()
       try await checkLaunchTime()
       try await checkTwoConnections()
@@ -126,6 +128,11 @@ final class MenuController: NSObject, NSMenuDelegate {
       note.isEnabled = false
       menu.addItem(.separator())
     }
+    if let note = AccessGuard.shared?.health.menuNote {
+      add(note, #selector(showAccessSheet))
+      add("Check Again", #selector(checkAccess))
+      menu.addItem(.separator())
+    }
     Task(priority: .utility) { await capturer.prune() }  // hard-deletes expired secrets soon
     let clips = (try? store.recent(limit: 10)) ?? []
     if clips.isEmpty {
@@ -178,6 +185,8 @@ final class MenuController: NSObject, NSMenuDelegate {
     Windows.show(
       "settings", title: "Kopumi Settings", size: NSSize(width: 520, height: 640), SettingsView())
   }
+  @objc func showAccessSheet() { showAccessHelp() }
+  @objc func checkAccess() { AccessGuard.shared?.refresh(manual: true) }
   @objc func pauseHour() { setPause(Date().addingTimeInterval(3600)) }
   @objc func pauseIndefinitely() { setPause(.distantFuture) }
   @objc func resume() { setPause(nil) }
@@ -203,9 +212,24 @@ func msSinceProcessStart() -> Int {
   return Int(Date().timeIntervalSince1970 * 1000) - (t.tv_sec * 1000 + Int(t.tv_usec) / 1000)
 }
 let statusItemMs = msSinceProcessStart()
-/// Dimmed icon = capture paused. Re-checked every 30 s so a 1-hour pause un-dims by itself.
-@MainActor func refreshStatusIcon() { statusItem.button?.appearsDisabled = Prefs.isPaused }
+/// Dimmed icon = capture paused (re-checked every 30 s so a 1-hour pause un-dims by itself);
+/// slashed = macOS doesn't let Kopumi read copies. Both can show at once.
+@MainActor func refreshStatusIcon() {
+  statusItem.button?.image =
+    AccessGuard.shared?.health.menuNote != nil
+    ? Health.blockedIcon
+    : NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
+  statusItem.button?.appearsDisabled = Prefs.isPaused
+}
+/// Explains `.asks`: one in-app window, no deep link (Apple asks apps not to link from the alert).
+@MainActor func showAccessHelp() {
+  guard let access = AccessGuard.shared else { return }
+  access.sheetPending = false
+  Windows.show("access", title: "", chromeless: true, AccessHelpView(access: access))
+}
 menuController.onPauseChange = refreshStatusIcon
+let access = AccessGuard()
+AccessGuard.shared = access
 refreshStatusIcon()
 Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
   MainActor.assumeIsolated { refreshStatusIcon() }
@@ -216,7 +240,20 @@ Windows.applyAppearance()
 let embedder = Embedder()
 let enricher = Enricher(capturer: capturer, embedder: embedder)
 let panelController = PanelController(store: store, embedder: embedder)
-let watcher = Watcher(store: store, capturer: capturer)
+let watcher = Watcher(store: store, capturer: capturer, access: access)
+panelController.model.access = access
+access.onChange = { old, new in
+  refreshStatusIcon()
+  if new == .ok {
+    watcher.captureCurrent()  // the copy made just before access came back
+    Windows.close("access")
+  }
+  if new == .asks, NSApp.isActive { showAccessHelp() }  // else at the next activation
+}
+// Asks: the explainer shows when the user comes to Kopumi, never over another app mid-typing.
+NotificationCenter.default.addObserver(
+  forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+) { _ in MainActor.assumeIsolated { if access.sheetPending { showAccessHelp() } } }
 watcher.onPending = { panelController.model.pendingChanged($0) }
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
@@ -252,6 +289,7 @@ watcher.onChange = {
   sync.kick(.fresh)  // a new local clip skips the backoff (never a block)
 }
 watcher.start()
+access.start()
 let screenshots = Screenshots(capturer: capturer)
 screenshots.onChange = watcher.onChange
 screenshots.start()

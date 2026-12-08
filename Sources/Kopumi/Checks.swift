@@ -27,6 +27,10 @@ func runChecks() throws {
   checkResolveSource()
   checkAdaptiveInterval()
   try checkSecretTTLRead()
+  checkAccessStateMap()
+  checkCaptureWatchdog()
+  checkGhostExpiry()
+  checkReadOutcomes()
   print("checks passed")
 }
 

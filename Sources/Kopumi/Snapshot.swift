@@ -58,10 +58,38 @@ func snapshotPanel(to dir: String) throws {
   try render(settings, "\(dir)/settings-light.png", .aqua)
   try render(settings, "\(dir)/settings-dark.png", .darkAqua)
   try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
+  try snapshotAccess(model, to: dir)
   if let i = model.actions.firstIndex(where: { $0.id == "cloud.summarize" }) {
     model.runAction(i)  // first use of a cloud action → asks before sending
     try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
   }
+}
+
+/// macOS blocking reads (forced, macOS isn't asked): the banner, ghost rows, Settings, explainer.
+@MainActor
+private func snapshotAccess(_ model: PanelModel, to dir: String) throws {
+  let access = AccessGuard(read: { .ask })
+  let now = Date()
+  access.force(
+    .asks,
+    ghosts: [
+      GhostClip(label: "Copied a link in Safari", at: now.addingTimeInterval(-300)),
+      GhostClip(label: "Copied an email address in Mail", at: now),
+    ])
+  model.access = access
+  AccessGuard.shared = access
+  defer {
+    model.access = nil
+    AccessGuard.shared = nil
+  }
+  model.reset()
+  try render(panel(model), "\(dir)/panel-access-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-access-dark.png", .darkAqua)
+  let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
+  try render(settings, "\(dir)/settings-access-light.png", .aqua)
+  try render(AccessHelpView(access: access), "\(dir)/access-help-light.png", .aqua)
+  access.force(.ok)
+  try render(panel(model), "\(dir)/panel-access-ok-light.png", .aqua)  // must equal panel-light
 }
 
 @MainActor

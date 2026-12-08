@@ -25,6 +25,7 @@ struct PanelView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       search
+      if let access = model.access { AccessBanner(access: access) }
       // Clips on the left; on the right the preview takes the spare height and the actions sit
       // below it, scrolling once they'd need more than ~45% of the height.
       GeometryReader { geo in
@@ -135,6 +136,7 @@ struct PanelView: View {
         ScrollView {
           LazyVStack(spacing: 2) {
             ForEach(0..<model.pending, id: \.self) { _ in SavingRow() }
+            if model.query.isEmpty, let access = model.access { GhostRows(access: access) }
             ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, c in
               Row(
                 clip: c, index: i, selected: i == model.selection,
