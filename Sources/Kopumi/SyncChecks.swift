@@ -23,8 +23,25 @@ private struct CryptoVector: Decodable {
 
 private struct ClassifyVector: Decodable {
   struct Kind: Decodable { let text, kind: String }
+  /// A plain string, or `{ text, sourceApp?, secretKind? }` (T08).
+  struct Item: Decodable {
+    var text: String
+    var sourceApp, secretKind, label: String?
+    private enum Keys: String, CodingKey { case text, sourceApp, secretKind, label }
+    init(from d: Decoder) throws {
+      if let s = try? d.singleValueContainer().decode(String.self) {
+        text = s
+        return
+      }
+      let c = try d.container(keyedBy: Keys.self)
+      text = try c.decode(String.self, forKey: .text)
+      sourceApp = try c.decodeIfPresent(String.self, forKey: .sourceApp)
+      secretKind = try c.decodeIfPresent(String.self, forKey: .secretKind)
+      label = try c.decodeIfPresent(String.self, forKey: .label)
+    }
+  }
   let kinds: [Kind]
-  let sensitive, notSensitive: [String]
+  let sensitive, notSensitive: [Item]
 }
 
 private func hex(_ s: String) -> Data {
@@ -140,8 +157,20 @@ private func checkSyncVectors() throws {
   for k in c.kinds {
     precondition(classify(k.text).kind.rawValue == k.kind, "classify vector \(k.text)")
   }
-  for s in c.sensitive { precondition(isSensitive(s), "sensitive vector \(s)") }
-  for s in c.notSensitive { precondition(!isSensitive(s), "not-sensitive vector \(s)") }
+  for s in c.sensitive {
+    let kind = secretKind(s.text, sourceApp: s.sourceApp)
+    precondition(kind != nil, "sensitive vector \(s.text)")
+    precondition(s.secretKind == nil || kind == s.secretKind, "secret kind \(s.text): \(kind!)")
+    // The masked label never holds the value (T08).
+    let label = maskedLabel(s.text, sourceApp: s.sourceApp)
+    let value = secretMatch(s.text, sourceApp: s.sourceApp)!.value
+    precondition(s.label == nil || label == s.label, "label \(s.text): \(label)")
+    precondition(!label.contains(value) && value.count > 4, "label shows the secret: \(label)")
+  }
+  for s in c.notSensitive {
+    precondition(
+      secretKind(s.text, sourceApp: s.sourceApp) == nil, "not-sensitive vector \(s.text)")
+  }
 
   let v = try vector("crypto.json", CryptoVector.self)
   let a = SyncAccount(
@@ -220,6 +249,7 @@ private let frozenMigrations = [
   "2b06a3fb9c5356985df7f958466705ab787cbc16c8af62c0131b6836829659a4",  // v1 enrichment + FTS5
   "b1fa26379e433332b126f5147d6c57f1d9e89a316966be6360c9bdad10b83052",  // v2 sync
   "0d9e80fc06ad43a5280724a6b584865d81e7008ec56bc5dfffcb23a99750152c",  // v3 secrets out of FTS
+  "cafa76d88f27e833a7cf9c5abeafae53f39489ef4df5a7df8e7f696d820bd49f",  // v4 secrets by title only
 ]
 
 @MainActor

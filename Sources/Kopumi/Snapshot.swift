@@ -53,6 +53,17 @@ func snapshotPanel(to dir: String) throws {
   model.selection = model.clips.firstIndex { $0.kind == .files } ?? 0
   model.focus = .clips
   try render(panel(model), "\(dir)/panel-file-image-dark.png", .darkAqua)
+  // T08: a secret row is masked (prefix…last4); the preview shows it only while ⌥ is held.
+  let token = PasteSnapshot(
+    changeCount: 1, sourceApp: "com.apple.Terminal",
+    payload: .text("ghp_q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oI", rich: []))
+  try store.upsert(Watcher.build(token)!)
+  model.reset()
+  model.selection = model.clips.firstIndex { $0.sensitive } ?? 0
+  try render(panel(model), "\(dir)/panel-secret-light.png", .aqua)
+  model.peek = true
+  try render(panel(model), "\(dir)/panel-secret-peek-dark.png", .darkAqua)
+  model.peek = false
   // Full height for the image; in the app the window is smaller and the form scrolls.
   let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
   try render(settings, "\(dir)/settings-light.png", .aqua)

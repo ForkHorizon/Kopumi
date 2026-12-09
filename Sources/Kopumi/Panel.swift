@@ -71,6 +71,8 @@ final class PanelController {
   let model: PanelModel
   private let panel: KopumiPanel
   private var monitor: Any?
+  private var flagsMonitor: Any?
+  private var peekArmed = false
 
   init(store: Store, embedder: Embedder) {
     model = PanelModel(store: store, embedder: embedder)
@@ -104,13 +106,33 @@ final class PanelController {
     KeyTap.panelOpen = true
     model.target = NSWorkspace.shared.frontmostApplication
     model.reset()
+    panel.sharingType = Prefs.sharingType
     panel.setFrame(placement(), display: false)
     panel.makeKeyAndOrderFront(nil)
+    // Peek = ⌥ alone, pressed after the panel opened (not ⌥ left over from hold ⌥⌘V), and over
+    // as soon as a key is typed with it (⌥↩, ⌥-composed characters).
+    peekArmed = !NSEvent.modifierFlags.contains(.option)
+    flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
+      // Not Caps Lock, fn or the numeric pad.
+      let flags = e.modifierFlags.intersection([.command, .option, .control, .shift])
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        if !flags.contains(.option) { self.peekArmed = true }
+        self.model.peek = self.peekArmed && flags == .option
+      }
+      return e
+    }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       let code = e.keyCode
       let flags = e.modifierFlags
       let chars = e.charactersIgnoringModifiers ?? ""
-      let handled = MainActor.assumeIsolated { self?.handleKey(code, flags, chars) ?? false }
+      let handled = MainActor.assumeIsolated {
+        if self?.model.peek == true || flags.contains(.option) {  // ⌥ used for a key: no peek
+          self?.model.peek = false
+          self?.peekArmed = false
+        }
+        return self?.handleKey(code, flags, chars) ?? false
+      }
       return handled ? nil : e
     }
   }
@@ -119,6 +141,9 @@ final class PanelController {
     guard let m = monitor else { return }
     NSEvent.removeMonitor(m)
     monitor = nil
+    if let f = flagsMonitor { NSEvent.removeMonitor(f) }
+    flagsMonitor = nil
+    model.peek = false
     Enricher.paused = false
     KeyTap.panelOpen = false
     panel.orderOut(nil)
@@ -133,10 +158,11 @@ final class PanelController {
     case 48: model.toggleActions()  // ⇥
     case 36, 76: model.enter(forcePlain: flags.contains(.option))  // ↩ / enter
     case 53: if !model.back() { hide() }  // esc
-    // ⌘, and ⌘P by the key that types them with ⌘ on this layout (not QWERTY 43/35)
+    // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()
     case 51 where flags.contains(.command): model.deleteSelected()  // ⌘⌫
     case KeyLayout.pKey where flags.contains(.command): model.togglePin()
+    case KeyLayout.uKey where flags.contains(.command): model.toggleSecret()
     default:
       guard flags.contains(.command), let n = Int(chars), (1...9).contains(n) else { return false }
       model.paste(n - 1)

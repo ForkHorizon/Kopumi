@@ -9,7 +9,11 @@ import { readFileSync } from "node:fs";
 export const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 
 // The model can't run the platforms' regex classifier: a text is a secret iff classify.json says so.
-const secrets = new Set(JSON.parse(readFileSync(new URL("./vectors/classify.json", import.meta.url))).sensitive);
+// Plain strings and source-less objects only: a source app is a context the model doesn't have.
+const secrets = new Set(
+  JSON.parse(readFileSync(new URL("./vectors/classify.json", import.meta.url)))
+    .sensitive.filter((x) => typeof x === "string" || !x.sourceApp).map((x) => x.text ?? x),
+);
 export const isSensitive = (t) => secrets.has(t);
 
 /** (updatedAt, deviceId) order: the greater version wins. */

@@ -16,6 +16,7 @@ enum Prefs {
   // Tap-paste samples in ms, comma-separated. On this Mac only: never synced.
   static let tapLatencyKey = "tapLatencyMs"
   static let tapDurationsKey = "tapDurationsMs"
+  static let hideFromShareKey = "hideFromScreenShare"  // panel and toasts: sharingType = .none
 
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The slider value, never below the slider's minimum (a value saved by the old 200 ms slider).
@@ -32,6 +33,11 @@ enum Prefs {
   }
   static var nativeMode: Bool { UserDefaults.standard.bool(forKey: nativeModeKey) }
   static var secretTTL: Int64 { Int64(int(secretMinutesKey, 10)) * 60_000 }
+  static var hideFromScreenShare: Bool {
+    UserDefaults.standard.object(forKey: hideFromShareKey) as? Bool ?? true
+  }
+  /// What screen sharing / recording may capture of Kopumi's own windows.
+  static var sharingType: NSWindow.SharingType { hideFromScreenShare ? .none : .readOnly }
   static var captureScreenshots: Bool {
     UserDefaults.standard.object(forKey: screenshotsKey) as? Bool ?? true
   }

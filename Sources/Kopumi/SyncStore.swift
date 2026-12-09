@@ -88,7 +88,9 @@ extension Store {
     if r.deleted { r.makeTombstone() }
     var dirty = false
     // Another device may not flag what this one does: a secret is stored as one and never pushed.
-    var secret = r.text.map(isSensitive) ?? false
+    // ⌘U "Not a secret" on this Mac holds for the copy coming back from another device too.
+    let kind = r.text.flatMap { secretKind($0, sourceApp: r.sourceApp) }
+    var secret = try kind != nil && kv(Store.notSecretKey(r.contentHash)) == nil
     // Take the write lock now: then busy_timeout waits for the other connection (a plain BEGIN that
     // reads first fails at once with "database is locked").
     try run("BEGIN IMMEDIATE")
@@ -131,7 +133,10 @@ extension Store {
         """,
         [
           r.id, r.createdAt, r.updatedAt, r.lastUsedAt, r.deviceId, r.kind, r.sourceApp, r.text,
-          r.title, r.meta, r.contentHash, r.pinned, r.derivedFrom, r.deleted,
+          // A secret is searchable by a synthetic title only (another device's title may quote it).
+          secret && !r.deleted
+            ? secretTitle(kind: kind, app: appDisplayName(r.sourceApp)) : r.title,
+          r.meta, r.contentHash, r.pinned, r.derivedFrom, r.deleted,
           // A tombstone holds no secret and must reach the other devices.
           secret && !r.deleted, secret && !r.deleted ? now + Store.sensitiveTTL : nil, dirty,
         ])
