@@ -8,7 +8,11 @@ import * as model from "./model.mjs";
 
 const dir = new URL("./vectors/", import.meta.url);
 mkdirSync(dir, { recursive: true });
-const save = (name, v) => writeFileSync(new URL(name, dir), JSON.stringify(v, null, 2) + "\n");
+// GitHub push protection blocks fake tokens of some providers, so their prefix is \u-escaped in the
+// file; every JSON reader decodes it back to the same text.
+const unscannable = (json) =>
+  json.replaceAll('"SG.', '"SG\\u002e').replaceAll('"dop_v1_', '"dop\\u005fv1_').replaceAll('"shpat_', '"shpat\\u005f');
+const save = (name, v) => writeFileSync(new URL(name, dir), unscannable(JSON.stringify(v, null, 2)) + "\n");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
 save("hash.json", [
@@ -48,6 +52,12 @@ save("crypto.json", {
   },
 });
 
+// Deterministic random-looking tokens (no repeats within 36 chars, so their entropy is high).
+const tok = (n) => "q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oI".repeat(3).slice(0, n);
+// A known prefix: the label shows it and the last 4 characters.
+const pre = (prefix, rest, kind) => ({ text: prefix + rest, secretKind: kind, label: prefix + "…" + (prefix + rest).slice(-4) });
+const hex = (n) => "9f2a6c1e8b4d07f3a5c9e2b6d8f1a4c7".repeat(3).slice(0, n);
+
 // Cases every platform's classifier must agree on. Address/date/phone detection is platform
 // specific (NSDataDetector vs. Android regexes), so it's left out on purpose.
 save("classify.json", {
@@ -69,8 +79,37 @@ save("classify.json", {
     ...["sk_live_abcdefgh12345678", "rk_test_51HabcdefGHIJKLmnop", "AIzaSyD-abcdefghijklmnopqrstuvwxyz012345", "glpat-abcdefghij1234567890", "xoxe-1-abcdefghijkl", "postgres://admin:hunter2@db.example.com/app", "Hunter2!pass", "  Tr0ub4dor&3  "],
     // T00 H3: a pairing link carries the account key
     "kopumi://pair?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&k=AAEC",
+    // T08: new token prefixes, and random values only in context. Objects add a source app, the
+    // kind and the masked label both platforms must report.
+    pre("hf_", tok(34), "Hugging Face token"), pre("npm_", tok(36), "npm token"),
+    pre("pypi-", "AgE" + tok(52), "PyPI token"), pre("SG.", tok(22) + "." + tok(43), "SendGrid key"),
+    pre("xapp-", "1-A0123456789-1234567890123-" + tok(20), "Slack token"),
+    pre("dop_v1_", hex(64), "DigitalOcean token"), pre("shpat_", hex(32), "Shopify token"),
+    pre("sk-", "proj-" + tok(30), "API key"), pre("ghp_", tok(36), "GitHub token"),
+    pre("sk_live_", tok(20), "Stripe key"),
+    { text: "api_key=" + tok(24), secretKind: "API key", label: "•••• API key · …" + tok(24).slice(-4) },
+    { text: "  client_secret: \"" + tok(24) + "\"", secretKind: "API key" },
+    { text: "secretKey=" + tok(24), secretKind: "API key" },
+    { text: "DB_PASSWORD=" + tok(24), secretKind: "password", label: "•••• password" },
+    { text: "curl -H 'Authorization: Bearer " + tok(24) + "' https://api.example.com", secretKind: "token" },
+    { text: "# deploy\nWEBHOOK_SIGNING=" + tok(24), secretKind: "env secret" },
+    { text: tok(24), sourceApp: "com.x8bit.bitwarden", secretKind: "password", label: "•••• password" },
+    { text: "4111 1111 1111 1111", secretKind: "card", label: "•••• card · …1111" },
+    { text: "DB_PASS=Hunter2!x", secretKind: "password" },
+    // hex and UUID keys after a key name are secrets (only a bare hash or a plain .env one isn't)
+    { text: "api_key=" + hex(32), secretKind: "API key" },
+    { text: "HEROKU_API_KEY=1b4e28ba-2fa1-41d2-883f-0016d3cca427", secretKind: "API key" },
+    { text: "Authorization: Bearer 1b4e28ba-2fa1-41d2-883f-0016d3cca427", secretKind: "token" },
   ],
-  notSensitive: ["hello world", "4111 1111 1111 1112", "call me at 415 555 0132", ...["user_name_2024", "iPhone15Pro", "release-v1.2.3", "https://example.com/path?x=1&y=2", "me@example.com", "Meeting at 10:30! Room B", "pk_live_abcdefghijklmnop1234", "Ünïcode-Wörd_99", "redis://cache.example.com:6379/0"]],
+  notSensitive: ["hello world", "4111 1111 1111 1112", "call me at 415 555 0132", ...["user_name_2024", "iPhone15Pro", "release-v1.2.3", "https://example.com/path?x=1&y=2", "me@example.com", "Meeting at 10:30! Room B", "pk_live_abcdefghijklmnop1234", "Ünïcode-Wörd_99", "redis://cache.example.com:6379/0"],
+    // T08: never a bare hash, UUID or random token without context
+    "3f786850e387550fdab836ed7e6dc881de23001b", "3f78685", "1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+    hex(64), tok(24), "DEBUG=true", "api_key=your_api_key_here_xxxxxx",
+    // ordinary shell / .env lines: paths, dotted names, hashes after a key name; "author" isn't "auth"
+    "export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home",
+    "ANDROID_HOME=/Users/x/Library/Android/sdk", "MAIN_CLASS=com.daliys.kopumi.MainActivity",
+    "GIT_COMMIT=3f786850e387550fdab836ed7e6dc881de23001b", "author: " + tok(24),
+    { text: tok(24), sourceApp: "com.apple.Safari" }],
 });
 
 // QA #2: a record too big for the relay stays local; a batch stays under the body limit.

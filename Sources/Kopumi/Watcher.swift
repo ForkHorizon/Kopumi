@@ -521,11 +521,13 @@ final class Watcher {
         kind: .files, text: paths, sourceApp: sourceApp, meta: meta,
         contentHash: hash("files", Data((paths + stamp).utf8)), blobs: blobs)
     case .text(let text, let rich):
-      let secret = isSensitive(text)
+      let kind = secretKind(text, sourceApp: sourceApp)
+      let secret = kind != nil
       let c = classify(text, sourceApp: sourceApp)
       return NewClip(
         kind: c.kind, text: text, sourceApp: sourceApp, meta: c.meta,
-        contentHash: hash("text", Data(text.utf8)), sensitive: secret, blobs: secret ? [] : rich)
+        contentHash: hash("text", Data(text.utf8)), sensitive: secret, blobs: secret ? [] : rich,
+        title: secret ? secretTitle(kind: kind, app: appDisplayName(sourceApp)) : nil)
     case .image(let uti, let img):
       return NewClip(
         kind: .image, text: nil, sourceApp: sourceApp, contentHash: hash("image", img),

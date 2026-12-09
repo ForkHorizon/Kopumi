@@ -84,7 +84,7 @@ struct PanelView: View {
       } else {
         [
           ("↩", "Paste"), ("⌥↩", "Plain text"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
-          ("⌘P", "Pin"), ("⌘⌫", "Delete"), ("esc", "Close"),
+          ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("esc", "Close"),
         ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
       }
     return HStack(spacing: 18) {
@@ -289,8 +289,12 @@ private struct Preview: View {
   }
 
   @ViewBuilder private var content: some View {
-    if clip.sensitive {
-      Text("Hidden secret. Paste works, preview doesn't.").foregroundStyle(Theme.muted)
+    if clip.sensitive && !model.peek {
+      Text(
+        "\((clip.title ?? "secret").capitalizedFirst), hidden. Hold ⌥ to peek. ⌘U if it isn't a secret. "
+          + "It stays on this Mac and deletes itself."
+      )
+      .foregroundStyle(Theme.muted).lineSpacing(3)
     } else if [.image, .files].contains(clip.kind), let img = model.image(for: clip) {
       VStack(alignment: .leading, spacing: 8) {
         Image(nsImage: img).resizable().scaledToFit()
@@ -326,4 +330,8 @@ private struct Preview: View {
       }
     }
   }
+}
+
+extension String {
+  var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

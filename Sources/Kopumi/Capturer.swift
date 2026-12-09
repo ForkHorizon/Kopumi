@@ -12,7 +12,8 @@ actor Capturer {
 
   /// Builds and stores one copy. `ifNew`: only when that content isn't in the history yet.
   func ingest(_ s: PasteSnapshot, ifNew: Bool = false) -> (id: String, clip: NewClip)? {
-    guard let clip = Watcher.build(s) else { return nil }
+    guard let built = Watcher.build(s) else { return nil }
+    let clip = store.notSecretApplied(built)
     try? store.dropExpiredSecrets()  // before dedupe: an expired secret copied again is new
     if ifNew, (try? store.has(contentHash: clip.contentHash)) != false { return nil }
     return (try? save(clip)).map { ($0, clip) }

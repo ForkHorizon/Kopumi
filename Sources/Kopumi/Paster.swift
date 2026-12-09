@@ -15,7 +15,9 @@ enum Paster {
     let style = pasteStyle(for: target, forcePlain: forcePlain)
     let pb = NSPasteboard.general
     pb.clearContents()
-    if clip.kind == .files, style == .asCopied, let paths = clip.text {
+    if clip.sensitive, let t = clip.text {
+      copySecret(pasteText(t, style), to: pb)  // concealed + transient: other managers skip it
+    } else if clip.kind == .files, style == .asCopied, let paths = clip.text {
       pb.writeObjects(paths.split(separator: "\n").map { NSURL(fileURLWithPath: String($0)) })
     } else {
       let item = NSPasteboardItem()

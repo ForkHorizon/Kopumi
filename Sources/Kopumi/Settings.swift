@@ -135,6 +135,7 @@ struct SettingsView: View {
   @AppStorage(Prefs.appearanceKey) private var appearance = "system"
   @AppStorage(Prefs.holdDelayKey) private var holdDelay = 300
   @AppStorage(Prefs.secretMinutesKey) private var secretMinutes = 10
+  @AppStorage(Prefs.hideFromShareKey) private var hideFromShare = true
   @AppStorage(Prefs.ignoredAppsKey) private var ignoredApps = ""
   @AppStorage(Prefs.passthroughAppsKey) private var passthroughApps = ""
   @AppStorage(Prefs.screenshotsKey) private var screenshots = true
@@ -191,6 +192,13 @@ struct SettingsView: View {
           Button("Add App…") { addApp(to: &ignoredApps) }
         }
         note("Password managers are always ignored.")
+        Toggle("Hide Kopumi from screen sharing", isOn: $hideFromShare)
+        note(
+          "Keeps the panel and notices out of screen shares and recordings. Some screen recorders "
+            + "(ScreenCaptureKit) may still capture it; secrets stay masked regardless.")
+        note(
+          "⌘U in the panel marks a clip as a secret or not. Marking deletes it on your other "
+            + "devices, but can't recall a copy they already pulled.")
         if let access = AccessGuard.shared { AccessRow(access: access) }
       }
       cloudSection

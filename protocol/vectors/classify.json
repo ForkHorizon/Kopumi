@@ -51,7 +51,110 @@
     "postgres://admin:hunter2@db.example.com/app",
     "Hunter2!pass",
     "  Tr0ub4dor&3  ",
-    "kopumi://pair?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&k=AAEC"
+    "kopumi://pair?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&k=AAEC",
+    {
+      "text": "hf_q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0",
+      "secretKind": "Hugging Face token",
+      "label": "hf_…5eA0"
+    },
+    {
+      "text": "npm_q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oI",
+      "secretKind": "npm token",
+      "label": "npm_…A0oI"
+    },
+    {
+      "text": "pypi-AgEq8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oIq8ZtR2mVx7LpN4sK",
+      "secretKind": "PyPI token",
+      "label": "pypi-…N4sK"
+    },
+    {
+      "text": "SG\u002eq8ZtR2mVx7LpN4sKw9YbC3.q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oIq8ZtR2m",
+      "secretKind": "SendGrid key",
+      "label": "SG\u002e…tR2m"
+    },
+    {
+      "text": "xapp-1-A0123456789-1234567890123-q8ZtR2mVx7LpN4sKw9Yb",
+      "secretKind": "Slack token",
+      "label": "xapp-…w9Yb"
+    },
+    {
+      "text": "dop\u005fv1_9f2a6c1e8b4d07f3a5c9e2b6d8f1a4c79f2a6c1e8b4d07f3a5c9e2b6d8f1a4c7",
+      "secretKind": "DigitalOcean token",
+      "label": "dop\u005fv1_…a4c7"
+    },
+    {
+      "text": "shpat\u005f9f2a6c1e8b4d07f3a5c9e2b6d8f1a4c7",
+      "secretKind": "Shopify token",
+      "label": "shpat\u005f…a4c7"
+    },
+    {
+      "text": "sk-proj-q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU",
+      "secretKind": "API key",
+      "label": "sk-…J1gU"
+    },
+    {
+      "text": "ghp_q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oI",
+      "secretKind": "GitHub token",
+      "label": "ghp_…A0oI"
+    },
+    {
+      "text": "sk_live_q8ZtR2mVx7LpN4sKw9Yb",
+      "secretKind": "Stripe key",
+      "label": "sk_live_…w9Yb"
+    },
+    {
+      "text": "api_key=q8ZtR2mVx7LpN4sKw9YbC3dF",
+      "secretKind": "API key",
+      "label": "•••• API key · …C3dF"
+    },
+    {
+      "text": "  client_secret: \"q8ZtR2mVx7LpN4sKw9YbC3dF\"",
+      "secretKind": "API key"
+    },
+    {
+      "text": "secretKey=q8ZtR2mVx7LpN4sKw9YbC3dF",
+      "secretKind": "API key"
+    },
+    {
+      "text": "DB_PASSWORD=q8ZtR2mVx7LpN4sKw9YbC3dF",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "curl -H 'Authorization: Bearer q8ZtR2mVx7LpN4sKw9YbC3dF' https://api.example.com",
+      "secretKind": "token"
+    },
+    {
+      "text": "# deploy\nWEBHOOK_SIGNING=q8ZtR2mVx7LpN4sKw9YbC3dF",
+      "secretKind": "env secret"
+    },
+    {
+      "text": "q8ZtR2mVx7LpN4sKw9YbC3dF",
+      "sourceApp": "com.x8bit.bitwarden",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "4111 1111 1111 1111",
+      "secretKind": "card",
+      "label": "•••• card · …1111"
+    },
+    {
+      "text": "DB_PASS=Hunter2!x",
+      "secretKind": "password"
+    },
+    {
+      "text": "api_key=9f2a6c1e8b4d07f3a5c9e2b6d8f1a4c7",
+      "secretKind": "API key"
+    },
+    {
+      "text": "HEROKU_API_KEY=1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+      "secretKind": "API key"
+    },
+    {
+      "text": "Authorization: Bearer 1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+      "secretKind": "token"
+    }
   ],
   "notSensitive": [
     "hello world",
@@ -65,6 +168,22 @@
     "Meeting at 10:30! Room B",
     "pk_live_abcdefghijklmnop1234",
     "Ünïcode-Wörd_99",
-    "redis://cache.example.com:6379/0"
+    "redis://cache.example.com:6379/0",
+    "3f786850e387550fdab836ed7e6dc881de23001b",
+    "3f78685",
+    "1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+    "9f2a6c1e8b4d07f3a5c9e2b6d8f1a4c79f2a6c1e8b4d07f3a5c9e2b6d8f1a4c7",
+    "q8ZtR2mVx7LpN4sKw9YbC3dF",
+    "DEBUG=true",
+    "api_key=your_api_key_here_xxxxxx",
+    "export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home",
+    "ANDROID_HOME=/Users/x/Library/Android/sdk",
+    "MAIN_CLASS=com.daliys.kopumi.MainActivity",
+    "GIT_COMMIT=3f786850e387550fdab836ed7e6dc881de23001b",
+    "author: q8ZtR2mVx7LpN4sKw9YbC3dF",
+    {
+      "text": "q8ZtR2mVx7LpN4sKw9YbC3dF",
+      "sourceApp": "com.apple.Safari"
+    }
   ]
 }

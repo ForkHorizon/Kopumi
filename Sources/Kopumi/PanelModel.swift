@@ -19,6 +19,8 @@ final class PanelModel: ObservableObject {
   @Published private(set) var running: String?  // title of the action in flight
   @Published private(set) var result: String?
   @Published private(set) var error: String?
+  /// ⌥ held while the panel is open: the preview shows a secret's value (never the list or menu).
+  @Published var peek = false
   /// A cloud action waiting for "send this text to the CLI?" confirmation. `escalated` = an
   /// on-device action too long for the on-device model: always asked, never remembered.
   @Published private(set) var consent: (action: ClipAction, prompt: String, escalated: String?)?
@@ -58,6 +60,15 @@ final class PanelModel: ObservableObject {
     try? store.delete(id: c.id)
     Sync.shared?.kick()
     refresh()
+  }
+
+  /// ⌘U: "Mark as secret" / "Not a secret" for the selected clip. Marking re-keys it (the old id
+  /// is deleted on other devices), so the selection follows the new id.
+  func toggleSecret() {
+    guard let c = selected, let id = try? store.setSecret(id: c.id, !c.sensitive) else { return }
+    Sync.shared?.kick()
+    refresh()
+    selection = clips.firstIndex { $0.id == id } ?? 0
   }
 
   /// ⌘P: pins (keeps at the top, never pruned) or unpins the selected clip; syncs.

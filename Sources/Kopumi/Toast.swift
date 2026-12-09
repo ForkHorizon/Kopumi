@@ -31,6 +31,7 @@ enum Toast {
         panel = p
         return p
       }()
+    p.sharingType = Prefs.sharingType
     p.contentView = NSHostingView(rootView: view.frame(width: size.width))
     p.setContentSize(p.contentView?.fittingSize ?? size)
     // Bottom-right of the screen with the mouse, where macOS shows its own screenshot thumbnail.

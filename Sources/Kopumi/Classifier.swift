@@ -123,26 +123,164 @@ private func looksLikeCode(_ s: String, sourceApp: String?) -> Bool {
   return Double(hits) / Double(lines.count) >= 0.5
 }
 
-/// Likely secret: API keys, tokens, private keys, card numbers.
-func isSensitive(_ s: String) -> Bool {
-  let patterns: [Regex<Substring>] = [
-    /sk-[A-Za-z0-9_\-]{20,}/,
-    /gh[pousr]_[A-Za-z0-9]{30,}/,
-    /github_pat_[A-Za-z0-9_]{20,}/,
-    /AKIA[0-9A-Z]{16}/,
-    /xox[abeprs]-[A-Za-z0-9\-]{10,}/,
-    /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/,  // Stripe secret / restricted keys
-    /AIza[0-9A-Za-z_\-]{35}/,  // Google API keys
-    /glpat-[A-Za-z0-9_\-]{20,}/,  // GitLab tokens
-    /[a-z][a-z0-9+.\-]*:\/\/[^\/\s:@]+:[^\/\s@]+@/,  // user:password@ in a connection string
-    /eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}/,
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-    /kopumi:\/\/pair\?/,  // a pairing link carries the sync key
-  ]
-  if patterns.contains(where: { s.contains($0) }) || passwordLike(s) { return true }
-  return s.matches(of: /\b(?:\d[ \-]?){12,18}\d\b/).contains {
-    luhn(String($0.output.filter(\.isNumber)))
+// MARK: - Secrets. Same rules, same pattern strings as Android's Classifier.kt; the contract is
+// protocol/vectors/classify.json.
+
+/// Known token formats. Group 1, when present, is the prefix a masked label may show.
+/// The patterns below are constants that `--check` runs, so a typo crashes there, not later.
+private func re(_ pattern: String) -> Regex<AnyRegexOutput> {
+  do { return try Regex(pattern) } catch { preconditionFailure("bad regex \(pattern): \(error)") }
+}
+
+// Regex is an immutable value that just lacks a Sendable conformance.
+nonisolated(unsafe) private let secretPatterns: [(Regex<AnyRegexOutput>, String)] = [
+  ("(sk-)[A-Za-z0-9_\\-]{20,}", "API key"),
+  ("(gh[pousr]_)[A-Za-z0-9]{30,}", "GitHub token"),
+  ("(github_pat_)[A-Za-z0-9_]{20,}", "GitHub token"),
+  ("(AKIA)[0-9A-Z]{16}", "AWS key"),
+  ("(xox[abeprs]-)[A-Za-z0-9\\-]{10,}", "Slack token"),
+  ("(xapp-)[0-9A-Za-z\\-]{20,}", "Slack token"),
+  ("((?:sk|rk)_(?:live|test)_)[A-Za-z0-9]{16,}", "Stripe key"),
+  ("(AIza)[0-9A-Za-z_\\-]{35}", "Google API key"),
+  ("(glpat-)[A-Za-z0-9_\\-]{20,}", "GitLab token"),
+  ("(hf_)[A-Za-z0-9]{30,}", "Hugging Face token"),
+  ("(npm_)[A-Za-z0-9]{36}", "npm token"),
+  ("(pypi-)AgE[A-Za-z0-9_\\-]{50,}", "PyPI token"),
+  ("(SG\\.)[A-Za-z0-9_\\-]{16,}\\.[A-Za-z0-9_\\-]{16,}", "SendGrid key"),
+  ("(dop_v1_)[a-f0-9]{64}", "DigitalOcean token"),
+  ("(shpat_)[a-fA-F0-9]{32}", "Shopify token"),
+  ("(eyJ)[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}", "JWT"),
+  ("-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key"),
+  ("[a-z][a-z0-9+.\\-]*://[^/\\s:@]+:[^/\\s@]+@", "password"),  // user:password@ in a URL
+  ("kopumi://pair\\?", "pairing link"),  // carries the sync key
+].map { (re($0.0), $0.1) }
+
+/// A random-looking value counts only in context: after a key-like name, a Bearer / Authorization
+/// header, or as a `.env` value.
+nonisolated(unsafe) private let secretContexts: [(Regex<AnyRegexOutput>, String)] = [
+  (
+    "(?i)(?:api[_\\-]?key|secret|token|passw(?:or)?d|auth(?!or))[A-Za-z0-9_\\-]*[\"']?[ \\t]*[=:][ \\t]*[\"']?"
+      + "([A-Za-z0-9+/=_.~\\-]{20,})", "API key"
+  ),
+  (
+    "(?i)(?:bearer[ \\t]+|authorization:[ \\t]*(?:basic[ \\t]+|token[ \\t]+)?)([A-Za-z0-9+/=_.~\\-]{20,})",
+    "token"
+  ),
+  ("(?m)^[ \\t]*(?:export[ \\t]+)?[A-Z][A-Z0-9_]*=[\"']?([A-Za-z0-9+/=_.~\\-]{20,})", "env secret"),
+].map { (re($0.0), $0.1) }
+
+nonisolated(unsafe) private let bareHex = re("^[0-9a-fA-F]{7,64}$")
+nonisolated(unsafe) private let dotted = re("^[A-Za-z0-9_\\-]+(?:\\.[A-Za-z0-9_\\-]+)+$")
+nonisolated(unsafe) private let envLine = re(
+  "^(?:export[ \\t]+)?[A-Z][A-Z0-9_]*=[\"']?([^\\s\"']+)[\"']?$")
+nonisolated(unsafe) private let uuid = re(
+  "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+/// Their copies count as secrets on any platform (Mac bundle ids and Android packages).
+let passwordManagers: Set<String> = [
+  "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
+  "com.lastpass.LastPass", "org.keepassxc.keepassxc", "com.apple.Passwords",
+  "me.proton.pass.electron", "com.x8bit.bitwarden", "com.agilebits.onepassword",
+  "com.lastpass.lpandroid", "com.dashlane", "keepass2android.keepass2android",
+  "com.kunzisoft.keepass.free", "proton.android.pass",
+]
+
+/// Shannon entropy in bits per character.
+func entropy(_ s: String) -> Double {
+  let n = Double(s.count)
+  return Dictionary(grouping: s, by: { $0 }).values.reduce(0) { h, group in
+    let p = Double(group.count) / n
+    return h - p * log2(p)
   }
+}
+
+// ponytail: 3.5 bits/char, not 4.0: a random 20–24 character token often scores under 4.0, context
+// is required anyway, and 3.5 still rejects placeholders like `your_api_key_here_xxxx`.
+private let minEntropy = 3.5
+
+/// A bare git SHA, sha256 or UUID (all digits may still be a card).
+private func isHashOrUUID(_ s: String) -> Bool {
+  (s.wholeMatch(of: bareHex) != nil && !s.allSatisfy(\.isNumber)) || s.wholeMatch(of: uuid) != nil
+}
+
+/// A value after a key name that may be a secret: random-looking, not a path or a dotted name
+/// (`com.app.Main`, a host, a version). After a plain `.env` name, not a hash or UUID either
+/// (`GIT_COMMIT=<sha>`); after `api_key=` or `Bearer` those are common key formats.
+private func secretLikeValue(_ v: String, hashOK: Bool) -> Bool {
+  guard let c = v.first, !"/~.".contains(c), v.wholeMatch(of: dotted) == nil,
+    hashOK || !isHashOrUUID(v)
+  else { return false }
+  return entropy(v) >= minEntropy
+}
+
+struct SecretMatch {
+  let kind: String
+  let prefix: String?  // a known token prefix, safe to show
+  let value: String  // the secret itself
+}
+
+func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
+  let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+  if isHashOrUUID(s) { return nil }  // never a secret
+  for (re, kind) in secretPatterns {
+    if let m = s.firstMatch(of: re) {
+      return SecretMatch(
+        kind: kind, prefix: m.output.count > 1 ? m.output[1].substring.map(String.init) : nil,
+        value: String(m.output[0].substring ?? ""))
+    }
+  }
+  for (re, kind) in secretContexts {
+    for m in s.matches(of: re) {
+      guard let v = m.output[1].substring.map(String.init),
+        secretLikeValue(v, hashOK: kind != "env secret")
+      else { continue }
+      let name = String(m.output[0].substring ?? "").lowercased()
+      return SecretMatch(kind: name.contains("passw") ? "password" : kind, prefix: nil, value: v)
+    }
+  }
+  // `NAME=value`: the value alone decides (a path, hash or dotted name there isn't a password).
+  if let v = s.firstMatch(of: envLine)?.output[1].substring.map(String.init) {
+    if passwordLike(v), !"/~.".contains(v.first!), v.wholeMatch(of: dotted) == nil {
+      return SecretMatch(kind: "password", prefix: nil, value: v)
+    }
+  } else if passwordLike(s) {
+    return SecretMatch(kind: "password", prefix: nil, value: s)
+  }
+  for m in s.matches(of: /\b(?:\d[ \-]?){12,18}\d\b/)
+  where luhn(String(m.output.filter(\.isNumber))) {
+    return SecretMatch(kind: "card", prefix: nil, value: String(m.output))
+  }
+  if let app = sourceApp, passwordManagers.contains(app), s.count >= 20,
+    !s.contains(where: \.isWhitespace), entropy(s) >= minEntropy
+  {
+    return SecretMatch(kind: "password", prefix: nil, value: s)
+  }
+  return nil
+}
+
+/// What kind of secret this is ("Stripe key", "password", …), or nil when it isn't one.
+func secretKind(_ s: String, sourceApp: String?) -> String? {
+  secretMatch(s, sourceApp: sourceApp)?.kind
+}
+
+/// Likely secret: API keys, tokens, private keys, card numbers.
+func isSensitive(_ s: String) -> Bool { secretKind(s, sourceApp: nil) != nil }
+
+/// A secret's one-line label: `sk_live_…9f2A`, else `•••• card · …1111`. Never the value; a
+/// password never shows its end (half of a short one).
+func maskedLabel(_ text: String?, sourceApp: String?) -> String {
+  // ponytail: the first 4 KB decide; a huge clip marked by hand doesn't run every regex per render.
+  let m = secretMatch(String((text ?? "").prefix(4096)), sourceApp: sourceApp)
+  let kind = m?.kind ?? "secret"
+  let value = m?.value ?? (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  if let p = m?.prefix { return p + "…" + value.suffix(4) }
+  if ["password", "pairing link"].contains(kind) || value.count < 12 { return "•••• " + kind }
+  return "•••• \(kind) · …\(value.suffix(4))"
+}
+
+/// The searchable stand-in for a secret's text: "secret Stripe key from 1Password".
+func secretTitle(kind: String?, app: String?) -> String {
+  (["secret", kind] + [app.map { "from " + $0 }]).compactMap { $0 }.joined(separator: " ")
 }
 
 func luhn(_ digits: String) -> Bool {

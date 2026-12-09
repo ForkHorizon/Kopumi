@@ -22,7 +22,8 @@ struct Clip {
 
   /// One-line title for menus and lists.
   var label: String {
-    if sensitive { return "•••••••• secret (auto-deletes)" }
+    // Never the value, pinned or not.
+    if sensitive { return maskedLabel(text, sourceApp: sourceApp) }
     if pinned {
       return "📌 "
         + Clip(
@@ -55,6 +56,8 @@ struct NewClip {
   var sensitive = false
   var blobs: [Blob] = []
   var derivedFrom: String?
+  /// Set for secrets only: the searchable stand-in for their text ("secret Stripe key from 1Password").
+  var title: String?
 }
 
 struct DBError: LocalizedError {
@@ -143,14 +146,41 @@ final class Store: @unchecked Sendable {
       WHERE deleted=0 AND text LIKE 'kopumi://pair?%';
     DELETE FROM embeddings WHERE clipId IN (SELECT id FROM clips WHERE deleted=1);
     """,
+    // v4 (T08): a secret is indexed by its synthetic title only; every trigger uses the same CASE, so
+    // a 'delete' gets exactly what was indexed. One ordered update trigger: SQLite fires the newer of
+    // two first, so v3's pair dropped a row from the index on every update. init reindexes after.
+    """
+    DROP TRIGGER IF EXISTS clips_fts_ai; DROP TRIGGER IF EXISTS clips_fts_ad;
+    DROP TRIGGER IF EXISTS clips_fts_au; DROP TRIGGER IF EXISTS clips_fts_au_old;
+    DROP TRIGGER IF EXISTS clips_fts_au_new;
+    CREATE TRIGGER clips_fts_ai AFTER INSERT ON clips WHEN new.deleted=0 BEGIN
+      INSERT INTO clips_fts(rowid, text, title, ocr) VALUES (new.rowid,
+        CASE WHEN new.sensitive THEN NULL ELSE new.text END, new.title,
+        CASE WHEN new.sensitive THEN NULL ELSE new.ocr END);
+    END;
+    CREATE TRIGGER clips_fts_ad AFTER DELETE ON clips WHEN old.deleted=0 BEGIN
+      INSERT INTO clips_fts(clips_fts, rowid, text, title, ocr) VALUES ('delete', old.rowid,
+        CASE WHEN old.sensitive THEN NULL ELSE old.text END, old.title,
+        CASE WHEN old.sensitive THEN NULL ELSE old.ocr END);
+    END;
+    CREATE TRIGGER clips_fts_au AFTER UPDATE OF text, title, ocr, sensitive, deleted ON clips BEGIN
+      INSERT INTO clips_fts(clips_fts, rowid, text, title, ocr) SELECT 'delete', old.rowid,
+        CASE WHEN old.sensitive THEN NULL ELSE old.text END, old.title,
+        CASE WHEN old.sensitive THEN NULL ELSE old.ocr END WHERE old.deleted=0;
+      INSERT INTO clips_fts(rowid, text, title, ocr) SELECT new.rowid,
+        CASE WHEN new.sensitive THEN NULL ELSE new.text END, new.title,
+        CASE WHEN new.sensitive THEN NULL ELSE new.ocr END WHERE new.deleted=0;
+    END;
+    """,
   ]
 
-  /// Search index = live, non-secret clips. Never 'rebuild': on an external-content table that
-  /// re-reads every row, secrets included.
+  /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
+  /// 'rebuild': on an external-content table that re-reads every row's text, secrets included.
   static let reindexSQL = """
     INSERT INTO clips_fts(clips_fts) VALUES('delete-all');
-    INSERT INTO clips_fts(rowid, text, title, ocr) SELECT rowid, text, title, ocr FROM clips
-      WHERE sensitive=0 AND deleted=0;
+    INSERT INTO clips_fts(rowid, text, title, ocr) SELECT rowid,
+      CASE WHEN sensitive THEN NULL ELSE text END, title, CASE WHEN sensitive THEN NULL ELSE ocr END
+      FROM clips WHERE deleted=0;
     """
 
   init(path: String, deviceId: String) throws {
@@ -159,6 +189,7 @@ final class Store: @unchecked Sendable {
     sqlite3_busy_timeout(db, 3000)  // the other connection's write: wait, don't fail
     try exec(
       """
+      PRAGMA secure_delete=ON;
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS clips(
         id TEXT PRIMARY KEY,
@@ -181,8 +212,15 @@ final class Store: @unchecked Sendable {
     }
     // No index work on a normal launch (the triggers keep it honest; Capturer.checkIndex verifies
     // it later). Only after a migration, which may have changed what belongs in it.
-    if version < Self.migrations.count { try reindex() }
+    // The checkpoint flushes the old index (it may hold secrets indexed before v4) out of the WAL.
+    if version < Self.migrations.count {
+      try reindex()
+      try checkpoint()
+    }
   }
+
+  /// Moves the WAL into the database and empties it: deleted text no longer lingers there.
+  func checkpoint() throws { try run("PRAGMA wal_checkpoint(TRUNCATE)") }
 
   /// Search index = live, non-secret clips, from scratch. O(history).
   func reindex() throws { try exec("BEGIN; \(Self.reindexSQL) COMMIT;") }
@@ -208,27 +246,34 @@ final class Store: @unchecked Sendable {
       try run(
         """
         INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, meta,
-                          contentHash, sensitive, expiresAt, derivedFrom)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                          contentHash, sensitive, expiresAt, derivedFrom, title)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(contentHash) DO UPDATE SET
           lastUsedAt=excluded.lastUsedAt, updatedAt=excluded.updatedAt, sourceApp=excluded.sourceApp,
           -- once a secret, always a secret (pendingSync skips it), and a secret keeps a TTL
           sensitive=MAX(clips.sensitive, excluded.sensitive),
           expiresAt=CASE WHEN excluded.sensitive=1 THEN excluded.expiresAt
             WHEN clips.sensitive=1 THEN clips.expiresAt END,
+          -- a secret's title is the synthetic label (an AI title may quote the secret)
+          title=CASE WHEN excluded.sensitive=1 THEN excluded.title ELSE clips.title END,
           dirty=1
         RETURNING id
         """,
         [
           id, now, now, now, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
           c.sensitive, c.sensitive ? now + Self.sensitiveTTL : nil, c.derivedFrom,
+          c.sensitive ? c.title : nil,
         ]
       ) { id = self.text($0, 0)! }
       // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
       if c.sensitive { try run("DELETE FROM embeddings WHERE clipId=?", [id]) }
+      // Never on a secret row: a re-copy of text marked secret by hand still carries its rich text.
       for b in c.blobs {
         try run(
-          "INSERT OR REPLACE INTO blobs(clipId, uti, data) VALUES(?,?,?)", [id, b.uti, b.data])
+          """
+          INSERT OR REPLACE INTO blobs(clipId, uti, data)
+            SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM clips WHERE id=?1 AND sensitive=1)
+          """, [id, b.uti, b.data])
       }
       try run("COMMIT")
     } catch {
@@ -408,9 +453,77 @@ final class Store: @unchecked Sendable {
         """, [maxItems], now: now, sync: false)
   }
 
-  /// Hard-deletes expired secrets (cheap: run on every capture, so a re-copy starts fresh).
+  /// Hard-deletes expired secrets (on every capture, so a re-copy starts fresh) and shreds them:
+  /// secure_delete zeroes freed pages, the FTS trigger drops the index row, a checkpoint the WAL.
   func dropExpiredSecrets(now: Int64 = nowMs()) throws {
     try run("DELETE FROM clips WHERE sensitive=1 AND expiresAt < ?", [now])
+    guard sqlite3_changes(db) > 0 else { return }
+    try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
+    try run("DELETE FROM embeddings WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
+    try checkpoint()
+  }
+
+  static func notSecretKey(_ contentHash: String) -> String { "notSecret:" + contentHash }
+
+  /// ⌘U "Not a secret" holds for this content: a new copy isn't flagged (its rich text stays dropped).
+  func notSecretApplied(_ c: NewClip) -> NewClip {
+    guard c.sensitive, (try? kv(Self.notSecretKey(c.contentHash))) != nil else { return c }
+    var c = c
+    c.sensitive = false
+    c.title = nil
+    return c
+  }
+
+  /// ⌘U, one transaction; returns the clip's id afterwards (nil: nothing to change). "Not a secret":
+  /// indexed, may sync, its hash allowlisted. "Mark as secret" (text): a local-only copy under a new
+  /// id with a TTL and synthetic title; the old id becomes a synced tombstone so other devices drop it.
+  // ponytail: always re-keys (whether a row was pushed isn't known); a stray tombstone is harmless.
+  @discardableResult
+  func setSecret(id: String, _ secret: Bool, now: Int64 = nowMs()) throws -> String? {
+    try run("BEGIN IMMEDIATE")
+    do {
+      var row: (hash: String, text: String?, app: String?)?
+      try run(
+        """
+        SELECT contentHash, text, sourceApp FROM clips
+          WHERE id=? AND deleted=0 AND sensitive=? AND kind NOT IN ('image','files')
+        """, [id, !secret]
+      ) { row = (self.text($0, 0)!, self.text($0, 1), self.text($0, 2)) }
+      guard let row, let text = row.text else {
+        try run("COMMIT")
+        return nil
+      }
+      var out = id
+      if secret {
+        out = uuidv7(now: now)
+        let title = secretTitle(
+          kind: secretKind(text, sourceApp: row.app), app: appDisplayName(row.app))
+        // Copy (pin, meta, derivedFrom kept), then tombstone the old id: drops blobs, frees the hash.
+        try run(
+          """
+          INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text,
+                            title, meta, contentHash, pinned, sensitive, expiresAt, derivedFrom, dirty)
+          SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, text, ?, meta, 'rekey:' || ?,
+                 pinned, 1, ?, derivedFrom, 1 FROM clips WHERE id=?
+          """, [out, now, deviceId, title, out, now + Self.sensitiveTTL, id])
+        try tombstone(where: "id=?", [id], now: now)
+        try run("UPDATE clips SET contentHash=? WHERE id=?", [row.hash, out])
+        try run("DELETE FROM kv WHERE key=?", [Self.notSecretKey(row.hash)])
+      } else {
+        try run(
+          """
+          UPDATE clips SET sensitive=0, expiresAt=NULL, title=NULL, enrichedAt=NULL, updatedAt=?,
+            dirty=1 WHERE id=?
+          """, [now, id])
+        try run(
+          "INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(row.hash), "1"])
+      }
+      try run("COMMIT")
+      return out
+    } catch {
+      try? run("ROLLBACK")
+      throw error
+    }
   }
 
   // ponytail: tombstones pile up forever; purge old ones once sync defines "everyone has seen it".

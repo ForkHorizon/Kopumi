@@ -58,9 +58,10 @@ enum KeyLayout {
     (CGKeyCode(word & 0xFF), CGKeyCode(word >> 8 & 0xFF), CGKeyCode(word >> 16 & 0xFF))
   }
 
-  /// Panel ⌘P / ⌘, keys, refreshed with the tap's codes (not looked up on every keystroke).
+  /// Panel ⌘P / ⌘, / ⌘U keys, refreshed with the tap's codes (not looked up on every keystroke).
   @MainActor static var pKey: CGKeyCode = 35
   @MainActor static var commaKey: CGKeyCode = 43
+  @MainActor static var uKey: CGKeyCode = 32
 
   /// Main thread (TIS): resolve every key for the layout in use and publish it.
   @MainActor static func publish() {
@@ -71,6 +72,7 @@ enum KeyLayout {
     KeyTap.codes.store(pack(v: r.v, c: r.c, x: x), ordering: .relaxed)
     pKey = code(for: "p", current: cur, asciiFallback: ascii, or: 35)
     commaKey = code(for: ",", current: cur, asciiFallback: ascii, or: 43)
+    uKey = code(for: "u", current: cur, asciiFallback: ascii, or: 32)
   }
 
   /// Main thread, before `KeyTap.start()`: publish now and again on every input-source switch.
