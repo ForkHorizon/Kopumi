@@ -200,6 +200,7 @@ struct SettingsView: View {
           "⌘U in the panel marks a clip as a secret or not. Marking deletes it on your other "
             + "devices, but can't recall a copy they already pulled.")
         if let access = AccessGuard.shared { AccessRow(access: access) }
+        if let capturer = Capturer.shared { StorageRow(capturer: capturer) }
       }
       cloudSection
       if let sync = Sync.shared { SyncSection(sync: sync) }

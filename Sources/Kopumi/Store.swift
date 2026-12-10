@@ -62,7 +62,11 @@ struct NewClip {
 
 struct DBError: LocalizedError {
   let message: String
+  /// SQLite's primary result code (SQLITE_CORRUPT, SQLITE_BUSY, …); 0 when not from SQLite.
+  var code: Int32 = 0
   var errorDescription: String? { message }
+  /// The file itself is damaged (repair it), as opposed to busy, full or unreadable just now.
+  var isCorrupt: Bool { code == SQLITE_CORRUPT || code == SQLITE_NOTADB }
 }
 
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
@@ -86,7 +90,9 @@ extension Array where Element == Float {
 /// busy_timeout let them work on the same file at once.
 final class Store: @unchecked Sendable {
   static var sensitiveTTL: Int64 { Prefs.secretTTL }
-  private var db: OpaquePointer?
+  private(set) var db: OpaquePointer?
+  /// The database file (repair and checks find it, its WAL and its markers from here).
+  let path: String
   private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
   let deviceId: String
   /// Checks set this on the Capturer's store: any query on the main thread then fails loudly.
@@ -172,6 +178,11 @@ final class Store: @unchecked Sendable {
         CASE WHEN new.sensitive THEN NULL ELSE new.ocr END WHERE new.deleted=0;
     END;
     """,
+    // v5 (T09): a tombstone only this device has (a prune past the history limit). Maintenance
+    // drops these at once; synced ones only after 90 days.
+    """
+    ALTER TABLE clips ADD COLUMN localOnly INTEGER NOT NULL DEFAULT 0;
+    """,
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -185,12 +196,21 @@ final class Store: @unchecked Sendable {
 
   init(path: String, deviceId: String) throws {
     self.deviceId = deviceId
-    guard sqlite3_open(path, &db) == SQLITE_OK else { throw DBError(message: "open \(path)") }
+    self.path = path
+    guard sqlite3_open(path, &db) == SQLITE_OK else { throw error() }
     sqlite3_busy_timeout(db, 3000)  // the other connection's write: wait, don't fail
+    // auto_vacuum here takes effect on a new file only (an old one: enableIncrementalVacuum).
+    // secure_delete=ON (T08). FAST also passes T09's raw-bytes check; ON is kept as the safer one.
+    // ponytail: mmap 64 MB, Mac only; a file truncated under the map can SIGBUS.
     try exec(
       """
+      PRAGMA auto_vacuum=INCREMENTAL;
       PRAGMA secure_delete=ON;
       PRAGMA journal_mode=WAL;
+      PRAGMA synchronous=NORMAL;
+      PRAGMA temp_store=MEMORY;
+      PRAGMA cache_size=-8000;
+      PRAGMA mmap_size=67108864;
       CREATE TABLE IF NOT EXISTS clips(
         id TEXT PRIMARY KEY,
         createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, lastUsedAt INTEGER NOT NULL,
@@ -213,14 +233,26 @@ final class Store: @unchecked Sendable {
     // No index work on a normal launch (the triggers keep it honest; Capturer.checkIndex verifies
     // it later). Only after a migration, which may have changed what belongs in it.
     // The checkpoint flushes the old index (it may hold secrets indexed before v4) out of the WAL.
-    if version < Self.migrations.count {
+    // A conversion VACUUM that crashed before its reindex: the index may point at renumbered rows.
+    let reindexPending = try kv(Self.reindexPendingKey) != nil
+    if version < Self.migrations.count || reindexPending {
       try reindex()
+      try setKV(Self.reindexPendingKey, nil)
       try checkpoint()
     }
+    // Not fatal: busy, low disk or an I/O error only postpone it to the next launch.
+    do { try enableIncrementalVacuum() } catch { print("auto_vacuum: not now:", error) }
   }
 
+  deinit { sqlite3_close_v2(db) }
+
   /// Moves the WAL into the database and empties it: deleted text no longer lingers there.
-  func checkpoint() throws { try run("PRAGMA wal_checkpoint(TRUNCATE)") }
+  func checkpoint() throws {
+    var busy = false
+    try run("PRAGMA wal_checkpoint(TRUNCATE)") { busy = sqlite3_column_int($0, 0) != 0 }
+    // A reader on the other connection: the WAL keeps old pages until the next checkpoint.
+    if busy { print("checkpoint: busy, WAL not emptied yet") }
+  }
 
   /// Search index = live, non-secret clips, from scratch. O(history).
   func reindex() throws { try exec("BEGIN; \(Self.reindexSQL) COMMIT;") }
@@ -435,34 +467,6 @@ final class Store: @unchecked Sendable {
     return out
   }
 
-  // MARK: - Deletion
-
-  /// Deletes everything except pinned clips (tombstones keep ids for future sync).
-  func clearHistory(now: Int64 = nowMs()) throws {
-    try tombstone(where: "deleted=0 AND pinned=0", [], now: now)
-  }
-
-  /// Hard-deletes expired secrets (they never sync) and tombstones clips beyond `maxItems`.
-  /// Retention is per device, so these tombstones stay local (a phone keeping 500 clips must not
-  /// delete a Mac's 5000).
-  func prune(maxItems: Int, now: Int64 = nowMs()) throws {
-    try dropExpiredSecrets(now: now)
-    try tombstone(
-      where: """
-        id IN (SELECT id FROM clips WHERE deleted=0 AND pinned=0 ORDER BY lastUsedAt DESC LIMIT -1 OFFSET ?)
-        """, [maxItems], now: now, sync: false)
-  }
-
-  /// Hard-deletes expired secrets (on every capture, so a re-copy starts fresh) and shreds them:
-  /// secure_delete zeroes freed pages, the FTS trigger drops the index row, a checkpoint the WAL.
-  func dropExpiredSecrets(now: Int64 = nowMs()) throws {
-    try run("DELETE FROM clips WHERE sensitive=1 AND expiresAt < ?", [now])
-    guard sqlite3_changes(db) > 0 else { return }
-    try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
-    try run("DELETE FROM embeddings WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
-    try checkpoint()
-  }
-
   static func notSecretKey(_ contentHash: String) -> String { "notSecret:" + contentHash }
 
   /// ⌘U "Not a secret" holds for this content: a new copy isn't flagged (its rich text stays dropped).
@@ -526,17 +530,6 @@ final class Store: @unchecked Sendable {
     }
   }
 
-  // ponytail: tombstones pile up forever; purge old ones once sync defines "everyone has seen it".
-  func tombstone(where cond: String, _ args: [Any?], now: Int64, sync: Bool = true) throws {
-    try run(
-      """
-      UPDATE clips SET deleted=1, text=NULL, title=NULL, meta=NULL, ocr=NULL,
-        contentHash='deleted:' || id, updatedAt=?, dirty=? WHERE \(cond)
-      """, [now, sync] + args)
-    try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
-    try run("DELETE FROM embeddings WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
-  }
-
   // MARK: - SQLite plumbing
 
   private static let cols =
@@ -559,7 +552,9 @@ final class Store: @unchecked Sendable {
     return sqlite3_column_blob(st, i).map { Data(bytes: $0, count: n) } ?? Data()
   }
 
-  private func error() -> DBError { DBError(message: String(cString: sqlite3_errmsg(db))) }
+  private func error() -> DBError {
+    DBError(message: String(cString: sqlite3_errmsg(db)), code: sqlite3_errcode(db) & 0xFF)
+  }
 
   private func exec(_ sql: String) throws {
     guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {

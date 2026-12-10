@@ -26,6 +26,7 @@ func runChecks() throws {
   try checkSecretFlagAndFTS()
   try checkPairingLinkSecret()
   try checkSecretHandling()
+  try checkMaintenance()
   checkSelectionKept()
   checkResolveSource()
   checkAdaptiveInterval()

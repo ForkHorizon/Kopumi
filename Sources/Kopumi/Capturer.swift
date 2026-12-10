@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// (WAL + busy_timeout); the main thread keeps another one for UI reads.
 actor Capturer {
   let store: Store
+  /// The app's one Capturer (nil in checks and snapshots), for Settings.
+  @MainActor static var shared: Capturer?
 
   init(store: Store) { self.store = store }
 
@@ -46,6 +48,20 @@ actor Capturer {
   }
 
   func prune() { try? store.prune(maxItems: Prefs.maxItems) }
+
+  /// Clear History: tombstones and shreds off the main thread.
+  func clearHistory() { try? store.clearHistory() }
+
+  /// Idle maintenance or "Compact now" (T09), on this actor's connection, never the main one.
+  func maintain(budgetMs: Int, full: Bool = false, stop: @Sendable () -> Bool = { false }) {
+    let t0 = uptimeMs()
+    do {
+      let steps = try store.maintain(budgetMs: budgetMs, full: full, stop: stop)
+      print("maintenance: \(steps.joined(separator: ", ")) in \(uptimeMs() - t0) ms")
+    } catch { print("maintenance:", error) }
+  }
+
+  func storage() -> (total: Int64, images: Int64, reclaimable: Int64)? { try? store.storage() }
 
   /// Launch no longer rebuilds the search index; this checks it later and repopulates it only
   /// when it's broken.

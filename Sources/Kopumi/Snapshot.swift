@@ -69,6 +69,11 @@ func snapshotPanel(to dir: String) throws {
   try render(settings, "\(dir)/settings-light.png", .aqua)
   try render(settings, "\(dir)/settings-dark.png", .darkAqua)
   try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
+  let storage = Form {
+    StorageRow(capturer: Capturer(store: store))
+  }.formStyle(.grouped).frame(width: 520).fixedSize(horizontal: false, vertical: true)
+  try render(storage, "\(dir)/settings-storage-light.png", .aqua)
+  try render(storage, "\(dir)/settings-storage-dark.png", .darkAqua)
   try snapshotAccess(model, to: dir)
   try snapshotHook(to: dir)
   if let i = model.actions.firstIndex(where: { $0.id == "cloud.summarize" }) {

@@ -197,6 +197,7 @@ func checkPairingLinkSecret() throws {
   let keep = try store!.upsert(textClip("keep me"))
   // as stored before the fix
   try store!.run("UPDATE clips SET sensitive=0, expiresAt=NULL, dirty=0")
+  try store!.run("ALTER TABLE clips DROP COLUMN localOnly")  // v5 (T09) wasn't there either
   try store!.run("PRAGMA user_version = 2")
   store = nil
   let migrated = try Store(path: path, deviceId: "mac")
