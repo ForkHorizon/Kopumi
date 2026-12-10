@@ -104,6 +104,7 @@ final class PanelController {
     guard monitor == nil else { return }
     Enricher.paused = true
     KeyTap.panelOpen = true
+    Maintenance.panelOpen.store(true, ordering: .relaxed)
     model.target = NSWorkspace.shared.frontmostApplication
     model.reset()
     panel.sharingType = Prefs.sharingType
@@ -146,6 +147,7 @@ final class PanelController {
     model.peek = false
     Enricher.paused = false
     KeyTap.panelOpen = false
+    Maintenance.panelOpen.store(false, ordering: .relaxed)
     panel.orderOut(nil)
     KeyTap.reset()
   }

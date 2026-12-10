@@ -250,6 +250,7 @@ private let frozenMigrations = [
   "b1fa26379e433332b126f5147d6c57f1d9e89a316966be6360c9bdad10b83052",  // v2 sync
   "0d9e80fc06ad43a5280724a6b584865d81e7008ec56bc5dfffcb23a99750152c",  // v3 secrets out of FTS
   "cafa76d88f27e833a7cf9c5abeafae53f39489ef4df5a7df8e7f696d820bd49f",  // v4 secrets by title only
+  "2b9698a1a40e6f5860b851c103d3db7f30bec0f55a842b020bd5ff9a7a6f2c79",  // v5 localOnly tombstones
 ]
 
 @MainActor
@@ -507,6 +508,8 @@ func checkSyncRelay(_ relay: URL) async throws {
   precondition(
     got.count == 1 && got[0].data == png && got[0].uti == "public.png",
     "B got the picture: \(b.status)")
+
+  try await checkPurgedStaysDeleted(a, b, account)
 
   // QA #2: a clip too big for the relay stays on A; later clips still sync.
   let huge = try a.store.upsert(clip(String(repeating: "log line ", count: 60_000)))

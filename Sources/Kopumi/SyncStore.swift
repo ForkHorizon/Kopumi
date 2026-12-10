@@ -128,6 +128,7 @@ extension Store {
           sourceApp=excluded.sourceApp, text=excluded.text, title=excluded.title,
           meta=excluded.meta, contentHash=excluded.contentHash, pinned=excluded.pinned,
           derivedFrom=excluded.derivedFrom, deleted=excluded.deleted, dirty=excluded.dirty,
+          localOnly=0,
           ocr=CASE WHEN clips.text IS excluded.text THEN clips.ocr ELSE NULL END,
           enrichedAt=CASE WHEN clips.text IS excluded.text THEN clips.enrichedAt ELSE NULL END
         """,

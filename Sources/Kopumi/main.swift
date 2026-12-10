@@ -97,14 +97,17 @@ let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userD
 /// capture and enrichment writes, off the main thread.
 let store: Store
 let capturer: Capturer
+/// A damaged database is moved aside and repaired (T09) instead of crashing every launch.
+let historyRepaired: Bool
 do {
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   let path = dir.appendingPathComponent("kopumi.sqlite").path
-  store = try Store(path: path, deviceId: deviceId)
+  (store, historyRepaired) = try Store.openRepairing(path: path, deviceId: deviceId)
   capturer = Capturer(store: try Store(path: path, deviceId: deviceId))
 } catch {
-  fatalError("Cannot open history database: \(error)")
+  fatalError("Cannot open history database: \(error)")  // not even an empty one (disk, permissions)
 }
+Capturer.shared = capturer
 
 @MainActor
 final class MenuController: NSObject, NSMenuDelegate {
@@ -229,7 +232,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     Paster.paste(clip, blobs: blobs)
   }
 
-  @objc func clearHistory() { try? store.clearHistory() }
+  @objc func clearHistory() { Task { await capturer.clearHistory() } }
   @objc func openSettings() {
     Windows.show(
       "settings", title: "Kopumi Settings", size: NSSize(width: 520, height: 640), SettingsView())
@@ -378,6 +381,8 @@ Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
   }
 }
 enricher.kick()  // backfill anything not enriched yet
+Maintenance.schedule(capturer)
+if historyRepaired { DispatchQueue.main.async { Toast.show(text: "History repaired") } }
 Task(priority: .background) {  // the search index is checked later, not at launch
   try? await Task.sleep(for: .seconds(30))
   await capturer.checkIndex()
