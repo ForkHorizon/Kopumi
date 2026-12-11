@@ -97,6 +97,8 @@ final class Store: @unchecked Sendable {
   let deviceId: String
   /// Checks set this on the Capturer's store: any query on the main thread then fails loudly.
   var forbidMain = false
+  /// Every local version stamp comes from here (T10), shared with the other connection to this file.
+  private(set) var hlc = Hlc(0)
 
   /// Append-only: index i upgrades user_version i → i+1. Never edit a shipped entry.
   /// Frozen by checkMigrationsFrozen (a hash per entry).
@@ -188,6 +190,17 @@ final class Store: @unchecked Sendable {
     """
     ALTER TABLE clips ADD COLUMN extra TEXT;
     """,
+    // v7 (T10): per-field merge. pinnedAt/titleAt: when pinned/title were last set; titleSrc 'auto'
+    // or 'user'; lastUsedBy: the device that last copied or pasted the clip.
+    """
+    ALTER TABLE clips ADD COLUMN pinnedAt INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN titleAt INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN titleSrc TEXT;
+    ALTER TABLE clips ADD COLUMN lastUsedBy TEXT;
+    UPDATE clips SET pinnedAt=updatedAt WHERE pinned=1;
+    UPDATE clips SET titleAt=createdAt, titleSrc='auto' WHERE title IS NOT NULL;
+    UPDATE clips SET lastUsedBy=deviceId;
+    """,
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -239,6 +252,7 @@ final class Store: @unchecked Sendable {
     // it later). Only after a migration, which may have changed what belongs in it.
     // The checkpoint flushes the old index (it may hold secrets indexed before v4) out of the WAL.
     // A conversion VACUUM that crashed before its reindex: the index may point at renumbered rows.
+    hlc = try Hlc.shared(path: path) { Int64(try kv("hlc") ?? "") ?? 0 }
     let reindexPending = try kv(Self.reindexPendingKey) != nil
     if version < Self.migrations.count || reindexPending {
       try reindex()
@@ -278,15 +292,20 @@ final class Store: @unchecked Sendable {
     let meta =
       c.meta.isEmpty ? nil : String(data: try JSONEncoder().encode(c.meta), encoding: .utf8)
     var id = id ?? uuidv7(now: now)
+    let t = hlc.next(now)
     try run("BEGIN IMMEDIATE")  // see applyRemote
     do {
       try run(
         """
         INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, meta,
-                          contentHash, sensitive, expiresAt, derivedFrom, title)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                          contentHash, sensitive, expiresAt, derivedFrom, title, lastUsedBy)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(contentHash) DO UPDATE SET
-          lastUsedAt=excluded.lastUsedAt, updatedAt=excluded.updatedAt, sourceApp=excluded.sourceApp,
+          -- a re-copy is a use here; it only has to beat the old one (a skewed device's version
+          -- mustn't push it hours ahead), the row's version grows past any (see Store.stamped)
+          lastUsedAt=max(excluded.updatedAt, clips.lastUsedAt + 1),
+          updatedAt=max(excluded.updatedAt, clips.updatedAt + 1),
+          lastUsedBy=excluded.lastUsedBy, sourceApp=excluded.sourceApp,
           -- once a secret, always a secret (pendingSync skips it), and a secret keeps a TTL
           sensitive=MAX(clips.sensitive, excluded.sensitive),
           expiresAt=CASE WHEN excluded.sensitive=1 THEN excluded.expiresAt
@@ -297,9 +316,9 @@ final class Store: @unchecked Sendable {
         RETURNING id
         """,
         [
-          id, now, now, now, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
+          id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
           c.sensitive, c.sensitive ? now + Self.sensitiveTTL : nil, c.derivedFrom,
-          c.sensitive ? c.title : nil,
+          c.sensitive ? c.title : nil, deviceId,
         ]
       ) { id = self.text($0, 0)! }
       // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
@@ -317,7 +336,24 @@ final class Store: @unchecked Sendable {
       try? run("ROLLBACK")
       throw error
     }
+    try used(t)
     return id
+  }
+
+  /// Takes the stamp `t` (from `hlc.next`) once a row was written with it, and saves the clock.
+  func used(_ t: Int64) throws {
+    if hlc.used(t) { try saveClock() }
+  }
+
+  /// Runs an edit stamped `t = hlc.next(now)` (bound as ?1); the clock moves only if it changed a row.
+  /// An edit's version is `max(?1, updatedAt + 1)`: it always grows, even past a clock hours ahead
+  /// elsewhere (the relay only takes a greater one), and the edited field's stamp is that version.
+  /// A last use only has to beat the old one, `max(?1, lastUsedAt + 1)`: a skewed device's version
+  /// mustn't push it hours ahead (it would block auto-copy of every newer clip).
+  func stamped(_ sql: String, _ args: [Any?], now: Int64) throws {
+    let t = hlc.next(now)
+    try run(sql, [t] + args)
+    if sqlite3_changes(db) > 0 { try used(t) }
   }
 
   func recent(limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
@@ -400,9 +436,11 @@ final class Store: @unchecked Sendable {
 
   /// Pins or unpins one clip (pinned stay at the top and are never pruned); syncs.
   func setPinned(id: String, _ pinned: Bool, now: Int64 = nowMs()) throws {
-    try run(
-      "UPDATE clips SET pinned=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0",
-      [pinned ? 1 : 0, now, id])
+    try stamped(
+      """
+      UPDATE clips SET pinned=?2, pinnedAt=max(?1, updatedAt + 1), updatedAt=max(?1, updatedAt + 1),
+        dirty=1 WHERE id=?3 AND deleted=0
+      """, [pinned ? 1 : 0, id], now: now)
   }
 
   /// Whether this content is already in the history.
@@ -414,10 +452,13 @@ final class Store: @unchecked Sendable {
     return found
   }
 
+  /// A paste or copy from history here: this Mac used it last.
   func touch(id: String, now: Int64 = nowMs()) throws {
-    try run(
-      "UPDATE clips SET lastUsedAt=?, updatedAt=?, dirty=1 WHERE id=? AND deleted=0",
-      [now, now, id])
+    try stamped(
+      """
+      UPDATE clips SET lastUsedAt=max(?1, lastUsedAt + 1), lastUsedBy=?2,
+        updatedAt=max(?1, updatedAt + 1), dirty=1 WHERE id=?3 AND deleted=0
+      """, [deviceId, id], now: now)
   }
 
   // MARK: - Enrichment
@@ -442,13 +483,21 @@ final class Store: @unchecked Sendable {
     id: String, title: String?, ocr: String?, embedding: (model: String, vector: [Float])?,
     now: Int64 = nowMs()
   ) throws {
-    try run(
+    // An auto title is stamped with createdAt (T10): it never overrides a user's title or a newer one
+    // from another device, and a new one still goes out (updatedAt grows, dirty).
+    let fresh = """
+      (?2 IS NOT NULL AND coalesce(titleSrc, 'auto')='auto' AND titleAt<=createdAt AND title IS NOT ?2)
       """
-      UPDATE clips SET title=coalesce(?1, title), ocr=?2, enrichedAt=?3,
-        updatedAt=CASE WHEN ?1 IS NULL THEN updatedAt ELSE ?3 END,
-        dirty=CASE WHEN ?1 IS NULL THEN dirty ELSE 1 END
-      WHERE id=?4 AND deleted=0
-      """, [title, ocr, now, id])
+    try stamped(
+      """
+      UPDATE clips SET ocr=?3, enrichedAt=?4,
+        updatedAt=CASE WHEN \(fresh) THEN max(?1, updatedAt + 1) ELSE updatedAt END,
+        dirty=CASE WHEN \(fresh) THEN 1 ELSE dirty END,
+        titleAt=CASE WHEN \(fresh) THEN createdAt ELSE titleAt END,
+        titleSrc=CASE WHEN \(fresh) THEN 'auto' ELSE titleSrc END,
+        title=CASE WHEN \(fresh) THEN ?2 ELSE title END
+      WHERE id=?5 AND deleted=0
+      """, [title, ocr, now, id], now: now)
     if let e = embedding {
       try run(
         """
@@ -470,69 +519,6 @@ final class Store: @unchecked Sendable {
       out.append((self.text($0, 0)!, [Float](data: self.blob($0, 1))))
     }
     return out
-  }
-
-  static func notSecretKey(_ contentHash: String) -> String { "notSecret:" + contentHash }
-
-  /// ⌘U "Not a secret" holds for this content: a new copy isn't flagged (its rich text stays dropped).
-  func notSecretApplied(_ c: NewClip) -> NewClip {
-    guard c.sensitive, (try? kv(Self.notSecretKey(c.contentHash))) != nil else { return c }
-    var c = c
-    c.sensitive = false
-    c.title = nil
-    return c
-  }
-
-  /// ⌘U, one transaction; returns the clip's id afterwards (nil: nothing to change). "Not a secret":
-  /// indexed, may sync, its hash allowlisted. "Mark as secret" (text): a local-only copy under a new
-  /// id with a TTL and synthetic title; the old id becomes a synced tombstone so other devices drop it.
-  // ponytail: always re-keys (whether a row was pushed isn't known); a stray tombstone is harmless.
-  @discardableResult
-  func setSecret(id: String, _ secret: Bool, now: Int64 = nowMs()) throws -> String? {
-    try run("BEGIN IMMEDIATE")
-    do {
-      var row: (hash: String, text: String?, app: String?)?
-      try run(
-        """
-        SELECT contentHash, text, sourceApp FROM clips
-          WHERE id=? AND deleted=0 AND sensitive=? AND kind NOT IN ('image','files')
-        """, [id, !secret]
-      ) { row = (self.text($0, 0)!, self.text($0, 1), self.text($0, 2)) }
-      guard let row, let text = row.text else {
-        try run("COMMIT")
-        return nil
-      }
-      var out = id
-      if secret {
-        out = uuidv7(now: now)
-        let title = secretTitle(
-          kind: secretKind(text, sourceApp: row.app), app: appDisplayName(row.app))
-        // Copy (pin, meta, derivedFrom kept), then tombstone the old id: drops blobs, frees the hash.
-        try run(
-          """
-          INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text,
-                            title, meta, contentHash, pinned, sensitive, expiresAt, derivedFrom, dirty)
-          SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, text, ?, meta, 'rekey:' || ?,
-                 pinned, 1, ?, derivedFrom, 1 FROM clips WHERE id=?
-          """, [out, now, deviceId, title, out, now + Self.sensitiveTTL, id])
-        try tombstone(where: "id=?", [id], now: now)
-        try run("UPDATE clips SET contentHash=? WHERE id=?", [row.hash, out])
-        try run("DELETE FROM kv WHERE key=?", [Self.notSecretKey(row.hash)])
-      } else {
-        try run(
-          """
-          UPDATE clips SET sensitive=0, expiresAt=NULL, title=NULL, enrichedAt=NULL, updatedAt=?,
-            dirty=1 WHERE id=?
-          """, [now, id])
-        try run(
-          "INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(row.hash), "1"])
-      }
-      try run("COMMIT")
-      return out
-    } catch {
-      try? run("ROLLBACK")
-      throw error
-    }
   }
 
   // MARK: - SQLite plumbing

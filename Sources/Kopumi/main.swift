@@ -341,7 +341,7 @@ sync.onApplied = { records in
     Paster.lastUseMs)
   // (Not the store's newest row: the record just applied may be this Mac's own clip that the phone
   // copied again, which must win, QA #12.)
-  guard let pick = remotePick(records, after: after, now: nowMs()) else { return }
+  guard let pick = remotePick(records, me: store.deviceId, after: after, now: nowMs()) else { return }
   let item = NSPasteboardItem()
   if let text = pick.text {
     item.setString(text, forType: .string)

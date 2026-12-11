@@ -191,7 +191,7 @@ final class Sync: ObservableObject {
           print("sync: skipped \(e.id): unreadable")
           continue
         }
-        if try store.applyRemote(r) { applied.append(r) }
+        if let merged = try store.applyRemote(r) { applied.append(merged) }
       }
       since = reply.seq
       try store.setKV(cursorKey, String(since))
@@ -209,7 +209,7 @@ final class Sync: ObservableObject {
     while true {
       let pending = try store.pendingSync(limit: 200)
       if pending.isEmpty { return pushed }
-      let (batch, envelopes, tooBig) = try Self.pack(pending) {
+      let (batch, envelopes, tooBig) = try Self.pack(pending, writer: store.deviceId) {
         try a.seal(try JSONEncoder().encode($0), id: $0.id)
       }
       if !tooBig.isEmpty {
@@ -241,7 +241,7 @@ final class Sync: ObservableObject {
   /// Splits pending records into one POST's worth: sealed envelopes up to maxBatchBytes, and the
   /// records too big to ever sync.
   nonisolated static func pack(
-    _ pending: [SyncRecord], seal: (SyncRecord) throws -> String
+    _ pending: [SyncRecord], writer: String, seal: (SyncRecord) throws -> String
   ) rethrows -> (batch: [SyncRecord], envelopes: [[String: Any]], tooBig: [SyncRecord]) {
     var batch: [SyncRecord] = []
     var envelopes: [[String: Any]] = []
@@ -256,7 +256,8 @@ final class Sync: ObservableObject {
       if bytes + data.utf8.count > maxBatchBytes, !batch.isEmpty { break }
       bytes += data.utf8.count
       batch.append(r)
-      envelopes.append(["id": r.id, "ts": r.updatedAt, "dev": r.deviceId, "data": data])
+      // `dev` is the writer (this device), the relay's tie-break; the creator is inside the record.
+      envelopes.append(["id": r.id, "ts": r.updatedAt, "dev": writer, "data": data])
     }
     return (batch, envelopes, tooBig)
   }

@@ -137,29 +137,84 @@ const rec = ({ id, text = null, ts, dev, used = ts, created = Math.min(ts, used)
 });
 const up = (n, text, now, on) => ({ op: "upsertLocal", id: I(n), text, now, ...(on && { on }) });
 const FUTURE = 9999999999999;
+const H3 = 3 * 3600_000, SKEW = 10 * 60_000;
 const scenarios = [
-  { name: "LWW tie broken by deviceId", devices: ["dev-b"], steps: [
+  { name: "the same version again changes nothing; an older one is answered with ours (T10)", devices: ["dev-b"], steps: [
     { op: "applyRemote", record: rec({ id: I(1), text: "tie", ts: 10, dev: "dev-a" }), now: 11, expectChanged: true },
-    { op: "applyRemote", record: rec({ id: I(1), text: "tie loses", ts: 10, dev: "dev-0" }), now: 12, expectChanged: false },
-    { op: "applyRemote", record: rec({ id: I(1), text: "tie wins", ts: 10, dev: "dev-c" }), now: 13, expectChanged: true },
-  ], expect: { "dev-b": { live: [I(1)], rows: { [I(1)]: { text: "tie wins", deviceId: "dev-c", updatedAt: 10 } }, pending: [] } } },
+    { op: "applyRemote", record: rec({ id: I(1), text: "tie", ts: 10, dev: "dev-a" }), now: 12, expectChanged: false },
+    { op: "pendingSync", expectIds: [] },
+    // Older last use: ours stays and is restamped above both, so the relay takes it.
+    { op: "applyRemote", record: rec({ id: I(1), text: "tie", ts: 9, used: 5, created: 5, dev: "dev-a" }), now: 13, expectChanged: false },
+  ], expect: { "dev-b": { live: [I(1)], rows: { [I(1)]: { text: "tie", deviceId: "dev-a", updatedAt: 13, lastUsedAt: 10 } }, pending: [I(1)] } } },
 
-  { name: "tombstone beats older edit", devices: ["dev-a"], steps: [
+  { name: "tombstone beats older edit", note: "T10: its last use (15 > 10) still merges into the tombstone, which goes out again", devices: ["dev-a"], steps: [
     up(1, "hello", 10), { op: "ackSynced", ids: [I(1)] },
-    { op: "applyRemote", record: rec({ id: I(1), ts: 20, dev: "dev-a", deleted: true }), now: 21, expectChanged: true },
-    { op: "applyRemote", record: rec({ id: I(1), text: "hello", ts: 15, dev: "dev-a" }), now: 22, expectChanged: false },
-  ], expect: { "dev-a": { live: [], rows: { [I(1)]: { deleted: true, text: null } }, pending: [] } } },
+    { op: "applyRemote", record: rec({ id: I(1), ts: 20, used: 10, created: 10, dev: "dev-a", deleted: true }), now: 21, expectChanged: true },
+    { op: "applyRemote", record: rec({ id: I(1), text: "hello", ts: 15, dev: "dev-a" }), now: 22, expectChanged: true },
+  ], expect: { "dev-a": { live: [], rows: { [I(1)]: { deleted: true, text: null, lastUsedAt: 15, updatedAt: 22 } }, pending: [I(1)] } } },
 
-  { name: "edit newer than tombstone wins", behavior: "current", note: "T10 (M6) changes this rule", devices: ["dev-a"], steps: [
-    up(1, "hello", 10), { op: "delete", id: I(1), now: 20 }, { op: "pendingSync", expectIds: [I(1)] },
-    { op: "ackSynced", ids: [I(1)] },
-    { op: "applyRemote", record: rec({ id: I(1), text: "hello", ts: 30, dev: "dev-a" }), now: 31, expectChanged: true },
-  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { deleted: false, text: "hello", updatedAt: 30 } }, pending: [] } } },
-
-  { name: "delete wins over a newer edit", pending: "T10", note: "intended after M6; T10 settles the exact rule and un-pends this", devices: ["dev-a"], steps: [
+  { name: "delete wins over a newer edit (T10)", note: "deleted is absorbing; the newer last use still merges into the tombstone, which goes out again", devices: ["dev-a"], steps: [
     up(1, "hello", 10), { op: "delete", id: I(1), now: 20 }, { op: "ackSynced", ids: [I(1)] },
-    { op: "applyRemote", record: rec({ id: I(1), text: "hello", ts: 30, dev: "dev-a" }), now: 31, expectChanged: false },
-  ], expect: { "dev-a": { live: [], rows: { [I(1)]: { deleted: true } }, pending: [] } } },
+    { op: "applyRemote", record: rec({ id: I(1), text: "hello", ts: 30, dev: "dev-a" }), now: 31, expectChanged: true },
+  ], expect: { "dev-a": { live: [], rows: { [I(1)]: { deleted: true, text: null, lastUsedAt: 30, updatedAt: 31 } }, pending: [I(1)] } } },
+
+  { name: "pin on A vs touch on B: the pin survives, converged in 2 exchanges (T10)", devices: ["dev-a", "dev-b"], steps: [
+    up(1, "clip", 10, "dev-a"), { op: "deliver", from: "dev-a", to: "dev-b", now: 11, expectApplied: [I(1)] },
+    { op: "setPinned", on: "dev-a", id: I(1), pinned: true, now: 20 }, { op: "touch", on: "dev-b", id: I(1), now: 21 },
+    // B merges: A's pin, its own touch. The result is neither record, so B restamps and pushes it.
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 30, expectApplied: [I(1)] },
+    { op: "deliver", from: "dev-b", to: "dev-a", now: 40, expectApplied: [I(1)] },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 50, expectApplied: [] },
+  ], expect: {
+    "dev-a": { live: [I(1)], rows: { [I(1)]: { pinned: true, pinnedAt: 20, lastUsedAt: 21, lastUsedBy: "dev-b", updatedAt: 30 } }, pending: [] },
+    "dev-b": { live: [I(1)], rows: { [I(1)]: { pinned: true, pinnedAt: 20, lastUsedAt: 21, lastUsedBy: "dev-b", updatedAt: 30 } }, pending: [] },
+  } },
+
+  { name: "delete vs pin: deleted wins on both (T10)", devices: ["dev-a", "dev-b"], steps: [
+    up(1, "clip", 10, "dev-a"), { op: "deliver", from: "dev-a", to: "dev-b", now: 11, expectApplied: [I(1)] },
+    { op: "delete", on: "dev-a", id: I(1), now: 20 }, { op: "setPinned", on: "dev-b", id: I(1), pinned: true, now: 21 },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 30, expectApplied: [I(1)] },
+    { op: "deliver", from: "dev-b", to: "dev-a", now: 40, expectApplied: [I(1)] },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 50, expectApplied: [] },
+  ], expect: {
+    "dev-a": { live: [], rows: { [I(1)]: { deleted: true, text: null, pinned: true, updatedAt: 30 } }, pending: [] },
+    "dev-b": { live: [], rows: { [I(1)]: { deleted: true, text: null, pinned: true, updatedAt: 30 } }, pending: [] },
+  } },
+
+  { name: "a user title beats an auto title whatever their times (T10)", devices: ["dev-a"], steps: [
+    { op: "applyRemote", record: rec({ id: I(1), text: "notes", ts: 100, dev: "dev-b", v: 2, title: "Auto", titleSrc: "auto", titleAt: 100 }), now: 101, expectChanged: true },
+    { op: "applyRemote", record: rec({ id: I(1), text: "notes", ts: 110, created: 100, used: 100, dev: "dev-b", v: 2, title: "Mine", titleSrc: "user", titleAt: 50 }), now: 111, expectChanged: true },
+    // A newer auto title loses to the user's: nothing changes here, and ours goes back out.
+    { op: "applyRemote", record: rec({ id: I(1), text: "notes", ts: 300, created: 100, used: 100, dev: "dev-b", v: 2, title: "Newer auto", titleSrc: "auto", titleAt: 200 }), now: 301, expectChanged: false },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { title: "Mine", titleSrc: "user", updatedAt: 301 } }, pending: [I(1)] } } },
+
+  { name: "auto titles: the later one wins, a tie goes to the greater title in code point order (T10)", devices: ["dev-a"], steps: [
+    { op: "applyRemote", record: rec({ id: I(1), text: "notes", ts: 100, dev: "dev-b", v: 2, title: "zebra", titleSrc: "auto", titleAt: 100 }), now: 101, expectChanged: true },
+    // "é" (U+00E9) sorts after "z" by code point; UTF-16 and Swift's String order agree here, not always.
+    { op: "applyRemote", record: rec({ id: I(1), text: "notes", ts: 110, created: 100, used: 100, dev: "dev-c", v: 2, title: "éclair", titleSrc: "auto", titleAt: 100 }), now: 111, expectChanged: true },
+    { op: "applyRemote", record: rec({ id: I(1), text: "notes", ts: 120, created: 100, used: 100, dev: "dev-c", v: 2, title: "\u{1F600} smile", titleSrc: "auto", titleAt: 100 }), now: 121, expectChanged: true },
+    { op: "applyRemote", record: rec({ id: I(1), text: "notes", ts: 130, created: 100, used: 100, dev: "dev-c", v: 2, title: "\uFF5E tilde", titleSrc: "auto", titleAt: 100 }), now: 131, expectChanged: false },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { title: "\u{1F600} smile", titleSrc: "auto" } }, pending: [I(1)] } } },
+
+  { name: "a v1 record without the new fields: its pin stamp is 0, so a local pin edit wins (T10)", devices: ["dev-a"], steps: [
+    { op: "applyRemote", record: rec({ id: I(1), text: "old app", ts: 10, dev: "dev-b", pinned: true, title: "T" }), now: 11, expectChanged: true },
+    { op: "setPinned", id: I(1), pinned: false, now: 20 }, { op: "ackSynced", ids: [I(1)] },
+    // The relay's old copy again: its pin (stamp 0) loses to ours (20); ours is pushed again.
+    { op: "applyRemote", record: rec({ id: I(1), text: "old app", ts: 10, dev: "dev-b", pinned: true, title: "T" }), now: 30, expectChanged: false },
+    { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { v: 2, pinned: false, pinnedAt: 20, title: "T", titleSrc: "auto", titleAt: 0, lastUsedBy: "dev-b" } } },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { pinned: false, pinnedAt: 20, lastUsedBy: "dev-b", updatedAt: 30 } }, pending: [I(1)] } } },
+
+  { name: "re-copied on the phone, a Mac clip lands on the Mac pasteboard; an echo of our own use never does (QA #12, T10)", devices: ["dev-mac", "dev-phone"], steps: [
+    up(1, "made on the mac", 10, "dev-mac"), { op: "deliver", from: "dev-mac", to: "dev-phone", now: 20, expectApplied: [I(1)] },
+    up(1, "made on the mac", 100000, "dev-phone"),
+    { op: "deliver", from: "dev-phone", to: "dev-mac", now: 100010, expectApplied: [I(1)], pickAfter: 50, expectPick: I(1) },
+    up(2, "mac only", 200000, "dev-mac"), { op: "deliver", from: "dev-mac", to: "dev-phone", now: 200010, expectApplied: [I(2)], expectPick: I(2) },
+    // The phone only pins it: the record comes back fresh, but its last use was on this Mac.
+    { op: "setPinned", on: "dev-phone", id: I(2), pinned: true, now: 200020 },
+    { op: "deliver", from: "dev-phone", to: "dev-mac", now: 200030, expectApplied: [I(2)], expectPick: null },
+  ], expect: {
+    "dev-mac": { live: [I(2), I(1)], rows: { [I(1)]: { lastUsedBy: "dev-phone", deviceId: "dev-mac" }, [I(2)]: { pinned: true, lastUsedBy: "dev-mac" } }, pending: [] },
+  } },
 
   { name: "pinned survives prune", devices: ["dev-a"], steps: [
     up(1, "one", 10), up(2, "two", 20), up(3, "three", 30),
@@ -206,11 +261,12 @@ const scenarios = [
     up(2, "same", 10, "dev-a"), up(1, "same", 20, "dev-b"),
     { op: "deliver", from: "dev-a", to: "dev-b", now: 30, expectApplied: [I(2)] },
     { op: "deliver", from: "dev-b", to: "dev-a", now: 40, expectApplied: [I(1)] },
-    { op: "deliver", from: "dev-a", to: "dev-b", now: 50, expectApplied: [I(2)] },
+    // T10: B's tombstone of I(2) equals A's own one, so A has nothing left to push.
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 50, expectApplied: [] },
     { op: "deliver", from: "dev-b", to: "dev-a", now: 60, expectApplied: [] },
   ], expect: {
     "dev-a": { live: [I(1)], rows: { [I(2)]: { deleted: true, updatedAt: 40 } }, pending: [] },
-    "dev-b": { live: [I(1)], rows: { [I(2)]: { deleted: true, updatedAt: 40 } }, pending: [] },
+    "dev-b": { live: [I(1)], rows: { [I(2)]: { deleted: true, updatedAt: 30 } }, pending: [] },
   } },
 
   { name: "unknown v, kind and fields round-trip unchanged (T10)", devices: ["dev-a"], steps: [
@@ -219,12 +275,37 @@ const scenarios = [
     { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { v: 3, kind: "video", foo: "bar", future: { x: [1, "y", null] }, lastUsedAt: 20 } } },
   ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { text: "from a newer app", kind: "video" } }, pending: [I(1)] } } },
 
-  { name: "a far-future record sticks", behavior: "current", note: "the clock-skew cap is T10", devices: ["dev-a"], steps: [
+  { name: "a +3 h clock: our clock moves at most 10 min ahead, an edit of its clip still wins (T10)", devices: ["dev-a"], steps: [
+    up(1, "skewed", 10), { op: "ackSynced", ids: [I(1)] },
+    { op: "applyRemote", record: rec({ id: I(1), text: "skewed", ts: 10 + H3, created: 10, dev: "dev-a", lastUsedBy: "dev-b", v: 2 }), now: 11, expectChanged: true },
+    // The edit's stamp is above the skewed one (the row's version + 1), so the relay takes it...
+    { op: "touch", id: I(1), now: 20 }, { op: "pendingSync", expectIds: [I(1)] },
+    // ...but the clock itself was capped at 11 + 10 min: a new clip isn't stamped 3 h ahead.
+    up(2, "new", 30),
+  ], expect: { "dev-a": { live: [I(1), I(2)], rows: {
+    [I(1)]: { updatedAt: 11 + H3, lastUsedAt: 11 + H3, lastUsedBy: "dev-a" },
+    [I(2)]: { updatedAt: 11 + SKEW + 2, lastUsedAt: 11 + SKEW + 2 } }, pending: [I(1), I(2)] } } },
+
+  { name: "a skewed device's pin doesn't push our last use hours ahead (T10)", devices: ["dev-a"], steps: [
+    up(1, "x", 10), { op: "ackSynced", ids: [I(1)] },
+    { op: "applyRemote", record: rec({ id: I(1), text: "x", ts: 10 + H3, used: 10, created: 10, dev: "dev-a", lastUsedBy: "dev-a", pinned: true, pinnedAt: 10 + H3, v: 2 }), now: 11, expectChanged: true },
+    // The row's version goes past the skewed one (so the relay takes the touch); its last use stays near now.
+    { op: "touch", id: I(1), now: 20 }, { op: "pendingSync", expectIds: [I(1)] },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { pinned: true, updatedAt: 10 + H3 + 1, lastUsedAt: 11 + SKEW + 1 } }, pending: [I(1)] } } },
+
+  { name: "a newer v on an otherwise equal record is kept (T10)", devices: ["dev-a"], steps: [
+    { op: "applyRemote", record: rec({ id: I(1), text: "same", ts: 10, dev: "dev-b", v: 2 }), now: 11, expectChanged: true },
+    { op: "applyRemote", record: rec({ id: I(1), text: "same", ts: 10, dev: "dev-b", v: 3 }), now: 12, expectChanged: false },
+    { op: "setPinned", id: I(1), pinned: true, now: 20 },
+    { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { v: 3, pinned: true } } },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { pinned: true } }, pending: [I(1)] } } },
+
+  { name: "a far-future record sticks, but never drags our clock along (T10)", devices: ["dev-a"], steps: [
     up(1, "skewed", 10), { op: "ackSynced", ids: [I(1)] },
     { op: "applyRemote", record: rec({ id: I(1), text: "skewed", ts: FUTURE, created: 10, dev: "dev-a" }), now: 11, expectChanged: true },
     { op: "touch", id: I(1), now: 20 }, { op: "pendingSync", expectIds: [I(1)] },
-    { op: "applyRemote", record: rec({ id: I(1), text: "skewed", ts: FUTURE, created: 10, dev: "dev-a" }), now: 30, expectChanged: true },
-  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { updatedAt: FUTURE, lastUsedAt: FUTURE } }, pending: [] } } },
+    { op: "applyRemote", record: rec({ id: I(1), text: "skewed", ts: FUTURE, created: 10, dev: "dev-a" }), now: 30, expectChanged: false },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { updatedAt: FUTURE + 2, lastUsedAt: FUTURE + 1 } }, pending: [I(1)] } } },
 
   { name: "expired recent image is a synced tombstone", platforms: ["android"], note: "Android only: the Mac has no recent-image expiry", devices: ["dev-a"], steps: [
     { op: "upsertLocal", id: I(1), image: "screenshot", expiresAt: 15, now: 10 }, { op: "ackSynced", ids: [I(1)] },
@@ -248,4 +329,59 @@ for (const v of scenarios.filter((v) => !v.pending && !v.platforms)) {
   }
 }
 save("sync-scenarios.json", scenarios);
+
+// Pure merge vectors (T10): `merge(local, remote)` on two versions of one clip, as wire JSON in and out.
+// Platforms decode both, merge, encode the result and compare it whole (a missing field = null), plus
+// `needsPush`; with `commutes`, merge(remote, local) must give the same record. Hand-written cases first,
+// then seeded random pairs over small value sets (so ties are common), expectations from the model.
+const wire = (r) => { const { extra, v, ...rest } = r; return { ...extra, ...rest, v: Math.max(v, model.VERSION) }; };
+const mergeCase = (name, local, remote, want) => {
+  const { record, needsPush } = model.merge(model.normalize(local), model.normalize(remote));
+  const back = model.merge(model.normalize(remote), model.normalize(local)).record;
+  const commutes = isDeepStrictEqual(wire(record), wire(back));
+  if (want) { // hand-written: the model must agree
+    const got = wire(record);
+    for (const [k, v] of Object.entries(want)) if (k !== "needsPush" && k !== "commutes" && !isDeepStrictEqual(got[k], v))
+      throw new Error(`model disagrees with merge "${name}" on ${k}: ${JSON.stringify(got[k])}`);
+    if ("needsPush" in want && want.needsPush !== needsPush) throw new Error(`merge "${name}": needsPush ${needsPush}`);
+    if ("commutes" in want && want.commutes !== commutes) throw new Error(`merge "${name}": commutes ${commutes}`);
+  }
+  return { name, local, remote, expect: { record: wire(record), needsPush }, commutes };
+};
+const base = { id: I(1), createdAt: 100, deviceId: "dev-a", kind: "text", text: "t", contentHash: "text:" + sha("t"), meta: null, derivedFrom: null, deleted: false };
+const v2 = (o) => ({ v: 2, ...base, updatedAt: 100, lastUsedAt: 100, lastUsedBy: "dev-a", sourceApp: null, title: null, titleAt: 0, titleSrc: null, pinned: false, pinnedAt: 0, ...o });
+const merges = [
+  mergeCase("pin on A vs touch on B: the pin survives", v2({ updatedAt: 20, lastUsedAt: 10, pinned: true, pinnedAt: 20 }), v2({ updatedAt: 21, lastUsedAt: 21, lastUsedBy: "dev-b" }),
+    { pinned: true, pinnedAt: 20, lastUsedAt: 21, lastUsedBy: "dev-b", updatedAt: 21, needsPush: true, commutes: true }),
+  mergeCase("pin tie: pinned wins", v2({ pinned: true, pinnedAt: 5 }), v2({ pinned: false, pinnedAt: 5 }), { pinned: true, needsPush: true, commutes: true }),
+  mergeCase("user title beats a newer auto title", v2({ title: "Mine", titleSrc: "user", titleAt: 1 }), v2({ updatedAt: 200, title: "Auto", titleSrc: "auto", titleAt: 200 }),
+    { title: "Mine", titleSrc: "user", titleAt: 1, needsPush: true, commutes: true }),
+  mergeCase("delete vs pin: deleted wins", v2({ updatedAt: 20, deleted: true, text: null, contentHash: "deleted:" + I(1) }), v2({ updatedAt: 21, pinned: true, pinnedAt: 21 }),
+    { deleted: true, text: null, contentHash: "deleted:" + I(1), pinned: true, needsPush: true, commutes: true }),
+  mergeCase("last use tie: the greater device id", v2({ lastUsedAt: 50, lastUsedBy: "dev-a", sourceApp: "A" }), v2({ lastUsedAt: 50, lastUsedBy: "dev-b", sourceApp: "B" }),
+    { lastUsedBy: "dev-b", sourceApp: "B", needsPush: false, commutes: true }),
+  mergeCase("a v1 record: pin and title stamps 0, lastUsedBy its device", v2({ updatedAt: 30, pinned: false, pinnedAt: 30 }),
+    { v: 1, ...base, updatedAt: 40, lastUsedAt: 100, sourceApp: null, title: "T", pinned: true, deviceId: "dev-a" },
+    { v: 2, pinned: false, pinnedAt: 30, title: "T", titleSrc: "auto", titleAt: 0, lastUsedBy: "dev-a", updatedAt: 40, needsPush: true, commutes: true }),
+  mergeCase("unknown fields and v3 kept from the newer side", v2({ updatedAt: 10 }), v2({ v: 3, updatedAt: 11, foo: { bar: [1, null] } }),
+    { v: 3, foo: { bar: [1, null] }, needsPush: false, commutes: true }),
+  mergeCase("same everything: nothing to push", v2({}), v2({}), { needsPush: false, commutes: true }),
+];
+const rnd = ((a) => () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; })(7);
+const oneOf = (xs) => xs[Math.floor(rnd() * xs.length)];
+const side = () => {
+  const title = oneOf([null, "x", "y", "é", "\u{1F600}"]);
+  const r = v2({ v: oneOf([1, 2, 2, 3]), updatedAt: 100 + Math.floor(rnd() * 6), lastUsedAt: 100 + Math.floor(rnd() * 4),
+    lastUsedBy: oneOf(["dev-a", "dev-b"]), sourceApp: oneOf([null, "A", "B"]), pinned: rnd() < 0.5, pinnedAt: Math.floor(rnd() * 4),
+    title, titleAt: title == null ? 0 : Math.floor(rnd() * 3), titleSrc: title == null ? null : oneOf(["auto", "user"]) });
+  if (rnd() < 0.3) r.foo = oneOf([1, 2, "z", { k: true }]);
+  if (rnd() < 0.15) Object.assign(r, { deleted: true, text: null, title: null, meta: null, contentHash: "deleted:" + r.id });
+  if (r.v === 1) for (const k of ["pinnedAt", "titleAt", "titleSrc", "lastUsedBy"]) delete r[k];
+  return r;
+};
+for (let i = 0; i < 200; i++) merges.push(mergeCase(`random ${i}`, side(), side()));
+// Commutativity holds except for unknown fields on a tie of updatedAt (they come whole from one side).
+for (const c of merges) if (!c.commutes && !(c.local.updatedAt === c.remote.updatedAt && ("foo" in c.local || "foo" in c.remote)))
+  throw new Error(`merge "${c.name}" doesn't commute`);
+save("merge.json", merges);
 console.log("vectors written");

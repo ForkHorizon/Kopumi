@@ -42,12 +42,13 @@ extension Store {
 
   /// `sync: false` = local-only (localOnly=1, never pushed); `maintain` purges those at once and
   /// synced ones after 90 days.
+  /// Stamped like any edit (Store.stamped): `max(next, updatedAt + 1)`.
   func tombstone(where cond: String, _ args: [Any?], now: Int64, sync: Bool = true) throws {
-    try run(
+    try stamped(
       """
       UPDATE clips SET deleted=1, text=NULL, title=NULL, meta=NULL, ocr=NULL,
-        contentHash='deleted:' || id, updatedAt=?, dirty=?, localOnly=? WHERE \(cond)
-      """, [now, sync, !sync] + args)
+        contentHash='deleted:' || id, updatedAt=max(?, updatedAt + 1), dirty=?, localOnly=? WHERE \(cond)
+      """, [sync, !sync] + args, now: now)
     try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
     try run("DELETE FROM embeddings WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
   }
