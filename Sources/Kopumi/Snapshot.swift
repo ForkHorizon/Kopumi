@@ -64,6 +64,7 @@ func snapshotPanel(to dir: String) throws {
   model.peek = true
   try render(panel(model), "\(dir)/panel-secret-peek-dark.png", .darkAqua)
   model.peek = false
+  try snapshotRemote(store, model, dir)
   // Full height for the image; in the app the window is smaller and the form scrolls.
   let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
   try render(settings, "\(dir)/settings-light.png", .aqua)
@@ -231,4 +232,21 @@ func snapshotLivePanel(to dir: String) throws {
 @MainActor
 private func panel(_ model: PanelModel) -> some View {
   PanelView(model: model).frame(width: 720, height: 400)
+}
+
+/// T11: a fresh clip from the phone carries its badge.
+@MainActor
+private func snapshotRemote(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  let used = store.hlc.lastSeen + 1  // above the samples (their HLC stamps are all near now)
+  _ = try store.applyRemote(
+    SyncRecord(
+      id: "01936c2e-0000-7000-8000-0000000000aa", createdAt: used, updatedAt: used,
+      lastUsedAt: used,
+      deviceId: "phone", kind: "text", text: "Meet at the north entrance, 7:30",
+      contentHash: "remote",
+      pinned: false, deleted: false, lastUsedBy: "phone"))
+  model.reset()
+  model.selection = 1
+  try render(panel(model), "\(dir)/panel-remote-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-remote-dark.png", .darkAqua)
 }

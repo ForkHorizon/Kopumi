@@ -50,12 +50,15 @@ final class Sync: ObservableObject {
   @Published private(set) var account: SyncAccount?
   @Published private(set) var status = "Off"
   let store: Store
-  var onApplied: ([SyncRecord]) -> Void = { _ in }
+  /// After a pull: the records that changed something here, and whether the pull was live (T11).
+  var onApplied: ([SyncRecord], _ live: Bool) -> Void = { _, _ in }
 
   private var running = false
   private var again = false
   private var socket: URLSessionWebSocketTask?
   private var lastPong = Date()
+  /// When the last WS `{"seq"}` hint came (ms); the next pull is live if it starts within 10 s.
+  private var hintAt: Int64 = 0
   private var generation = 0  // bumps on account change so old loops stop
   /// Unpaired or account full: nothing syncs until Sync Now, pairing again, or a restart.
   @Published private(set) var blocked: RetryPolicy.Block?
@@ -64,6 +67,8 @@ final class Sync: ObservableObject {
   private var attempt = 0
   /// Requests sent to the relay (checks count them).
   private(set) var requests = 0
+  /// Live runs (T11), applied or not (checks count them).
+  private(set) var liveRuns = 0
 
   enum Kick {
     /// Timer, socket reconnect: respects the block and the backoff.
@@ -111,9 +116,12 @@ final class Sync: ObservableObject {
   }
 
   /// Run a sync soon; coalesces bursts. Returns false when nothing will run (blocked, backing off).
+  /// `hint`: a live WS `{"seq"}` hint started it; only such a pull may replace the pasteboard (T11).
+  /// Wake, launch, the timer and local changes are catch-ups: history only.
   @discardableResult
-  func kick(_ kind: Kick = .auto) -> Bool {
+  func kick(_ kind: Kick = .auto, hint: Bool = false) -> Bool {
     guard account != nil else { return false }
+    if hint { hintAt = nowMs() }
     if kind == .user, blocked != nil {
       blocked = nil
       attempt = 0
@@ -137,15 +145,26 @@ final class Sync: ObservableObject {
     defer { running = false }
     repeat {
       again = false
+      // Taken (and cleared) as the pull starts: a later catch-up run is never live.
+      let hint = hintAt
+      hintAt = 0
+      let started = nowMs()
       do {
         let applied = try await pull(a)
+        // Live if a hint came just before the pull, or during it (the hinted record may be in this
+        // pull already; the next run then still runs, live, but finds nothing new).
+        let live = Self.isLive(hintAt: hint, pullAt: started) || hintAt >= started
+        if live { liveRuns += 1 }
         // before onApplied, so a fresh phone image can go on the pasteboard
         let fetched = await fetchImages(a)
         let pushed = try await push(a)
         status = "Synced \(Date().formatted(date: .omitted, time: .shortened))"
         (attempt, retryAt) = (0, nil)
         // a new picture also needs reading (OCR)
-        if !applied.isEmpty || fetched > 0 { onApplied(applied) }
+        if !applied.isEmpty || fetched > 0 {
+          if live { print("sync: live, pull → applied in \(nowMs() - started) ms") }
+          onApplied(applied, live)
+        }
         if pushed > 0 || !applied.isEmpty {
           print("sync: pulled \(applied.count), pushed \(pushed)")
         }
@@ -367,6 +386,11 @@ final class Sync: ObservableObject {
     return req
   }
 
+  /// A pull is live when a WS hint came less than 10 s before it started.
+  nonisolated static func isLive(hintAt: Int64, pullAt: Int64) -> Bool {
+    hintAt > 0 && pullAt - hintAt >= 0 && pullAt - hintAt < Freshness.liveMs
+  }
+
   func call<T: Decodable>(_ req: URLRequest) async throws -> T {
     let (data, resp) = try await URLSession.shared.data(for: req)
     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -411,11 +435,15 @@ final class Sync: ObservableObject {
           }
         }
         defer { pinger.cancel() }
+        // The relay sends `{"seq"}` once on connect: that one is a catch-up (wake, launch,
+        // reconnect), not a live copy (T11). Only later hints make a pull live.
+        var connected = false
         do {
           while gen == generation {
             if case .string(let s) = try await ws.receive(), s.contains("\"seq\"") {
               delay = 2
-              kick(.fresh)  // a live hint: the relay is reachable again
+              kick(.fresh, hint: connected)  // the relay is reachable again
+              connected = true
             }
           }
         } catch  where gen == generation {

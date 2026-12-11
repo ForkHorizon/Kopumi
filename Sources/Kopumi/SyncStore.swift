@@ -500,19 +500,42 @@ extension Store {
   }
 }
 
-/// The clip to put on the pasteboard after a pull: the newest text last copied on another device
-/// (`lastUsedBy`, T10) in the last 5 minutes and after `after` (this Mac's own last copy, or the
-/// last one we put there). Like Android's clipboardPick (plus images), so Cmd+V pastes what was just
-/// copied on the phone. `records` are the merged results of a pull: also a clip made on this Mac
-/// and copied again on the phone (QA #12), never one only pinned or retitled elsewhere. Images that
-/// only appeared (screenshots, downloads: `appearedSources`) aren't copies and stay in history.
-func remotePick(_ records: [SyncRecord], me: String, after: Int64, now: Int64) -> SyncRecord? {
-  records.filter {
-    !$0.deleted && ($0.lastUsedBy ?? $0.deviceId) != me
-      && ($0.text != nil || $0.kind == "image") && $0.kind != "files"
-      && !($0.kind == "image" && appearedSources.contains($0.sourceApp ?? ""))
-      && $0.lastUsedAt > after && $0.lastUsedAt > now - 5 * 60_000
-  }.max { $0.lastUsedAt < $1.lastUsedAt }
+extension Store {
+  /// T11: a Universal Clipboard copy of a clip used in the last 2 min (`since`), e.g. one Kopumi just
+  /// synced: never restamped or pushed, only labelled on this Mac (kv `via:<hash>`, never synced, for
+  /// T12). True if there was one.
+  func labelUniversalClipboard(contentHash: String, since: Int64) throws -> Bool {
+    var found = false
+    try run(
+      // never a secret: the key would keep a hash of it after the row is gone
+      "SELECT 1 FROM clips WHERE contentHash=? AND deleted=0 AND sensitive=0 AND lastUsedAt>? LIMIT 1",
+      [contentHash, since]
+    ) { _ in found = true }
+    if found { try setKV("via:" + contentHash, "universal-clipboard") }
+    return found
+  }
+}
+
+/// T11: may this pulled record replace the pasteboard? A copy last used on another device (`lastUsedBy`,
+/// T10: never one only pinned or retitled elsewhere, but also a clip made here and copied again on the
+/// phone, QA #12), after `after` (this Mac's own last copy, or the last one we put there), between 10 min
+/// ahead and 2 min ago, pulled `live` (a WS hint, not a wake or periodic catch-up). Text or a copied
+/// image; never files, nor images that only appeared (screenshots, downloads: `appearedSources`, H9).
+func shouldApply(_ r: SyncRecord, me: String, after: Int64, now: Int64, live: Bool) -> Bool {
+  let age = now - r.lastUsedAt
+  return live && !r.deleted && (r.lastUsedBy ?? r.deviceId) != me
+    && (r.text != nil || r.kind == "image") && r.kind != "files"
+    && !(r.kind == "image" && appearedSources.contains(r.sourceApp ?? ""))
+    && r.lastUsedAt > after && age >= -Freshness.futureMs && age <= Freshness.freshMs
+}
+
+/// The clip to put on the pasteboard after a pull: the newest one `shouldApply` takes. `records` are the
+/// merged results of a pull (not the store's newest rows). Like Android's clipboardPick.
+func remotePick(_ records: [SyncRecord], me: String, after: Int64, now: Int64, live: Bool)
+  -> SyncRecord?
+{
+  records.filter { shouldApply($0, me: me, after: after, now: now, live: live) }
+    .max { $0.lastUsedAt < $1.lastUsedAt }
 }
 
 /// Image sources that mean "appeared on the device", not "copied" (same set as Android's SyncCore.kt).

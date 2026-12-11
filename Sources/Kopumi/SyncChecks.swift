@@ -63,6 +63,10 @@ func checkSync() throws {
   try checkPinVsTouch()
   try checkAutoTitle()
   checkRemotePick()
+  checkPayloads()
+  checkFreshPick()
+  try checkFreshnessVectors()
+  checkEchoRing()
   checkRetryPolicy()
 }
 
@@ -99,6 +103,9 @@ private func checkRemotePick() {
       text: "t", contentHash: id, pinned: false, deleted: false, lastUsedBy: by ?? dev)
   }
   let now: Int64 = 1_000_000_000
+  func pick(_ rs: [SyncRecord], after: Int64 = 0) -> SyncRecord? {
+    remotePick(rs, me: "mac", after: after, now: now, live: true)
+  }
   var gone = rec("gone", "phone", now)
   gone.deleted = true
   let rs = [
@@ -109,38 +116,50 @@ private func checkRemotePick() {
   ]
   let phone = Array(rs[0...2])
   precondition(
-    remotePick(rs.filter { $0.id != "mine" }, me: "mac", after: 0, now: now)?.id == "img",
+    pick(rs.filter { $0.id != "mine" })?.id
+      == "img",
     "newest phone clip, images too")
   precondition(
-    remotePick(phone, me: "mac", after: now - 2_000, now: now)?.id == "b", "after our copy")
+    pick(phone, after: now - 2_000)?.id == "b",
+    "after our copy")
   precondition(
-    remotePick(phone, me: "mac", after: now - 500, now: now) == nil, "Mac copied later: keep it")
+    pick(phone, after: now - 500) == nil,
+    "Mac copied later: keep it")
   // QA #12: our own clip copied again on the phone comes back newer: it goes on the pasteboard.
   precondition(
-    remotePick([rec("mine", "mac", now, by: "phone")], me: "mac", after: now - 5_000, now: now)?.id
+    pick([rec("mine", "mac", now, by: "phone")], after: now - 5_000)?
+      .id
       == "mine", "re-copied elsewhere")
   // T10: a fresh record whose last use was here (only pinned on the phone) never echoes back.
   precondition(
-    remotePick([rec("mine", "mac", now)], me: "mac", after: now - 5_000, now: now) == nil,
+    pick([rec("mine", "mac", now)], after: now - 5_000)
+      == nil,
     "last used here")
   precondition(
-    remotePick([rec("a", "phone", now, by: "mac")], me: "mac", after: 0, now: now) == nil,
+    pick([rec("a", "phone", now, by: "mac")]) == nil,
     "phone's clip, last used here")
   // QA #17: a saved (downloaded) image isn't a copy.
   var saved = rec("dl", "phone", now, kind: "image")
   saved.sourceApp = "Saved image"
   precondition(
-    remotePick([saved], me: "mac", after: 0, now: now) == nil, "saved images stay in history")
+    pick([saved]) == nil,
+    "saved images stay in history")
   // T00 H9: phone screenshots and Mac screenshot files only appeared: history only.
   for src in ["Screenshot", "com.apple.screenshot.launcher"] {
     saved.sourceApp = src
     precondition(
-      remotePick([saved], me: "mac", after: 0, now: now) == nil, "\(src) stays in history")
+      pick([saved]) == nil,
+      "\(src) stays in history")
   }
   saved.sourceApp = "com.apple.Preview"
   precondition(
-    remotePick([saved], me: "mac", after: 0, now: now)?.id == "dl",
+    pick([saved])?.id == "dl",
     "a copied image goes on the pasteboard")
+  precondition(pick([rs[0]]) == nil, "too old")
+}
+
+/// Readable relay errors, and what a picture or file sends.
+private func checkPayloads() {
   precondition(
     Sync.relayError(413).contains("full") && Sync.relayError(410).contains("unpaired"),
     "readable errors")
@@ -161,7 +180,6 @@ private func checkRemotePick() {
   precondition(
     pictureData([("public.file-url", Data([1])), ("public.png", png)]) == png,
     "preview skips the file URL")
-  precondition(remotePick([rs[0]], me: "mac", after: 0, now: now) == nil, "too old")
 }
 
 @MainActor
@@ -417,14 +435,12 @@ func checkSyncRelay(_ relay: URL) async throws {
   defer { try? FileManager.default.removeItem(atPath: dir) }
   let a = Sync(store: try Store(path: dir + "/a.sqlite", deviceId: "dev-a"), account: account)
   let b = Sync(store: try Store(path: dir + "/b.sqlite", deviceId: "dev-b"), account: account)
-
   let id = try a.store.upsert(clip("over the relay"))
   await a.syncNow()
   await b.syncNow()
   precondition(a.status.hasPrefix("Synced"), "A: \(a.status)")
   let ok149 = try b.store.recent(limit: 9).map(\.id) == [id]
   precondition(ok149, "B got the clip: \(b.status)")
-
   // An image travels with its picture (uploaded by A, downloaded by B).
   let rep = NSBitmapImageRep(
     bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
@@ -467,6 +483,8 @@ func checkSyncRelay(_ relay: URL) async throws {
   // Everything B had is gone on A too; only the clip that never left A (too big) stays.
   let ok154 = try a.store.recent(limit: 9).map(\.id) == [huge]
   precondition(ok154, "A saw the delete")
+
+  try await checkLiveRelay(a, b)
 
   var req = URLRequest(url: account.base)
   req.httpMethod = "DELETE"

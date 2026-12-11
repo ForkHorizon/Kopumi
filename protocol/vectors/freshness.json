@@ -1,0 +1,756 @@
+{
+  "constants": {
+    "freshMs": 120000,
+    "futureMs": 600000,
+    "liveMs": 10000,
+    "echoMs": 10000,
+    "echoRing": 8
+  },
+  "pick": [
+    {
+      "name": "a live copy from the phone, 1 s old",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": "01936c2e-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "the same copy pulled by a catch-up (not live)",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": false,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "exactly 2 min old still applies",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9880000,
+          "updatedAt": 9880000,
+          "lastUsedAt": 9880000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": "01936c2e-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "2 min and 1 ms old: history only",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9879999,
+          "updatedAt": 9879999,
+          "lastUsedAt": 9879999,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "stamped 10 min ahead (the skew cap) still applies",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10600000,
+          "updatedAt": 10600000,
+          "lastUsedAt": 10600000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": "01936c2e-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "stamped further ahead is never fresh",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10600001,
+          "updatedAt": 10600001,
+          "lastUsedAt": 10600001,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "last used on this device: an echo of our own use",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-mac"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "made here, copied again on the phone (QA #12)",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-mac",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": "01936c2e-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "not after our own last copy",
+      "me": "dev-mac",
+      "after": 9999000,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "after our own last copy",
+      "me": "dev-mac",
+      "after": 9998999,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": "01936c2e-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "deleted",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": null,
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": true,
+          "contentHash": "deleted:01936c2e-0000-7000-8000-000000000001",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "a phone screenshot only appeared (H9)",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "image",
+          "sourceApp": "Screenshot",
+          "text": null,
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "image:2dabd364013897cccceb7b1526cffb689610f8202cff6b4a8c387525982ad437",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "a saved image only appeared (H9)",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "image",
+          "sourceApp": "Saved image",
+          "text": null,
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "image:2dabd364013897cccceb7b1526cffb689610f8202cff6b4a8c387525982ad437",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": null
+    },
+    {
+      "name": "a copied image",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "image",
+          "sourceApp": "com.example.gallery",
+          "text": null,
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "image:2dabd364013897cccceb7b1526cffb689610f8202cff6b4a8c387525982ad437",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": "01936c2e-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "the newest qualifying one wins",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9970000,
+          "updatedAt": 9970000,
+          "lastUsedAt": 9970000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        },
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000002",
+          "createdAt": 9998000,
+          "updatedAt": 9998000,
+          "lastUsedAt": 9998000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 2",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:dca08635b13148fc44c955ff85d1c5c7091c774ed23581725fdcb5ce8be5348f",
+          "lastUsedBy": "dev-phone"
+        },
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000003",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 3",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:bd16a699affc45e6ab6fb5bd547424c7b09a19b1050697659ac6dbe3e8c57203",
+          "lastUsedBy": "dev-mac"
+        },
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000004",
+          "createdAt": 9999500,
+          "updatedAt": 9999500,
+          "lastUsedAt": 9999500,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": null,
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": true,
+          "contentHash": "deleted:01936c2e-0000-7000-8000-000000000004",
+          "lastUsedBy": "dev-phone"
+        }
+      ],
+      "expect": "01936c2e-0000-7000-8000-000000000002"
+    },
+    {
+      "name": "nothing qualifies",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9700000,
+          "updatedAt": 9700000,
+          "lastUsedAt": 9700000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone"
+        },
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000002",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 2",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:dca08635b13148fc44c955ff85d1c5c7091c774ed23581725fdcb5ce8be5348f",
+          "lastUsedBy": "dev-mac"
+        }
+      ],
+      "expect": null
+    }
+  ],
+  "echo": [
+    {
+      "name": "our write read back is skipped; a real copy of other text 1 s later is not",
+      "steps": [
+        {
+          "op": "write",
+          "key": "text:970daf5db95862b05cb675a2d006b3e5f9dc44523a4ebc7017a96c36a78b3b74",
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "at": 1000
+        },
+        {
+          "op": "probe",
+          "key": "text:970daf5db95862b05cb675a2d006b3e5f9dc44523a4ebc7017a96c36a78b3b74",
+          "id": null,
+          "now": 1500,
+          "expect": true
+        },
+        {
+          "op": "probe",
+          "key": "text:433692e852eaa72ae3fb69897577cc4bd895f5ac63613adb92802f4990600939",
+          "id": null,
+          "now": 2000,
+          "expect": false
+        }
+      ]
+    },
+    {
+      "name": "only within 10 s",
+      "steps": [
+        {
+          "op": "write",
+          "key": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "at": 1000
+        },
+        {
+          "op": "probe",
+          "key": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "id": null,
+          "now": 10999,
+          "expect": true
+        },
+        {
+          "op": "probe",
+          "key": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "id": null,
+          "now": 11000,
+          "expect": false
+        }
+      ]
+    },
+    {
+      "name": "a clock that went back a little still matches",
+      "steps": [
+        {
+          "op": "write",
+          "key": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "at": 5000
+        },
+        {
+          "op": "probe",
+          "key": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "id": null,
+          "now": 4000,
+          "expect": true
+        }
+      ]
+    },
+    {
+      "name": "the marker's record id matches without the content",
+      "steps": [
+        {
+          "op": "write",
+          "key": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "id": "01936c2e-0000-7000-8000-000000000007",
+          "at": 1000
+        },
+        {
+          "op": "probe",
+          "key": null,
+          "id": "01936c2e-0000-7000-8000-000000000007",
+          "now": 2000,
+          "expect": true
+        },
+        {
+          "op": "probe",
+          "key": null,
+          "id": "01936c2e-0000-7000-8000-000000000008",
+          "now": 2000,
+          "expect": false
+        }
+      ]
+    },
+    {
+      "name": "a picture URI (Android)",
+      "steps": [
+        {
+          "op": "write",
+          "key": "u:content://com.daliys.kopumi.files/images/a.png",
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "at": 1000
+        },
+        {
+          "op": "probe",
+          "key": "u:content://com.daliys.kopumi.files/images/a.png",
+          "id": null,
+          "now": 1200,
+          "expect": true
+        },
+        {
+          "op": "probe",
+          "key": "u:content://media/external/images/1",
+          "id": null,
+          "now": 1200,
+          "expect": false
+        }
+      ]
+    },
+    {
+      "name": "the ring keeps the last 8 writes",
+      "steps": [
+        {
+          "op": "write",
+          "key": "text:762036e1ef0cea7232acd90a28bde9177f7a48a74143f27ad78cadd89bffc467",
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "at": 1000
+        },
+        {
+          "op": "write",
+          "key": "text:60c5590f72eef292f9545afc28bf63ca91d2016a0a288f90f9a32f89d3fffcaf",
+          "id": "01936c2e-0000-7000-8000-000000000002",
+          "at": 1001
+        },
+        {
+          "op": "write",
+          "key": "text:06f8faea3b5f697691b6d063a07ba4ffaf1ece9a1d473c588565231cdc8e59cc",
+          "id": "01936c2e-0000-7000-8000-000000000003",
+          "at": 1002
+        },
+        {
+          "op": "write",
+          "key": "text:55eae50b75e2b2990f2c18be84ca079727a85f61b839c3359249801fe1ab9e9c",
+          "id": "01936c2e-0000-7000-8000-000000000004",
+          "at": 1003
+        },
+        {
+          "op": "write",
+          "key": "text:879cc67a846b570c4241f1880f79e6ed1646abd9eca44882782cb6c8c568ab53",
+          "id": "01936c2e-0000-7000-8000-000000000005",
+          "at": 1004
+        },
+        {
+          "op": "write",
+          "key": "text:bb349f269976d971294e3cdd5847b128917eb85d2834cc5320a5142f8cc579b8",
+          "id": "01936c2e-0000-7000-8000-000000000006",
+          "at": 1005
+        },
+        {
+          "op": "write",
+          "key": "text:d5bc18f5978282108f1624cfa41f49fc760594ac57056432c1aa28df5f51b686",
+          "id": "01936c2e-0000-7000-8000-000000000007",
+          "at": 1006
+        },
+        {
+          "op": "write",
+          "key": "text:c43a2fc9c607e392cb2b3004f46c98121b6eb35a54bd7a98ee09f38950e4ed44",
+          "id": "01936c2e-0000-7000-8000-000000000008",
+          "at": 1007
+        },
+        {
+          "op": "write",
+          "key": "text:cbac233b61bb6210bf71c1df4d9b0e469a280889507b7fb4e97dedc7ce3c3a01",
+          "id": "01936c2e-0000-7000-8000-000000000009",
+          "at": 1008
+        },
+        {
+          "op": "probe",
+          "key": "text:762036e1ef0cea7232acd90a28bde9177f7a48a74143f27ad78cadd89bffc467",
+          "id": null,
+          "now": 2000,
+          "expect": false
+        },
+        {
+          "op": "probe",
+          "key": "text:60c5590f72eef292f9545afc28bf63ca91d2016a0a288f90f9a32f89d3fffcaf",
+          "id": null,
+          "now": 2000,
+          "expect": true
+        },
+        {
+          "op": "probe",
+          "key": "text:cbac233b61bb6210bf71c1df4d9b0e469a280889507b7fb4e97dedc7ce3c3a01",
+          "id": null,
+          "now": 2000,
+          "expect": true
+        },
+        {
+          "op": "probe",
+          "key": null,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "now": 2000,
+          "expect": false
+        }
+      ]
+    },
+    {
+      "name": "nothing to match",
+      "steps": [
+        {
+          "op": "write",
+          "key": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "at": 1000
+        },
+        {
+          "op": "probe",
+          "key": null,
+          "id": null,
+          "now": 1000,
+          "expect": false
+        }
+      ]
+    }
+  ]
+}

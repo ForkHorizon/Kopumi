@@ -243,6 +243,8 @@ final class Watcher {
       now: now)
     hint = nil  // used up: a later copy from the menu or a script must not inherit it
     // Any copy here (stored or not), so a phone clip arriving later never replaces it.
+    // ponytail: our own write rewritten by another app (an echo, T11) counts too: it only makes a
+    // phone copy older than the echo stay in history.
     if pb.changeCount != Paster.lastWrite { lastChangeMs = nowMs() }
     // Catches a switch to Ask/Deny at the copy, not minutes later (reads only accessBehavior).
     if access.state == .ok { access.refresh() }
@@ -381,7 +383,8 @@ final class Watcher {
       else { return }
       pb.clearContents()
       pb.setString(text, forType: .string)
-      Paster.lastWrite = pb.changeCount
+      pb.setString(Paster.bundleId, forType: Paster.sourceType)
+      Paster.remember(pb, id: nil)
       Paster.lastUseMs = nowMs()
       self.lastCount = pb.changeCount
       self.onChange()
@@ -428,10 +431,20 @@ final class Watcher {
     // nil (not the empty list a cleared pasteboard gives) = the read itself failed.
     guard let types = pb.types else { return .failed }
     guard skipTypes.isDisjoint(with: types) else { return .skipped(.concealed) }
+    let now = nowMs()
+    // A remote clip Kopumi applied, rewritten by another process: still ours (T11).
+    if types.contains(Paster.remoteType), let rid = pb.string(forType: Paster.remoteType),
+      Paster.recentWrites.isEcho(hash: nil, id: rid, now: now)
+    {
+      return .skipped(.ownWrite)
+    }
+    // Universal Clipboard (an iPhone or another Mac): labelled, so it can be told apart (T12).
+    let via = types.contains(universalClipboardType) ? "universal-clipboard" : nil
+    let echoes = Paster.recentWrites.hashes(now: now)
     func snap(_ p: PasteSnapshot.Payload) -> PasteSnapshot {
       PasteSnapshot(
         changeCount: pb.changeCount, sourceApp: sourceApp,
-        payload: p)
+        payload: p, via: via, echoes: echoes)
     }
     if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
       as? [URL],
@@ -477,9 +490,18 @@ final class Watcher {
     return readTypes.isDisjoint(with: types) ? .skipped(.unsupported) : .failed
   }
 
+  static let universalClipboardType = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
+
   /// The heavy half of a capture: hashing, secret regexes, classification, file contents.
-  /// No pasteboard, no main actor: runs on the Capturer.
+  /// No pasteboard, no main actor: runs on the Capturer. Nil also for Kopumi's own write coming back
+  /// (its hash in the echo ring, T11): no upsert, no restamp, no push.
   nonisolated static func build(_ s: PasteSnapshot) -> NewClip? {
+    guard var clip = buildClip(s), !s.echoes.contains(clip.contentHash) else { return nil }
+    if let via = s.via { clip.meta["via"] = via }
+    return clip
+  }
+
+  nonisolated private static func buildClip(_ s: PasteSnapshot) -> NewClip? {
     let sourceApp = s.sourceApp
     switch s.payload {
     case .files(let urls, let single):
@@ -556,4 +578,8 @@ struct PasteSnapshot: Sendable {
   var changeCount: Int
   var sourceApp: String?
   var payload: Payload
+  /// "universal-clipboard" for a Universal Clipboard item.
+  var via: String? = nil
+  /// Hashes Kopumi itself wrote in the last 10 s, at the time of the read (T11).
+  var echoes: Set<String> = []
 }

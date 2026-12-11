@@ -9,6 +9,32 @@ enum Paster {
   static var lastWrite = -1
   /// When the user last put something on the pasteboard through Kopumi (paste from history, ⌘C⌘C).
   static var lastUseMs: Int64 = 0
+  /// Kopumi's last pasteboard writes (T11): one rewritten by another process (new changeCount, same
+  /// content) is still recognised as ours and never captured, restamped or pushed again.
+  static var recentWrites = EchoRing()
+
+  /// nspasteboard.org: who wrote the pasteboard. Never `com.apple.is-remote-clipboard` (that's Apple's).
+  static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
+  /// A remote clip Kopumi applied; its value is the record id.
+  static let remoteType = NSPasteboard.PasteboardType("com.kopumi.remote")
+  static let bundleId = "com.daliys.kopumi"
+
+  /// Call right after every Kopumi write to `pb`: the changeCount fast path plus the echo ring, keyed by
+  /// the content hash a capture of it would get (text first, then PNG, then TIFF, like `Watcher.read`).
+  static func remember(_ pb: NSPasteboard, id: String?, now: Int64 = nowMs()) {
+    lastWrite = pb.changeCount
+    var hash: String?
+    if let t = pb.string(forType: .string), !t.isEmpty {
+      hash = Watcher.hash("text", Data(t.utf8))
+    } else if let img = [NSPasteboard.PasteboardType.png, .tiff].lazy.compactMap({
+      pb.data(forType: $0)
+    })
+    .first(where: { !$0.isEmpty }), img.count < Watcher.maxBlobBytes  // bigger: never captured
+    {
+      hash = Watcher.hash("image", img)  // ponytail: hashes up to 20 MB on main, ~10 ms
+    }
+    recentWrites.add(hash: hash, id: id, at: now)
+  }
 
   /// `target` = bundle id of the app receiving the paste; drives context-aware formatting.
   static func paste(_ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false) {
@@ -26,9 +52,10 @@ enum Paster {
         if clip.kind == .image { addTIFF(item, blobs) }
       }
       if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
+      item.setString(bundleId, forType: sourceType)
       pb.writeObjects([item])
     }
-    lastWrite = pb.changeCount
+    remember(pb, id: clip.id)
     lastUseMs = nowMs()
     // the menu-bar paste has no target: the frontmost app is where ⌘V would land
     let app = target ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -47,6 +74,46 @@ enum Paster {
   /// A synthetic ⌘V lands nowhere useful in a VM / remote desktop: there we only fill the clipboard.
   nonisolated static func shouldPostPaste(target: String?, passthrough: (String?) -> Bool) -> Bool {
     !passthrough(target)
+  }
+}
+
+/// T11 constants, the same in Kotlin and in protocol/vectors/freshness.json (checked there).
+enum Freshness {
+  /// A remote copy older than this never takes over the pasteboard.
+  static let freshMs: Int64 = 2 * 60_000
+  /// Nor one stamped further ahead than the clock-skew cap (T10).
+  static let futureMs: Int64 = Hlc.maxAhead
+  /// A pull is live when a WS hint started it less than this before.
+  static let liveMs: Int64 = 10_000
+  /// Our own pasteboard write coming back within this is skipped.
+  static let echoMs: Int64 = 10_000
+  static let echoRing = 8
+}
+
+/// The last few Kopumi pasteboard writes (T11; same rules as Kotlin's echoAdd/isEcho and
+/// protocol/vectors/freshness.json). A hash or record id written less than 10 s ago is our own echo.
+struct EchoRing: Equatable {
+  struct Entry: Equatable {
+    var hash: String?
+    var id: String?
+    var at: Int64
+  }
+  private(set) var entries: [Entry] = []
+
+  mutating func add(hash: String?, id: String?, at: Int64) {
+    entries = Array((entries + [Entry(hash: hash, id: id, at: at)]).suffix(Freshness.echoRing))
+  }
+
+  func isEcho(hash: String?, id: String?, now: Int64) -> Bool {
+    entries.contains {
+      ((hash != nil && $0.hash == hash) || (id != nil && $0.id == id))
+        && abs(now - $0.at) < Freshness.echoMs
+    }
+  }
+
+  /// The hashes still inside the window, handed to the off-main build with a snapshot.
+  func hashes(now: Int64) -> Set<String> {
+    Set(entries.filter { abs(now - $0.at) < Freshness.echoMs }.compactMap(\.hash))
   }
 }
 
