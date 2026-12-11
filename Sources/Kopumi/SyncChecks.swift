@@ -509,7 +509,7 @@ func checkSyncRelay(_ relay: URL) async throws {
     got.count == 1 && got[0].data == png && got[0].uti == "public.png",
     "B got the picture: \(b.status)")
 
-  try await checkPurgedStaysDeleted(a, b, account)
+  try await checkRelayHousekeeping(a, b, account)
 
   // QA #2: a clip too big for the relay stays on A; later clips still sync.
   let huge = try a.store.upsert(clip(String(repeating: "log line ", count: 60_000)))

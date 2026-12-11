@@ -164,6 +164,7 @@ struct SettingsView: View {
         Picker("Keep history", selection: $maxItems) {
           ForEach([100, 500, 1000, 5000], id: \.self) { Text("\($0) clips") }
         }
+        HistoryLimitRows()
         holdRows
         if let hook = HookMonitor.shared { HookRow(hook: hook) }
         ForEach(lines(passthroughApps), id: \.self) { id in

@@ -14,6 +14,7 @@ func checkMaintenance() throws {
   try checkBudget(dir + "/budget.sqlite")
   try checkCompactShrinks(dir + "/compact.sqlite")
   try checkRepair(dir)
+  try checkSizeLimit(dir)
   print("maintenance checks passed")
 }
 
@@ -247,4 +248,77 @@ func checkPurgedStaysDeleted(_ a: Sync, _ b: Sync, _ account: SyncAccount) async
   await b.syncNow()
   let stillGone = try !b.store.recent(limit: 50).map(\.id).contains(gone)
   precondition(stillGone && b.status.hasPrefix("Synced"), "stays deleted after a full re-pull")
+}
+
+/// The history size limit: each "when over" choice removes the right clips, never pinned ones,
+/// and only locally; archive writes the text and the picture out first.
+@MainActor
+private func checkSizeLimit(_ dir: String) throws {
+  let png = Data(repeating: 7, count: 6000)
+  func fresh(_ mode: OnFull) throws -> (Store, image: String, oldText: String, URL) {
+    let s = try Store(path: dir + "/size-\(mode.rawValue).sqlite", deviceId: "mac")
+    let old = try s.upsert(textClip("oldest text " + String(repeating: "x", count: 900)), now: 1)
+    let img = try s.upsert(
+      NewClip(
+        kind: .image, text: nil, contentHash: "image:big",
+        blobs: [("public.png", png)]), now: 2)
+    for i in 3..<8 {
+      try s.upsert(textClip("text \(i) " + String(repeating: "y", count: 900)), now: Int64(i))
+    }
+    try s.markSynced(try s.pendingSync(limit: 100))
+    return (s, img, old, URL(fileURLWithPath: dir + "/archive-\(mode.rawValue)"))
+  }
+  for mode in OnFull.allCases {
+    let (s, img, old, out) = try fresh(mode)
+    let total = try s.historyBytes()
+    expect(try s.enforceSize(maxBytes: 0, onFull: mode, archiveDir: out) == 0, "0 = no limit")
+    expect(try s.enforceSize(maxBytes: total, onFull: mode, archiveDir: out) == 0, "fits: no-op")
+    // remove: the oldest is pinned, so the next one (the picture) goes; media: the picture goes
+    // before the older text; archive: the oldest text goes.
+    if mode == .remove { try s.setPinned(id: old, true, now: 10) }
+    try s.markSynced(try s.pendingSync(limit: 100))
+    expect(
+      try s.enforceSize(maxBytes: total - 1, onFull: mode, archiveDir: out) == 1, "\(mode): one")
+    let ids = try s.recent(limit: 50).map(\.id)
+    let gone = mode == .archive ? old : img
+    expect(!ids.contains(gone) && ids.count == 6, "\(mode): the right clip went")
+    expect(try s.pendingSync(limit: 100).isEmpty, "\(mode): the removal stays local")
+    expect(try s.historyBytes() <= total - 1, "\(mode): fits now")
+    if mode == .archive {
+      let files = try FileManager.default.contentsOfDirectory(atPath: out.path)
+      let jsonl = files.first { $0.hasSuffix(".jsonl") }.map { out.appending(path: $0) }
+      let text = jsonl.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+      expect(text.contains(old) && text.contains("oldest text"), "archive has the text")
+    }
+  }
+  // Archive writes pictures and files out too (and never secrets).
+  let s = try Store(path: dir + "/size-pics.sqlite", deviceId: "mac")
+  let img = try s.upsert(
+    NewClip(kind: .image, text: nil, contentHash: "image:pic", blobs: [("public.png", png)]), now: 1
+  )
+  let secret = try s.upsert(textClip("hunter2 secret", secret: true), now: 2)
+  let out = URL(fileURLWithPath: dir + "/archive-pics")
+  try s.archive([img, secret], to: out)
+  let pic = FileManager.default.contents(atPath: out.appending(path: img + ".png").path)
+  let all = try FileManager.default.contentsOfDirectory(atPath: out.path)
+    .compactMap { try? String(contentsOf: out.appending(path: $0), encoding: .utf8) }.joined()
+  expect(pic == png && !all.contains("hunter2"), "picture archived, secret not")
+}
+
+/// Purged tombstones stay deleted; the account's relay limits round-trip.
+func checkRelayHousekeeping(_ a: Sync, _ b: Sync, _ account: SyncAccount) async throws {
+  try await checkPurgedStaysDeleted(a, b, account)
+  try await checkRelayLimits(a)
+}
+
+/// The relay keeps the account's chosen budget and mode, capped at its own (T: storage limits).
+func checkRelayLimits(_ a: Sync) async throws {
+  let set = try await a.relayLimits(
+    set: RelayLimits(maxBytes: 1 << 20, onFull: "dropOldest"))
+  let back = try await a.relayLimits()
+  precondition(
+    set == back && back.maxBytes == 1 << 20 && back.onFull == "dropOldest" && back.used > 0,
+    "relay limits round trip: \(back)")
+  let reset = try await a.relayLimits(set: RelayLimits())
+  precondition(reset.maxBytes == reset.cap && reset.onFull == "reject", "relay limits reset")
 }

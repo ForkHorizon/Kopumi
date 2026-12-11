@@ -101,6 +101,7 @@ struct SyncSection: View {
           }
         }
       }
+      RelayLimitRows(sync: sync)
       HStack {
         Button("Sync Now") { sync.kick(.user) }  // also clears "unpaired" / "account full"
         Button("Turn Off on This Mac") { sync.use(nil) }
