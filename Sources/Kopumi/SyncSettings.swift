@@ -38,6 +38,7 @@ struct SyncSection: View {
   @ObservedObject var sync: Sync
   @AppStorage("syncRelay") private var relay = "https://kopumi.forkhorizon.com"
   @StateObject private var form = SyncForm()
+  @AppStorage(Prefs.remoteReplacesKey) private var remoteReplaces = true
 
   var body: some View {
     Section("Sync") {
@@ -113,6 +114,13 @@ struct SyncSection: View {
           }
         }
       }
+      Picker("When a clip arrives from another device", selection: $remoteReplaces) {
+        Text("Replace clipboard").tag(true)
+        Text("Only show in Kopumi").tag(false)
+      }
+      note(
+        "Only a copy made in the last 2 minutes that arrives live replaces the clipboard. Anything "
+          + "older, or caught up after sleep, waits in Kopumi's list.")
       if let skew = form.skew { note(skew) }
       RelayLimitRows(sync: sync)
       HStack {

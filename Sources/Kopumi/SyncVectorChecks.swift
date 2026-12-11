@@ -47,11 +47,12 @@ private struct SyncVector: Decodable {
     var expectIds, ids, expectApplied: [String]?
     var expectJson: [String: [String: AnyJSON]]?
     var pickAfter: Int64?
+    var live: Bool?
     /// Present: check the pick; `.null` = nothing picked.
     var expectPick: JSONValue?
     private enum CodingKeys: String, CodingKey {
       case op, on, id, text, image, data, from, to, now, record, expectChanged, pinned, maxItems
-      case expectIds, ids, expectApplied, expectJson, pickAfter, expectPick
+      case expectIds, ids, expectApplied, expectJson, pickAfter, expectPick, live
     }
     init(from d: Decoder) throws {
       let c = try d.container(keyedBy: CodingKeys.self)
@@ -70,6 +71,7 @@ private struct SyncVector: Decodable {
       expectApplied = try c.decodeIfPresent([String].self, forKey: .expectApplied)
       expectJson = try c.decodeIfPresent([String: [String: AnyJSON]].self, forKey: .expectJson)
       pickAfter = try c.decodeIfPresent(Int64.self, forKey: .pickAfter)
+      live = try c.decodeIfPresent(Bool.self, forKey: .live)
       // decodeIfPresent turns an explicit null into nil: tell it apart from a missing key.
       if c.contains(.expectPick) {
         expectPick =
@@ -181,7 +183,8 @@ private func runSyncStep(_ s: SyncVector.Step, stores: [String: Store], default 
     try from.markSynced(batch)
     if let want = s.expectApplied, applied != want { return "applied \(applied)" }
     if let want = s.expectPick {
-      let got = remotePick(merged, me: to.deviceId, after: s.pickAfter ?? 0, now: now)
+      let got = remotePick(
+        merged, me: to.deviceId, after: s.pickAfter ?? 0, now: now, live: s.live ?? true)
       if (got.map { JSONValue.str($0.id) } ?? .null) != want { return "picked \(got?.id ?? "nil")" }
     }
   default: return "unknown op"

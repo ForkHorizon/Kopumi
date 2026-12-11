@@ -837,6 +837,84 @@
     }
   },
   {
+    "name": "only a live phone copy under 2 min replaces the Mac clipboard; catch-up and late ones stay in history (T11)",
+    "devices": [
+      "dev-mac",
+      "dev-phone"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "live copy",
+        "now": 1000000,
+        "on": "dev-phone"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-phone",
+        "to": "dev-mac",
+        "now": 1000500,
+        "live": true,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectPick": "01936c2e-0000-7000-8000-000000000001"
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "caught up after wake",
+        "now": 2000000,
+        "on": "dev-phone"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-phone",
+        "to": "dev-mac",
+        "now": 2000500,
+        "live": false,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "expectPick": null
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000003",
+        "text": "late",
+        "now": 3000000,
+        "on": "dev-phone"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-phone",
+        "to": "dev-mac",
+        "now": 3120001,
+        "live": true,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000003"
+        ],
+        "expectPick": null
+      }
+    ],
+    "expect": {
+      "dev-mac": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000003",
+          "01936c2e-0000-7000-8000-000000000002",
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000002": {
+            "lastUsedBy": "dev-phone"
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
     "name": "pinned survives prune",
     "devices": [
       "dev-a"

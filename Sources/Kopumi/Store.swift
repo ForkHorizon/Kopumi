@@ -19,6 +19,8 @@ struct Clip {
   let sensitive: Bool
   let lastUsedAt: Int64
   var pinned = false
+  /// Last copied or pasted on another device (`lastUsedBy`, T10), for the panel's badge (T11).
+  var lastUsedElsewhere = false
 
   /// One-line title for menus and lists.
   var label: String {
@@ -524,14 +526,15 @@ final class Store: @unchecked Sendable {
   // MARK: - SQLite plumbing
 
   private static let cols =
-    "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt, clips.pinned"
+    "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt, clips.pinned, clips.lastUsedBy"
 
   private func clip(_ st: OpaquePointer) -> Clip {
     Clip(
       id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
       title: text(st, 3),
       sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
-      lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0)
+      lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
+      lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false)
   }
 
   func text(_ st: OpaquePointer, _ i: Int32) -> String? {

@@ -216,6 +216,17 @@ const scenarios = [
     "dev-mac": { live: [I(2), I(1)], rows: { [I(1)]: { lastUsedBy: "dev-phone", deviceId: "dev-mac" }, [I(2)]: { pinned: true, lastUsedBy: "dev-mac" } }, pending: [] },
   } },
 
+  { name: "only a live phone copy under 2 min replaces the Mac clipboard; catch-up and late ones stay in history (T11)", devices: ["dev-mac", "dev-phone"], steps: [
+    up(1, "live copy", 1000000, "dev-phone"),
+    { op: "deliver", from: "dev-phone", to: "dev-mac", now: 1000500, live: true, expectApplied: [I(1)], expectPick: I(1) },
+    // Pulled by a wake or periodic catch-up, not a WS hint: history only.
+    up(2, "caught up after wake", 2000000, "dev-phone"),
+    { op: "deliver", from: "dev-phone", to: "dev-mac", now: 2000500, live: false, expectApplied: [I(2)], expectPick: null },
+    // Live, but copied more than 2 min ago.
+    up(3, "late", 3000000, "dev-phone"),
+    { op: "deliver", from: "dev-phone", to: "dev-mac", now: 3000000 + 120001, live: true, expectApplied: [I(3)], expectPick: null },
+  ], expect: { "dev-mac": { live: [I(3), I(2), I(1)], rows: { [I(2)]: { lastUsedBy: "dev-phone" } }, pending: [] } } },
+
   { name: "pinned survives prune", devices: ["dev-a"], steps: [
     up(1, "one", 10), up(2, "two", 20), up(3, "three", 30),
     { op: "setPinned", id: I(1), pinned: true, now: 31 }, { op: "prune", maxItems: 1, now: 40 },
@@ -384,4 +395,63 @@ for (let i = 0; i < 200; i++) merges.push(mergeCase(`random ${i}`, side(), side(
 for (const c of merges) if (!c.commutes && !(c.local.updatedAt === c.remote.updatedAt && ("foo" in c.local || "foo" in c.remote)))
   throw new Error(`merge "${c.name}" doesn't commute`);
 save("merge.json", merges);
+
+// T11 freshness and echo (pure): `pick` = Mac remotePick / Android clipboardPick over `records` (wire JSON)
+// for device `me`; `echo` = the ring of our own clipboard writes (Mac Paster.recentWrites, Android's JSON
+// ring), steps run in order on an empty ring. The constants are read by both apps' tests so they can't drift.
+const P = 10_000_000;
+const pr = (n, used, o = {}) => o.kind === "image"
+  ? { ...rec({ id: I(n), text: "", ts: used, dev: "dev-phone", lastUsedBy: "dev-phone", v: 2, ...o }), text: null, contentHash: "image:" + sha(`picture ${n}`) }
+  : rec({ id: I(n), text: `clip ${n}`, ts: used, dev: "dev-phone", lastUsedBy: "dev-phone", v: 2, ...o });
+const pickCase = (name, records, want, { me = "dev-mac", after = 0, now = P, live = true } = {}) => {
+  const got = model.pick(records, me, after, now, live)?.id ?? null;
+  if (got !== want) throw new Error(`pick "${name}": model says ${got}, vector says ${want}`);
+  return { name, me, after, now, live, records, expect: want };
+};
+const picks = [
+  pickCase("a live copy from the phone, 1 s old", [pr(1, P - 1000)], I(1)),
+  pickCase("the same copy pulled by a catch-up (not live)", [pr(1, P - 1000)], null, { live: false }),
+  pickCase("exactly 2 min old still applies", [pr(1, P - 120000)], I(1)),
+  pickCase("2 min and 1 ms old: history only", [pr(1, P - 120001)], null),
+  pickCase("stamped 10 min ahead (the skew cap) still applies", [pr(1, P + 600000)], I(1)),
+  pickCase("stamped further ahead is never fresh", [pr(1, P + 600001)], null),
+  pickCase("last used on this device: an echo of our own use", [pr(1, P - 1000, { lastUsedBy: "dev-mac" })], null),
+  pickCase("made here, copied again on the phone (QA #12)", [pr(1, P - 1000, { dev: "dev-mac" })], I(1)),
+  pickCase("not after our own last copy", [pr(1, P - 1000)], null, { after: P - 1000 }),
+  pickCase("after our own last copy", [pr(1, P - 1000)], I(1), { after: P - 1001 }),
+  pickCase("deleted", [pr(1, P - 1000, { deleted: true })], null),
+  pickCase("a phone screenshot only appeared (H9)", [pr(1, P - 1000, { kind: "image", sourceApp: "Screenshot" })], null),
+  pickCase("a saved image only appeared (H9)", [pr(1, P - 1000, { kind: "image", sourceApp: "Saved image" })], null),
+  pickCase("a copied image", [pr(1, P - 1000, { kind: "image", sourceApp: "com.example.gallery" })], I(1)),
+  pickCase("the newest qualifying one wins", [pr(1, P - 30000), pr(2, P - 2000), pr(3, P - 1000, { lastUsedBy: "dev-mac" }), pr(4, P - 500, { deleted: true })], I(2)),
+  pickCase("nothing qualifies", [pr(1, P - 300000), pr(2, P - 1000, { lastUsedBy: "dev-mac" })], null),
+];
+const th = (t) => "text:" + sha(t);
+const W = (key, id, at) => ({ op: "write", key, id, at });
+const Q = (key, id, now, expect) => ({ op: "probe", key, id, now, expect });
+const echoCase = (name, steps) => {
+  let ring = [];
+  for (const s of steps) {
+    if (s.op === "write") ring = model.echoAdd(ring, s.key, s.id, s.at);
+    else if (model.isEcho(ring, s.key, s.id, s.now) !== s.expect) throw new Error(`echo "${name}": model disagrees`);
+  }
+  return { name, steps };
+};
+const echoes = [
+  echoCase("our write read back is skipped; a real copy of other text 1 s later is not", [
+    W(th("from the mac"), I(1), 1000), Q(th("from the mac"), null, 1500, true), Q(th("typed here"), null, 2000, false)]),
+  echoCase("only within 10 s", [W(th("x"), I(1), 1000), Q(th("x"), null, 10999, true), Q(th("x"), null, 11000, false)]),
+  echoCase("a clock that went back a little still matches", [W(th("x"), I(1), 5000), Q(th("x"), null, 4000, true)]),
+  echoCase("the marker's record id matches without the content", [W(th("x"), I(7), 1000), Q(null, I(7), 2000, true), Q(null, I(8), 2000, false)]),
+  echoCase("a picture URI (Android)", [W("u:content://com.daliys.kopumi.files/images/a.png", I(1), 1000),
+    Q("u:content://com.daliys.kopumi.files/images/a.png", null, 1200, true), Q("u:content://media/external/images/1", null, 1200, false)]),
+  echoCase("the ring keeps the last 8 writes", [
+    ...[...Array(9).keys()].map((n) => W(th(`w${n}`), I(n + 1), 1000 + n)),
+    Q(th("w0"), null, 2000, false), Q(th("w1"), null, 2000, true), Q(th("w8"), null, 2000, true), Q(null, I(1), 2000, false)]),
+  echoCase("nothing to match", [W(th("x"), I(1), 1000), Q(null, null, 1000, false)]),
+];
+save("freshness.json", {
+  constants: { freshMs: model.FRESH_MS, futureMs: model.FUTURE_MS, liveMs: model.LIVE_MS, echoMs: model.ECHO_MS, echoRing: model.ECHO_RING },
+  pick: picks, echo: echoes,
+});
 console.log("vectors written");

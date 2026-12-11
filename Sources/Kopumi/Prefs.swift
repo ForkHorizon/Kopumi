@@ -17,6 +17,7 @@ enum Prefs {
   static let tapLatencyKey = "tapLatencyMs"
   static let tapDurationsKey = "tapDurationsMs"
   static let hideFromShareKey = "hideFromScreenShare"  // panel and toasts: sharingType = .none
+  static let remoteReplacesKey = "remoteReplacesClipboard"  // a live clip from another device; default on
 
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The slider value, never below the slider's minimum (a value saved by the old 200 ms slider).
@@ -33,6 +34,10 @@ enum Prefs {
   }
   static var nativeMode: Bool { UserDefaults.standard.bool(forKey: nativeModeKey) }
   static var secretTTL: Int64 { Int64(int(secretMinutesKey, 10)) * 60_000 }
+  /// "When a clip arrives from another device": Replace clipboard (true) or Only show in Kopumi.
+  static var remoteReplaces: Bool {
+    UserDefaults.standard.object(forKey: remoteReplacesKey) as? Bool ?? true
+  }
   static var hideFromScreenShare: Bool {
     UserDefaults.standard.object(forKey: hideFromShareKey) as? Bool ?? true
   }

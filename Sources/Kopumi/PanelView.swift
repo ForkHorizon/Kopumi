@@ -189,6 +189,23 @@ func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some V
   }
 }
 
+/// Who a device id is. ponytail: names arrive with the device registry (T39); until then one label.
+func deviceLabel(_ id: String?) -> String { "another device" }
+
+/// T11: "New from another device · Screenshot · 12 s" on a clip last used elsewhere in the last 10 min
+/// (whether it replaced the clipboard or only landed in history). Nil otherwise.
+func remoteBadge(_ clip: Clip, now: Int64) -> String? {
+  let age = now - clip.lastUsedAt
+  guard clip.lastUsedElsewhere, age < 10 * 60_000 else { return nil }
+  let secs = max(0, age / 1000)
+  let ago = secs < 60 ? "\(secs) s" : "\(secs / 60) min"
+  let src = clip.sourceApp ?? ""
+  let what =
+    clip.kind == .image && appearedSources.contains(src)
+    ? (src == "Saved image" ? "Saved image · " : "Screenshot · ") : ""
+  return "New from \(deviceLabel(nil)) · \(what)\(ago)"
+}
+
 /// Selected = solid inverted block; outlined when focus moved to the actions.
 private struct Row: View {
   let clip: Clip
@@ -202,7 +219,13 @@ private struct Row: View {
     HStack(spacing: 10) {
       Image(systemName: clip.sensitive ? "lock" : clip.kind.symbol)
         .fontWeight(.light).frame(width: 16)
-      Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
+        if let badge = remoteBadge(clip, now: nowMs()) {
+          Text(badge).font(.system(size: 10)).lineLimit(1)
+            .foregroundStyle(inverted ? Theme.surface : Theme.muted)
+        }
+      }
       Spacer(minLength: 4)
       if index < 9 {
         Text("⌘\(index + 1)").font(.system(size: 10)).monospacedDigit()

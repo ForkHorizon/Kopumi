@@ -221,15 +221,37 @@ export class Store {
   }
 }
 
+// T11 freshness and echo constants: Swift and Kotlin read them from vectors/freshness.json, so drift fails.
+export const FRESH_MS = 2 * 60_000; // a remote copy older than this never takes over the clipboard
+export const FUTURE_MS = SKEW_MS; // nor one stamped further ahead than the clock-skew cap
+export const LIVE_MS = 10_000; // a pull counts as live within this of the WS hint that started it
+export const ECHO_MS = 10_000; // our own write coming back within this is skipped
+export const ECHO_RING = 8; // our last writes remembered
+export const APPEARED = ["Screenshot", "Saved image", "com.apple.screenshot.launcher"];
+
 /**
- * The clip a device puts on its clipboard after a pull (Mac remotePick, Android clipboardPick): the newest
- * text last copied on another device (T10: `lastUsedBy`, never an echo of our own use) within 5 min and
- * after our own last copy.
+ * T11: may this pulled record replace the local clipboard? Only a fresh copy last used on another device
+ * (`lastUsedBy`, T10), after our own last copy, that arrived live (a WS hint, not a wake or periodic
+ * catch-up). Text or a copied image; never a delete or a picture that only appeared. Files are a platform
+ * rule (the Mac never, Android once the file itself is here), so no vector has one.
  */
-export function pick(records, me, after, now) {
-  return records.filter((r) => !r.deleted && r.text != null && r.lastUsedBy !== me && r.lastUsedAt > after
-    && r.lastUsedAt > now - 5 * 60_000).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+export function shouldApply(r, me, after, now, live) {
+  const age = now - r.lastUsedAt;
+  return live && !r.deleted && (r.lastUsedBy ?? r.deviceId) !== me
+    && (r.text != null || r.kind === "image")
+    && !(r.kind === "image" && APPEARED.includes(r.sourceApp ?? ""))
+    && r.lastUsedAt > after && age >= -FUTURE_MS && age <= FRESH_MS;
 }
+
+/** The clip a device puts on its clipboard after a pull (Mac remotePick, Android clipboardPick): the newest one that qualifies. */
+export function pick(records, me, after, now, live = true) {
+  return records.filter((r) => shouldApply(r, me, after, now, live)).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+}
+
+/** The echo ring: our last ECHO_RING writes as {key, id, at}; a key or id seen within ECHO_MS is our own write. */
+export const echoAdd = (ring, key, id, at) => [...ring, { key, id, at }].slice(-ECHO_RING);
+export const isEcho = (ring, key, id, now) =>
+  ring.some((e) => ((key != null && e.key === key) || (id != null && e.id === id)) && Math.abs(now - e.at) < ECHO_MS);
 
 /** Runs one vector's steps on fresh model stores. Returns stores by device id. */
 export function run(vector, check = () => {}) {
@@ -264,8 +286,9 @@ export function run(vector, check = () => {}) {
         const merged = batch.map((r) => to.applyRemote(r, s.now)).filter(Boolean);
         from.markSynced(batch);
         check(merged.map((r) => r.id).sort(), s.expectApplied, at);
-        // expectPick: what the receiver would put on its clipboard (`pickAfter` = its own last copy).
-        if ("expectPick" in s) check(pick(merged, s.to, s.pickAfter ?? 0, s.now)?.id ?? null, s.expectPick, at);
+        // expectPick: what the receiver would put on its clipboard (`pickAfter` = its own last copy, `live`
+        // = arrived by a WS hint, default true).
+        if ("expectPick" in s) check(pick(merged, s.to, s.pickAfter ?? 0, s.now, s.live ?? true)?.id ?? null, s.expectPick, at);
         break;
       }
       default: throw new Error(`${at}: unknown op`);

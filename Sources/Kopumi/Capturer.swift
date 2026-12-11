@@ -18,6 +18,12 @@ actor Capturer {
     let clip = store.notSecretApplied(built)
     try? store.dropExpiredSecrets()  // before dedupe: an expired secret copied again is new
     if ifNew, (try? store.has(contentHash: clip.contentHash)) != false { return nil }
+    if clip.meta["via"] == "universal-clipboard",
+      (try? store.labelUniversalClipboard(
+        contentHash: clip.contentHash, since: nowMs() - Freshness.freshMs)) == true
+    {
+      return nil
+    }
     return (try? save(clip)).map { ($0, clip) }
   }
 

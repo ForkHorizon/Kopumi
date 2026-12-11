@@ -12,6 +12,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkDoubleCopyMerge()
       try await checkCaptureOffMain()
       try await checkCaptureQueue()
+      try await checkEchoWatcher()
       try await checkAccessGate()
       try await checkAccessWatchdog()
       try await checkEnricherOffMain()
@@ -281,6 +282,12 @@ let statusItemMs = msSinceProcessStart()
   statusItem.button?.toolTip = tip ?? health?.menuNote
   statusItem.button?.appearsDisabled = Prefs.isPaused
 }
+/// A remote clip just replaced the pasteboard: the icon changes for 0.6 s (T11), then shows the state again.
+@MainActor func blinkStatusIcon() {
+  statusItem.button?.image = NSImage(
+    systemSymbolName: "arrow.down.doc", accessibilityDescription: "Kopumi: clip from another device")
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { refreshStatusIcon() } }
+}
 let lockIcon =
   NSImage(systemSymbolName: "lock.doc", accessibilityDescription: "Kopumi: hold-⌘V paused")
   ?? NSImage(systemSymbolName: "lock", accessibilityDescription: "Kopumi: hold-⌘V paused")
@@ -332,18 +339,19 @@ NotificationCenter.default.addObserver(
 watcher.onPending = { panelController.model.pendingChanged($0) }
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
-sync.onApplied = { records in
+sync.onApplied = { records, live in
   enricher.kick()
   // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
-  // Never over something copied here later, even what Kopumi didn't store (passwords, ignored apps).
+  // Never over something copied here later (what Kopumi didn't store too: passwords, ignored apps), never
+  // from a wake or periodic catch-up (T11: only `live`), and not at all with "Only show in Kopumi".
   let after = max(
     Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs,
     Paster.lastUseMs)
   // (Not the store's newest row: the record just applied may be this Mac's own clip that the phone
   // copied again, which must win, QA #12.)
-  guard let pick = remotePick(records, me: store.deviceId, after: after, now: nowMs()) else {
-    return
-  }
+  guard Prefs.remoteReplaces,
+    let pick = remotePick(records, me: store.deviceId, after: after, now: nowMs(), live: live)
+  else { return }
   let item = NSPasteboardItem()
   if let text = pick.text {
     item.setString(text, forType: .string)
@@ -355,11 +363,15 @@ sync.onApplied = { records in
     for b in pics { item.setData(b.data, forType: .init(b.uti)) }
     addTIFF(item, pics)
   }
+  // A good pasteboard citizen: who wrote it, and which record (T11). Never com.apple.is-remote-clipboard.
+  item.setString(Paster.bundleId, forType: Paster.sourceType)
+  item.setString(pick.id, forType: Paster.remoteType)
   UserDefaults.standard.set(Int(pick.lastUsedAt), forKey: "remoteCopied")
   let pb = NSPasteboard.general
   pb.clearContents()
   pb.writeObjects([item])
-  Paster.lastWrite = pb.changeCount  // already in history: the Watcher must not capture it again
+  Paster.remember(pb, id: pick.id)  // already in history: the Watcher must not capture it again
+  blinkStatusIcon()
 }
 watcher.onChange = {
   enricher.kick()
