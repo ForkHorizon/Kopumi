@@ -190,7 +190,7 @@ func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some V
 }
 
 /// Who a device id is. ponytail: names arrive with the device registry (T39); until then one label.
-func deviceLabel(_ id: String?) -> String { "another device" }
+func deviceLabel(_: String?) -> String { "another device" }
 
 /// T11: "New from another device · Screenshot · 12 s" on a clip last used elsewhere in the last 10 min
 /// (whether it replaced the clipboard or only landed in history). Nil otherwise.
