@@ -63,6 +63,7 @@ func checkSync() throws {
   try checkPinVsTouch()
   try checkAutoTitle()
   checkRemotePick()
+  checkPayloads()
   checkFreshPick()
   try checkFreshnessVectors()
   checkEchoRing()
@@ -102,6 +103,9 @@ private func checkRemotePick() {
       text: "t", contentHash: id, pinned: false, deleted: false, lastUsedBy: by ?? dev)
   }
   let now: Int64 = 1_000_000_000
+  func pick(_ rs: [SyncRecord], after: Int64 = 0) -> SyncRecord? {
+    remotePick(rs, me: "mac", after: after, now: now, live: true)
+  }
   var gone = rec("gone", "phone", now)
   gone.deleted = true
   let rs = [
@@ -112,38 +116,50 @@ private func checkRemotePick() {
   ]
   let phone = Array(rs[0...2])
   precondition(
-    remotePick(rs.filter { $0.id != "mine" }, me: "mac", after: 0, now: now, live: true)?.id == "img",
+    pick(rs.filter { $0.id != "mine" })?.id
+      == "img",
     "newest phone clip, images too")
   precondition(
-    remotePick(phone, me: "mac", after: now - 2_000, now: now, live: true)?.id == "b", "after our copy")
+    pick(phone, after: now - 2_000)?.id == "b",
+    "after our copy")
   precondition(
-    remotePick(phone, me: "mac", after: now - 500, now: now, live: true) == nil, "Mac copied later: keep it")
+    pick(phone, after: now - 500) == nil,
+    "Mac copied later: keep it")
   // QA #12: our own clip copied again on the phone comes back newer: it goes on the pasteboard.
   precondition(
-    remotePick([rec("mine", "mac", now, by: "phone")], me: "mac", after: now - 5_000, now: now, live: true)?.id
+    pick([rec("mine", "mac", now, by: "phone")], after: now - 5_000)?
+      .id
       == "mine", "re-copied elsewhere")
   // T10: a fresh record whose last use was here (only pinned on the phone) never echoes back.
   precondition(
-    remotePick([rec("mine", "mac", now)], me: "mac", after: now - 5_000, now: now, live: true) == nil,
+    pick([rec("mine", "mac", now)], after: now - 5_000)
+      == nil,
     "last used here")
   precondition(
-    remotePick([rec("a", "phone", now, by: "mac")], me: "mac", after: 0, now: now, live: true) == nil,
+    pick([rec("a", "phone", now, by: "mac")]) == nil,
     "phone's clip, last used here")
   // QA #17: a saved (downloaded) image isn't a copy.
   var saved = rec("dl", "phone", now, kind: "image")
   saved.sourceApp = "Saved image"
   precondition(
-    remotePick([saved], me: "mac", after: 0, now: now, live: true) == nil, "saved images stay in history")
+    pick([saved]) == nil,
+    "saved images stay in history")
   // T00 H9: phone screenshots and Mac screenshot files only appeared: history only.
   for src in ["Screenshot", "com.apple.screenshot.launcher"] {
     saved.sourceApp = src
     precondition(
-      remotePick([saved], me: "mac", after: 0, now: now, live: true) == nil, "\(src) stays in history")
+      pick([saved]) == nil,
+      "\(src) stays in history")
   }
   saved.sourceApp = "com.apple.Preview"
   precondition(
-    remotePick([saved], me: "mac", after: 0, now: now, live: true)?.id == "dl",
+    pick([saved])?.id == "dl",
     "a copied image goes on the pasteboard")
+  precondition(pick([rs[0]]) == nil, "too old")
+}
+
+/// Readable relay errors, and what a picture or file sends.
+private func checkPayloads() {
   precondition(
     Sync.relayError(413).contains("full") && Sync.relayError(410).contains("unpaired"),
     "readable errors")
@@ -164,7 +180,6 @@ private func checkRemotePick() {
   precondition(
     pictureData([("public.file-url", Data([1])), ("public.png", png)]) == png,
     "preview skips the file URL")
-  precondition(remotePick([rs[0]], me: "mac", after: 0, now: now, live: true) == nil, "too old")
 }
 
 @MainActor

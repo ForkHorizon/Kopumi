@@ -240,8 +240,10 @@ private func snapshotRemote(_ store: Store, _ model: PanelModel, _ dir: String) 
   let used = store.hlc.lastSeen + 1  // above the samples (their HLC stamps are all near now)
   _ = try store.applyRemote(
     SyncRecord(
-      id: "01936c2e-0000-7000-8000-0000000000aa", createdAt: used, updatedAt: used, lastUsedAt: used,
-      deviceId: "phone", kind: "text", text: "Meet at the north entrance, 7:30", contentHash: "remote",
+      id: "01936c2e-0000-7000-8000-0000000000aa", createdAt: used, updatedAt: used,
+      lastUsedAt: used,
+      deviceId: "phone", kind: "text", text: "Meet at the north entrance, 7:30",
+      contentHash: "remote",
       pinned: false, deleted: false, lastUsedBy: "phone"))
   model.reset()
   model.selection = 1

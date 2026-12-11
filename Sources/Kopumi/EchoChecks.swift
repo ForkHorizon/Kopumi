@@ -79,7 +79,8 @@ func checkEchoRing() {
   pb.clearContents()
   pb.setString("normalized by another app", forType: .string)
   pb.setString("rec-1", forType: Paster.remoteType)
-  if case .skipped(.ownWrite) = Watcher.read(pb, sourceApp: "com.other") {} else {
+  if case .skipped(.ownWrite) = Watcher.read(pb, sourceApp: "com.other") {
+  } else {
     preconditionFailure("our marker: own write")
   }
   // Same text rewritten without our types: skipped by its hash.
@@ -178,7 +179,8 @@ func checkFreshPick() {
   precondition(
     remotePick([b], me: "mac", after: 0, now: now, live: false) == nil, "wake/periodic catch-up")
   for (age, ok) in [
-    (Int64(120_000), true), (120_001, false), (-600_000, true), (-600_001, false), (5 * 60_000, false),
+    (Int64(120_000), true), (120_001, false), (-600_000, true), (-600_001, false),
+    (5 * 60_000, false),
   ] {
     precondition(
       shouldApply(rec("x", "phone", now - age), me: "mac", after: 0, now: now, live: true) == ok,

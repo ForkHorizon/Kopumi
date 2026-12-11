@@ -285,8 +285,11 @@ let statusItemMs = msSinceProcessStart()
 /// A remote clip just replaced the pasteboard: the icon changes for 0.6 s (T11), then shows the state again.
 @MainActor func blinkStatusIcon() {
   statusItem.button?.image = NSImage(
-    systemSymbolName: "arrow.down.doc", accessibilityDescription: "Kopumi: clip from another device")
-  DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { refreshStatusIcon() } }
+    systemSymbolName: "arrow.down.doc", accessibilityDescription: "Kopumi: clip from another device"
+  )
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+    MainActor.assumeIsolated { refreshStatusIcon() }
+  }
 }
 let lockIcon =
   NSImage(systemSymbolName: "lock.doc", accessibilityDescription: "Kopumi: hold-⌘V paused")

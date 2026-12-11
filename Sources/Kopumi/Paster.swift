@@ -26,8 +26,10 @@ enum Paster {
     var hash: String?
     if let t = pb.string(forType: .string), !t.isEmpty {
       hash = Watcher.hash("text", Data(t.utf8))
-    } else if let img = [NSPasteboard.PasteboardType.png, .tiff].lazy.compactMap({ pb.data(forType: $0) })
-      .first(where: { !$0.isEmpty }), img.count < Watcher.maxBlobBytes  // bigger: never captured
+    } else if let img = [NSPasteboard.PasteboardType.png, .tiff].lazy.compactMap({
+      pb.data(forType: $0)
+    })
+    .first(where: { !$0.isEmpty }), img.count < Watcher.maxBlobBytes  // bigger: never captured
     {
       hash = Watcher.hash("image", img)  // ponytail: hashes up to 20 MB on main, ~10 ms
     }

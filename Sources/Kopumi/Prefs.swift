@@ -17,7 +17,7 @@ enum Prefs {
   static let tapLatencyKey = "tapLatencyMs"
   static let tapDurationsKey = "tapDurationsMs"
   static let hideFromShareKey = "hideFromScreenShare"  // panel and toasts: sharingType = .none
-  static let remoteReplacesKey = "remoteReplacesClipboard"  // a live clip from another device; default on
+  static let remoteReplacesKey = "remoteReplacesClipboard"  // remote clips replace; default on
 
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The slider value, never below the slider's minimum (a value saved by the old 200 ms slider).
