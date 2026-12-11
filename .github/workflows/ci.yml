@@ -1,6 +1,8 @@
 name: CI
 on:
+  # push only on main: a feature branch with a PR would otherwise run the same job twice.
   push:
+    branches: [main]
   pull_request:
 
 jobs:
