@@ -72,7 +72,9 @@ private struct SyncVector: Decodable {
       pickAfter = try c.decodeIfPresent(Int64.self, forKey: .pickAfter)
       // decodeIfPresent turns an explicit null into nil: tell it apart from a missing key.
       if c.contains(.expectPick) {
-        expectPick = try c.decodeNil(forKey: .expectPick) ? .null : .str(try c.decode(String.self, forKey: .expectPick))
+        expectPick =
+          try c.decodeNil(forKey: .expectPick)
+          ? .null : .str(try c.decode(String.self, forKey: .expectPick))
       }
     }
   }
@@ -160,7 +162,9 @@ private func runSyncStep(_ s: SyncVector.Step, stores: [String: Store], default 
     for (rid, want) in s.expectJson ?? [:] {
       guard let r = recs.first(where: { $0.id == rid }) else { return "no record \(rid)" }
       let json = try JSONDecoder().decode([String: AnyJSON].self, from: JSONEncoder().encode(r))
-      for (k, w) in want where json[k] != w { return "\(rid) json \(k) = \(String(describing: json[k]))" }
+      for (k, w) in want where json[k] != w {
+        return "\(rid) json \(k) = \(String(describing: json[k]))"
+      }
     }
   case "ackSynced":
     let ids = Set(s.ids ?? [])

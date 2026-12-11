@@ -111,8 +111,10 @@ private func checkRemotePick() {
   precondition(
     remotePick(rs.filter { $0.id != "mine" }, me: "mac", after: 0, now: now)?.id == "img",
     "newest phone clip, images too")
-  precondition(remotePick(phone, me: "mac", after: now - 2_000, now: now)?.id == "b", "after our copy")
-  precondition(remotePick(phone, me: "mac", after: now - 500, now: now) == nil, "Mac copied later: keep it")
+  precondition(
+    remotePick(phone, me: "mac", after: now - 2_000, now: now)?.id == "b", "after our copy")
+  precondition(
+    remotePick(phone, me: "mac", after: now - 500, now: now) == nil, "Mac copied later: keep it")
   // QA #12: our own clip copied again on the phone comes back newer: it goes on the pasteboard.
   precondition(
     remotePick([rec("mine", "mac", now, by: "phone")], me: "mac", after: now - 5_000, now: now)?.id
@@ -127,15 +129,18 @@ private func checkRemotePick() {
   // QA #17: a saved (downloaded) image isn't a copy.
   var saved = rec("dl", "phone", now, kind: "image")
   saved.sourceApp = "Saved image"
-  precondition(remotePick([saved], me: "mac", after: 0, now: now) == nil, "saved images stay in history")
+  precondition(
+    remotePick([saved], me: "mac", after: 0, now: now) == nil, "saved images stay in history")
   // T00 H9: phone screenshots and Mac screenshot files only appeared: history only.
   for src in ["Screenshot", "com.apple.screenshot.launcher"] {
     saved.sourceApp = src
-    precondition(remotePick([saved], me: "mac", after: 0, now: now) == nil, "\(src) stays in history")
+    precondition(
+      remotePick([saved], me: "mac", after: 0, now: now) == nil, "\(src) stays in history")
   }
   saved.sourceApp = "com.apple.Preview"
   precondition(
-    remotePick([saved], me: "mac", after: 0, now: now)?.id == "dl", "a copied image goes on the pasteboard")
+    remotePick([saved], me: "mac", after: 0, now: now)?.id == "dl",
+    "a copied image goes on the pasteboard")
   precondition(
     Sync.relayError(413).contains("full") && Sync.relayError(410).contains("unpaired"),
     "readable errors")
@@ -259,7 +264,8 @@ private func checkSyncMerge() throws {
 @MainActor
 private func checkHlc() throws {
   let h = Hlc(0)
-  precondition(h.next(100) == 100 && h.used(100) && h.next(100) == 101 && h.next(50) == 101, "monotonic")
+  precondition(
+    h.next(100) == 100 && h.used(100) && h.next(100) == 101 && h.next(50) == 101, "monotonic")
   precondition(!h.used(99) && h.lastSeen == 100, "never back")
   h.observe(100 + 3 * 3_600_000, now: 200)
   precondition(h.lastSeen == 200 + Hlc.maxAhead, "a fast clock moves ours at most 10 min ahead")
@@ -267,7 +273,9 @@ private func checkHlc() throws {
   precondition(clockSkewNote(3 * 3_600_000 + 60_000).contains("about 3 h ahead"), "skew note")
 
   let path = NSTemporaryDirectory() + "kopumi-hlc-\(UUID()).sqlite"
-  defer { for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) } }
+  defer {
+    for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
+  }
   var s: Store? = try Store(path: path, deviceId: "mac")
   let id = try s!.upsert(clip("stamped"), now: 1_000)
   let other = try Store(path: path, deviceId: "mac")  // the Capturer's connection: same clock
@@ -332,7 +340,8 @@ private func checkAutoTitle() throws {
     "auto title stamped")
   let out = try s.pendingSync(limit: 9).map(\.id)
   precondition(out == [id], "auto title goes out")
-  try s.run("UPDATE clips SET title='Mine', titleSrc='user', titleAt=3000, dirty=0 WHERE id=?", [id])
+  try s.run(
+    "UPDATE clips SET title='Mine', titleSrc='user', titleAt=3000, dirty=0 WHERE id=?", [id])
   try s.saveEnrichment(id: id, title: "Auto 2", ocr: nil, embedding: nil, now: 4_000)
   let b = try s.records(forCheck: id)
   let quiet = try s.pendingSync(limit: 9).isEmpty
@@ -347,7 +356,7 @@ private let frozenMigrations = [
   "0d9e80fc06ad43a5280724a6b584865d81e7008ec56bc5dfffcb23a99750152c",  // v3 secrets out of FTS
   "cafa76d88f27e833a7cf9c5abeafae53f39489ef4df5a7df8e7f696d820bd49f",  // v4 secrets by title only
   "2b9698a1a40e6f5860b851c103d3db7f30bec0f55a842b020bd5ff9a7a6f2c79",  // v5 localOnly tombstones
-  "78079b3f86aa57a545a67af1d5cfe5d2cf57c0ac6c2e991a1285a990d52db584",  // v6 extra (unknown record fields)
+  "78079b3f86aa57a545a67af1d5cfe5d2cf57c0ac6c2e991a1285a990d52db584",  // v6 unknown record fields
   "a8f2aa7528b7568bd35762115d9ea8216528328e2bcb5245a8a173cb3fdead1b",  // v7 per-field merge (T10)
 ]
 

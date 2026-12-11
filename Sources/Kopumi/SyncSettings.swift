@@ -16,8 +16,10 @@ final class SyncForm: ObservableObject {
 func clockSkewNote(_ aheadMs: Int64) -> String {
   let min = aheadMs / 60_000
   let amount =
-    min >= 48 * 60 ? "\((min + 720) / 1440) days" : min >= 60 ? "\((min + 30) / 60) h" : "\(min) min"
-  return "Another device's clock is about \(amount) ahead. Its changes win sync conflicts until it is "
+    min >= 48 * 60
+    ? "\((min + 720) / 1440) days" : min >= 60 ? "\((min + 30) / 60) h" : "\(min) min"
+  return
+    "Another device's clock is about \(amount) ahead. Its changes win sync conflicts until it is "
     + "corrected: check its date and time settings."
 }
 

@@ -25,7 +25,9 @@ final class Hlc: Sendable {
     }
   }
   /// A remote stamp, capped: a phone 3 h ahead can't drag this clock 3 h ahead.
-  @discardableResult func observe(_ ts: Int64, now: Int64) -> Bool { used(min(ts, now + Self.maxAhead)) }
+  @discardableResult func observe(_ ts: Int64, now: Int64) -> Bool {
+    used(min(ts, now + Self.maxAhead))
+  }
   var lastSeen: Int64 { last.withLock { $0 } }
 
   private struct Ref { weak var hlc: Hlc? }
@@ -50,7 +52,12 @@ func codePointLess(_ a: String, _ b: String) -> Bool {
 
 /// Any JSON value: a record field this version doesn't know, kept as it came (T10).
 enum AnyJSON: Codable, Equatable {
-  case null, bool(Bool), int(Int64), double(Double), string(String), array([AnyJSON])
+  case null
+  case bool(Bool)
+  case int(Int64)
+  case double(Double)
+  case string(String)
+  case array([AnyJSON])
   case object([String: AnyJSON])
 
   init(from d: Decoder) throws {
@@ -133,15 +140,19 @@ extension SyncRecord: Codable {
     init?(intValue: Int) { nil }
   }
   static let known: Set<String> = [
-    "v", "id", "createdAt", "updatedAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind", "sourceApp",
-    "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom",
+    "v", "id", "createdAt", "updatedAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind",
+    "sourceApp",
+    "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt",
+    "derivedFrom",
     "deleted",
   ]
 
   init(from d: Decoder) throws {
     let c = try d.container(keyedBy: Key.self)
     func req<T: Decodable>(_ k: String) throws -> T { try c.decode(T.self, forKey: Key(k)) }
-    func opt<T: Decodable>(_ k: String) throws -> T? { try c.decodeIfPresent(T.self, forKey: Key(k)) }
+    func opt<T: Decodable>(_ k: String) throws -> T? {
+      try c.decodeIfPresent(T.self, forKey: Key(k))
+    }
     v = try opt("v") ?? 1
     id = try req("id")
     createdAt = try req("createdAt")
@@ -219,7 +230,8 @@ enum SyncRules {
     return false
   }
   enum Key: Equatable {
-    case n(Int64), s(String)
+    case n(Int64)
+    case s(String)
     func less(than o: Key) -> Bool {
       switch (self, o) {
       case (.n(let a), .n(let b)): a < b
@@ -244,7 +256,9 @@ enum SyncRules {
   /// Merges two versions of one clip. `updatedAt` is the greater one; `needsPush`: the result
   /// differs from `remote`, so it must be restamped and pushed (that's how both sides converge
   /// without changing the relay).
-  static func merge(_ local: SyncRecord?, _ remote: SyncRecord) -> (record: SyncRecord, needsPush: Bool) {
+  static func merge(_ local: SyncRecord?, _ remote: SyncRecord) -> (
+    record: SyncRecord, needsPush: Bool
+  ) {
     var r = remote
     if r.deleted { r.makeTombstone() }
     guard let l = local else { return (r, false) }
@@ -259,13 +273,21 @@ enum SyncRules {
     let pin = pick { [.n($0.pinnedAt), b($0.pinned)] }
     (m.pinned, m.pinnedAt) = (pin.pinned, pin.pinnedAt)
     let t = pick {
-      [b($0.titleSrc == "user"), .n($0.titleAt), b($0.title != nil), .s($0.title ?? ""), .s($0.titleSrc ?? "")]
+      [
+        b($0.titleSrc == "user"), .n($0.titleAt), b($0.title != nil), .s($0.title ?? ""),
+        .s($0.titleSrc ?? ""),
+      ]
     }
     (m.title, m.titleAt, m.titleSrc) = (t.title, t.titleAt, t.titleSrc)
     let u = pick {
-      [.n($0.lastUsedAt), .s($0.lastUsedBy ?? $0.deviceId), b($0.sourceApp != nil), .s($0.sourceApp ?? "")]
+      [
+        .n($0.lastUsedAt), .s($0.lastUsedBy ?? $0.deviceId), b($0.sourceApp != nil),
+        .s($0.sourceApp ?? ""),
+      ]
     }
-    (m.lastUsedAt, m.lastUsedBy, m.sourceApp) = (u.lastUsedAt, u.lastUsedBy ?? u.deviceId, u.sourceApp)
+    (m.lastUsedAt, m.lastUsedBy, m.sourceApp) = (
+      u.lastUsedAt, u.lastUsedBy ?? u.deviceId, u.sourceApp
+    )
     // ponytail: unknown fields come whole from the newer side (a tie keeps ours: the restamp settles it).
     m.extra = r.updatedAt > l.updatedAt ? r.extra : l.extra
     if l.deleted || r.deleted { m.makeTombstone() }  // deleted is absorbing
@@ -334,7 +356,8 @@ extension Store {
     if hlc.observe(remote.updatedAt, now: now) { try saveClock() }
     // Another device may not flag what this one does: a secret is stored as one and never pushed.
     // ⌘U "Not a secret" on this Mac holds for the copy coming back from another device too.
-    let kind = remote.deleted ? nil : remote.text.flatMap { secretKind($0, sourceApp: remote.sourceApp) }
+    let kind =
+      remote.deleted ? nil : remote.text.flatMap { secretKind($0, sourceApp: remote.sourceApp) }
     var secret = try kind != nil && kv(Store.notSecretKey(remote.contentHash)) == nil
     // Take the write lock now: then busy_timeout waits for the other connection (a plain BEGIN that
     // reads first fails at once with "database is locked").
