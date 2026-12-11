@@ -42,7 +42,7 @@ A version is `(updatedAt, deviceId)`, compared lexicographically. The relay and 
 **Same content on two devices** (`contentHash` is unique per device): when a live remote clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(now, its updatedAt + 1)` and pushed. Both devices reach the same result.
 
 ## HTTP API
-All requests carry `Authorization: Bearer <authToken>`. The first **write** (POST records, PUT blob) to an unknown `accountId` claims it (stores `sha256(authToken)`); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h.
+All requests carry `Authorization: Bearer <authToken>`. The first **write** (POST records, PUT blob, PUT limits) to an unknown `accountId` claims it (stores `sha256(authToken)`); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
@@ -52,11 +52,13 @@ All requests carry `Authorization: Bearer <authToken>`. The first **write** (POS
 | PUT | `/v1/a/<accountId>/blobs/<clipId>` | sealed blob, `text/plain` (≤ 12 MB) | `204` |
 | GET | `/v1/a/<accountId>/blobs/<clipId>` | — | `200` sealed blob, or `404` |
 | DELETE | `/v1/a/<accountId>/blobs/<clipId>` | — | `204` (sent when the clip is deleted) |
+| GET | `/v1/a/<accountId>/limits` | — | `{"used","maxBytes","onFull","cap"}`: record bytes stored, the account's budget, `"reject"` or `"dropOldest"`, the relay's ceiling |
+| PUT | `/v1/a/<accountId>/limits` | `{"maxBytes":N,"onFull":"reject"\|"dropOldest"}` (N = 0: the relay's ceiling) | as GET |
 | DELETE | `/v1/a/<accountId>` | — | `204`; wipes the account (used by "unpair all"). Later requests with its token get `410`, so unpaired devices can tell (others get `401`) |
 
 HEAD works like GET. Errors: `400` malformed (a bad record in a batch: `{"error","id"}` names it, so a client can skip just that one), `401`/`410` auth, `403` relay full, `413` too big or account full, `429` too many uploads at once (retry later).
 
-Limits: `data` ≤ 400 000 chars of standard base64; a body ≤ 10 MB; per account 50 MB of records and 150 MB of blobs (separate, so pictures never block text). When blobs are full the oldest are dropped; they also expire after 7 days. A replacement that is smaller (a tombstone) is always accepted, so a full account can free space. Every accepted write gets a new `seq`, so `since=` returns each id at most once, at its latest version. `since`/`limit` must be integers (else `400`); a `since` past the account's `seq` gets `{"records":[],"seq":<account seq>}`.
+Limits: `data` ≤ 400 000 chars of standard base64; a body ≤ 10 MB; per account 50 MB of records and 150 MB of blobs (separate, so pictures never block text). When blobs are full the oldest are dropped; they also expire after 7 days. A replacement that is smaller (a tombstone) is always accepted, so a full account can free space. A device may lower the record budget (`PUT limits`, capped at the relay's; the last one set wins). When it is full, `reject` answers `413`; `dropOldest` deletes the account's least recently written records (and their blobs) to make room, never ones in the same batch, and trims at once when the budget is lowered. Devices that already pulled a dropped record keep it; a device paired later never sees it. Every accepted write gets a new `seq`, so `since=` returns each id at most once, at its latest version. `since`/`limit` must be integers (else `400`); a `since` past the account's `seq` gets `{"records":[],"seq":<account seq>}`.
 
 Clients: a record whose sealed `data` is over the limit stays on its device (never retried); batches stay under the body limit. A pull reply whose `seq` is **below** the requested `since` means the relay lost data: reset the cursor to 0, pull everything, and push everything again (pictures too).
 

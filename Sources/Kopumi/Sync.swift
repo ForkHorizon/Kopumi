@@ -356,7 +356,7 @@ final class Sync: ObservableObject {
     return fetched
   }
 
-  private func request(_ a: SyncAccount, _ path: String, method: String) -> URLRequest {
+  func request(_ a: SyncAccount, _ path: String, method: String) -> URLRequest {
     requests += 1
     var req = URLRequest(url: URL(string: a.base.absoluteString + path)!)
     req.httpMethod = method
@@ -366,7 +366,7 @@ final class Sync: ObservableObject {
     return req
   }
 
-  private func call<T: Decodable>(_ req: URLRequest) async throws -> T {
+  func call<T: Decodable>(_ req: URLRequest) async throws -> T {
     let (data, resp) = try await URLSession.shared.data(for: req)
     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
     guard code == 200 else { throw SyncError(Self.relayError(code), code: code) }

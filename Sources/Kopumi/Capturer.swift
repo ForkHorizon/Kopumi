@@ -47,7 +47,13 @@ actor Capturer {
     }
   }
 
-  func prune() { try? store.prune(maxItems: Prefs.maxItems) }
+  func prune() {
+    try? store.prune(maxItems: Prefs.maxItems)
+    do {
+      try store.enforceSize(
+        maxBytes: Prefs.maxBytes, onFull: Prefs.onFull, archiveDir: Prefs.archiveDir)
+    } catch { print("size limit:", error) }
+  }
 
   /// Clear History: tombstones and shreds off the main thread.
   func clearHistory() { try? store.clearHistory() }
