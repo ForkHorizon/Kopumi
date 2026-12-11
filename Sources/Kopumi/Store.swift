@@ -183,6 +183,11 @@ final class Store: @unchecked Sendable {
     """
     ALTER TABLE clips ADD COLUMN localOnly INTEGER NOT NULL DEFAULT 0;
     """,
+    // v6 (T10): record fields a newer app added (and its higher `v`), as a JSON object, sent back as
+    // they came.
+    """
+    ALTER TABLE clips ADD COLUMN extra TEXT;
+    """,
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never

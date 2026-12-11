@@ -251,6 +251,7 @@ private let frozenMigrations = [
   "0d9e80fc06ad43a5280724a6b584865d81e7008ec56bc5dfffcb23a99750152c",  // v3 secrets out of FTS
   "cafa76d88f27e833a7cf9c5abeafae53f39489ef4df5a7df8e7f696d820bd49f",  // v4 secrets by title only
   "2b9698a1a40e6f5860b851c103d3db7f30bec0f55a842b020bd5ff9a7a6f2c79",  // v5 localOnly tombstones
+  "78079b3f86aa57a545a67af1d5cfe5d2cf57c0ac6c2e991a1285a990d52db584",  // v6 extra (unknown record fields)
 ]
 
 @MainActor
@@ -328,6 +329,7 @@ private struct SyncVector: Decodable {
     var expectChanged, pinned: Bool?
     var maxItems: Int?
     var expectIds, ids, expectApplied: [String]?
+    var expectJson: [String: [String: AnyJSON]]?
   }
   struct Expect: Decodable {
     var live, pending, blobs: [String]?
@@ -406,8 +408,15 @@ private func runSyncStep(_ s: SyncVector.Step, stores: [String: Store], default 
   case "prune": try st.prune(maxItems: s.maxItems ?? 0, now: now)
   case "markAllDirty": try st.markAllDirty()
   case "pendingSync":
-    let got = try st.pendingSync(limit: 100_000).map(\.id).sorted()
+    let recs = try st.pendingSync(limit: 100_000)
+    let got = recs.map(\.id).sorted()
     if got != (s.expectIds ?? []).sorted() { return "\(got)" }
+    // The pushed JSON holds these fields (unknown ones included, T10).
+    for (rid, want) in s.expectJson ?? [:] {
+      guard let r = recs.first(where: { $0.id == rid }) else { return "no record \(rid)" }
+      let json = try JSONDecoder().decode([String: AnyJSON].self, from: JSONEncoder().encode(r))
+      for (k, w) in want where json[k] != w { return "\(rid) json \(k) = \(String(describing: json[k]))" }
+    }
   case "ackSynced":
     let ids = Set(s.ids ?? [])
     try st.markSynced(try st.pendingSync(limit: 100_000).filter { ids.contains($0.id) })

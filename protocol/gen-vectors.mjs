@@ -213,9 +213,11 @@ const scenarios = [
     "dev-b": { live: [I(1)], rows: { [I(2)]: { deleted: true, updatedAt: 40 } }, pending: [] },
   } },
 
-  { name: "unknown v, kind and fields are stored as is", behavior: "current", devices: ["dev-a"], steps: [
-    { op: "applyRemote", record: rec({ id: I(1), v: 2, kind: "video", text: "from a newer app", ts: 10, dev: "dev-b", future: { x: 1 } }), now: 11, expectChanged: true },
-  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { text: "from a newer app", kind: "video" } }, pending: [] } } },
+  { name: "unknown v, kind and fields round-trip unchanged (T10)", devices: ["dev-a"], steps: [
+    { op: "applyRemote", record: rec({ id: I(1), v: 3, kind: "video", text: "from a newer app", ts: 10, dev: "dev-b", foo: "bar", future: { x: [1, "y", null] } }), now: 11, expectChanged: true },
+    { op: "touch", id: I(1), now: 20 },
+    { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { v: 3, kind: "video", foo: "bar", future: { x: [1, "y", null] }, lastUsedAt: 20 } } },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { text: "from a newer app", kind: "video" } }, pending: [I(1)] } } },
 
   { name: "a far-future record sticks", behavior: "current", note: "the clock-skew cap is T10", devices: ["dev-a"], steps: [
     up(1, "skewed", 10), { op: "ackSynced", ids: [I(1)] },

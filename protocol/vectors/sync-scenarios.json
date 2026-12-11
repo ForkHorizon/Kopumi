@@ -780,8 +780,7 @@
     }
   },
   {
-    "name": "unknown v, kind and fields are stored as is",
-    "behavior": "current",
+    "name": "unknown v, kind and fields round-trip unchanged (T10)",
     "devices": [
       "dev-a"
     ],
@@ -789,7 +788,7 @@
       {
         "op": "applyRemote",
         "record": {
-          "v": 2,
+          "v": 3,
           "id": "01936c2e-0000-7000-8000-000000000001",
           "createdAt": 10,
           "updatedAt": 10,
@@ -804,12 +803,43 @@
           "derivedFrom": null,
           "deleted": false,
           "contentHash": "text:94fdd56f628543d8841ee4f8628353ec708f295224c840e4a5de3bea209dbeda",
+          "foo": "bar",
           "future": {
-            "x": 1
+            "x": [
+              1,
+              "y",
+              null
+            ]
           }
         },
         "now": 11,
         "expectChanged": true
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "v": 3,
+            "kind": "video",
+            "foo": "bar",
+            "future": {
+              "x": [
+                1,
+                "y",
+                null
+              ]
+            },
+            "lastUsedAt": 20
+          }
+        }
       }
     ],
     "expect": {
@@ -823,7 +853,9 @@
             "kind": "video"
           }
         },
-        "pending": []
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
       }
     }
   },

@@ -16,6 +16,12 @@ const secrets = new Set(
 );
 export const isSensitive = (t) => secrets.has(t);
 
+/** Record fields this version knows; any other key is kept as it came and sent back (T10). */
+export const KNOWN = new Set(["v", "id", "createdAt", "updatedAt", "lastUsedAt", "deviceId", "kind", "sourceApp",
+  "text", "title", "meta", "contentHash", "pinned", "derivedFrom", "deleted"]);
+export const VERSION = 1;
+const extraOf = (rec) => Object.fromEntries(Object.entries(rec).filter(([k]) => !KNOWN.has(k)));
+
 /** (updatedAt, deviceId) order: the greater version wins. */
 const newer = (r, ts, dev) => r.updatedAt > ts || (r.updatedAt === ts && r.deviceId > dev);
 
@@ -46,7 +52,7 @@ export class Store {
     this.rows.set(id, {
       id, createdAt: now, updatedAt: now, lastUsedAt: now, deviceId: this.deviceId,
       kind: image != null ? "image" : "text", sourceApp: null, text, title: null, meta: null,
-      contentHash: hash, pinned: false, derivedFrom: null, deleted: false, sensitive: secret, dirty: true,
+      contentHash: hash, pinned: false, derivedFrom: null, deleted: false, v: VERSION, extra: {}, sensitive: secret, dirty: true,
     });
     return id;
   }
@@ -72,7 +78,8 @@ export class Store {
       id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, lastUsedAt: r.lastUsedAt, deviceId: r.deviceId,
       kind: r.kind, sourceApp: r.sourceApp ?? null, text: r.text ?? null, title: r.title ?? null,
       meta: r.meta ?? null, contentHash: r.contentHash, pinned: !!r.pinned, derivedFrom: r.derivedFrom ?? null,
-      deleted: !!r.deleted, sensitive: (local?.sensitive ?? false) || (secret && !r.deleted), dirty,
+      deleted: !!r.deleted, v: r.v ?? 1, extra: extraOf(r),
+      sensitive: (local?.sensitive ?? false) || (secret && !r.deleted), dirty,
     };
     if (local) Object.assign(local, row);
     else this.rows.set(r.id, row);
@@ -90,7 +97,8 @@ export class Store {
     return [...this.rows.values()]
       .filter((r) => r.dirty && (!r.sensitive || (r.deleted && r.deviceId !== this.deviceId)))
       .sort((a, b) => a.updatedAt - b.updatedAt)
-      .map(({ sensitive, dirty, ...rec }) => ({ v: 1, ...rec }));
+      // Unknown fields go back as they came; a newer v is never down-converted.
+      .map(({ sensitive, dirty, extra, v, ...rec }) => ({ ...extra, ...rec, v: Math.max(v, VERSION) }));
   }
 
   markSynced(records) {
@@ -135,7 +143,16 @@ export function run(vector, check = () => {}) {
       case "applyRemote": check(st.applyRemote(s.record, s.now), s.expectChanged, at); break;
       case "prune": st.prune(s.maxItems, s.now); break;
       case "markAllDirty": st.markAllDirty(); break;
-      case "pendingSync": check(st.pendingSync().map((r) => r.id).sort(), [...s.expectIds].sort(), at); break;
+      case "pendingSync": {
+        const recs = st.pendingSync();
+        check(recs.map((r) => r.id).sort(), [...s.expectIds].sort(), at);
+        // expectJson: id → fields the pushed record's JSON must hold (unknown ones included).
+        for (const [id, want] of Object.entries(s.expectJson ?? {})) {
+          const got = recs.find((r) => r.id === id) ?? {};
+          check(Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])), want, at);
+        }
+        break;
+      }
       case "ackSynced": st.markSynced(st.pendingSync().filter((r) => s.ids.includes(r.id))); break;
       case "delete": st.delete(s.id, s.now); break;
       case "setPinned": st.setPinned(s.id, s.pinned, s.now); break;
