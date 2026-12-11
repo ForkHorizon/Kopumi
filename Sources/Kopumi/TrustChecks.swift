@@ -197,11 +197,20 @@ func checkPairingLinkSecret() throws {
   let keep = try store!.upsert(textClip("keep me"))
   // as stored before the fix
   try store!.run("UPDATE clips SET sensitive=0, expiresAt=NULL, dirty=0")
-  try store!.run("ALTER TABLE clips DROP COLUMN localOnly")  // v5 (T09) wasn't there either
+  try store!.run("UPDATE clips SET pinned=1, title='Old', lastUsedBy=NULL WHERE id=?", [keep])
+  // v5 (T09), v6 and v7 (T10) weren't there either
+  for col in ["localOnly", "extra", "pinnedAt", "titleAt", "titleSrc", "lastUsedBy"] {
+    try store!.run("ALTER TABLE clips DROP COLUMN \(col)")
+  }
   try store!.run("PRAGMA user_version = 2")
   store = nil
   let migrated = try Store(path: path, deviceId: "mac")
   expect(try migrated.clip(id: id) == nil && migrated.clip(id: keep) != nil, "link gone, rest kept")
+  // T10 backfill: pins and titles as of before, the last use by the creator.
+  let k = try migrated.records(forCheck: keep)
+  precondition(
+    k.pinned && k.pinnedAt == k.updatedAt && k.title == "Old" && k.titleSrc == "auto"
+      && k.titleAt == k.createdAt && k.lastUsedBy == "mac", "v7 backfill")
   let pushed = try migrated.pendingSync(limit: 9)
   precondition(
     pushed.map(\.id) == [id] && pushed[0].deleted && pushed[0].text == nil, "deletion syncs")

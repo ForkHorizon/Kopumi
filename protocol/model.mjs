@@ -5,6 +5,7 @@
 // ponytail: no blobs, no secret expiry, no classifier (kind stays as given, local clips are "text").
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 export const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 
@@ -16,22 +17,100 @@ const secrets = new Set(
 );
 export const isSensitive = (t) => secrets.has(t);
 
-/** (updatedAt, deviceId) order: the greater version wins. */
-const newer = (r, ts, dev) => r.updatedAt > ts || (r.updatedAt === ts && r.deviceId > dev);
+/** Record fields this version knows; any other key is kept as it came and sent back (T10). */
+export const KNOWN = new Set(["v", "id", "createdAt", "updatedAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind",
+  "sourceApp", "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted"]);
+export const VERSION = 2;
+/** A remote stamp moves this device's clock at most this far ahead of its own (T10). */
+export const SKEW_MS = 10 * 60_000;
+const extraOf = (rec) => Object.fromEntries(Object.entries(rec).filter(([k]) => !KNOWN.has(k)));
+
+/** Code point order (= UTF-8 byte order): the same on every platform, unlike JS's UTF-16 `<`. */
+const cmpStr = (a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+/** Compares tuples of numbers, booleans and strings left to right: -1, 0 or 1. */
+const cmp = (a, b) => {
+  for (let i = 0; i < a.length; i++) {
+    const c = typeof a[i] === "string" ? cmpStr(a[i], b[i]) : (a[i] > b[i]) - (a[i] < b[i]);
+    if (c) return c;
+  }
+  return 0;
+};
+
+const tombstoned = (r) => ({ ...r, deleted: true, text: null, title: null, meta: null, contentHash: "deleted:" + r.id });
+
+/**
+ * A new last use only has to beat the old one: tying it to the row's version would carry a skewed
+ * device's version into lastUsedAt (hours ahead), which then blocks auto-copy of every newer clip.
+ */
+const lastUse = (row, t) => Math.max(t, row.lastUsedAt + 1);
+
+/** A received record with v1's missing fields filled in and unknown ones set aside in `extra`. */
+export function normalize(rec) {
+  const r = {
+    v: rec.v ?? 1, id: rec.id, createdAt: rec.createdAt, updatedAt: rec.updatedAt, lastUsedAt: rec.lastUsedAt,
+    lastUsedBy: rec.lastUsedBy ?? rec.deviceId, deviceId: rec.deviceId, kind: rec.kind,
+    sourceApp: rec.sourceApp ?? null, text: rec.text ?? null, title: rec.title ?? null, titleAt: rec.titleAt ?? 0,
+    titleSrc: rec.titleSrc ?? (rec.title != null ? "auto" : null), meta: rec.meta ?? null,
+    contentHash: rec.contentHash, pinned: !!rec.pinned, pinnedAt: rec.pinnedAt ?? 0,
+    derivedFrom: rec.derivedFrom ?? null, deleted: !!rec.deleted, extra: extraOf(rec),
+  };
+  return r.deleted ? tombstoned(r) : r;
+}
+
+/** The fields a merge compares (`v` and `updatedAt` aren't: they say nothing about the content). */
+const FIELDS = ["id", "createdAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind", "sourceApp", "text", "title",
+  "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted"];
+export const same = (a, b) => FIELDS.every((k) => a[k] === b[k]) && isDeepStrictEqual(a.extra, b.extra);
+
+/**
+ * Per-field merge of two versions of one clip (normalized records), SYNC.md "Merge". Returns the merged
+ * record (`updatedAt` = the greater one) and whether it differs from `r`, i.e. must be restamped and pushed.
+ */
+export function merge(l, r) {
+  if (!l) return { record: { ...r }, needsPush: false };
+  // Content is immutable: from the live side; two different live contents (never expected) by version.
+  const content = l.deleted !== r.deleted ? (l.deleted ? r : l)
+    : cmp([r.updatedAt, r.contentHash], [l.updatedAt, l.contentHash]) > 0 ? r : l;
+  const m = { ...content, v: Math.max(l.v, r.v), updatedAt: Math.max(l.updatedAt, r.updatedAt) };
+  const pick = (key) => (cmp(key(r), key(l)) > 0 ? r : l);
+  const pin = pick((x) => [x.pinnedAt, x.pinned]);
+  Object.assign(m, { pinned: pin.pinned, pinnedAt: pin.pinnedAt });
+  const t = pick((x) => [x.titleSrc === "user", x.titleAt, x.title != null, x.title ?? "", x.titleSrc ?? ""]);
+  Object.assign(m, { title: t.title, titleAt: t.titleAt, titleSrc: t.titleSrc });
+  const u = pick((x) => [x.lastUsedAt, x.lastUsedBy, x.sourceApp != null, x.sourceApp ?? ""]);
+  Object.assign(m, { lastUsedAt: u.lastUsedAt, lastUsedBy: u.lastUsedBy, sourceApp: u.sourceApp });
+  // ponytail: unknown fields come whole from the newer side (a tie keeps ours: the restamp settles it).
+  m.extra = r.updatedAt > l.updatedAt ? r.extra : l.extra;
+  const out = l.deleted || r.deleted ? tombstoned(m) : m; // deleted is absorbing
+  return { record: out, needsPush: !same(out, r) };
+}
+
+const RECORD = ["v", "updatedAt", ...FIELDS, "extra"];
+const recordOf = (row) => Object.fromEntries(RECORD.map((k) => [k, row[k]]));
 
 export class Store {
   constructor(deviceId) {
     this.deviceId = deviceId;
     this.rows = new Map(); // id → row, in insertion order (= SQLite rowid order)
+    this.hlc = 0; // hybrid logical clock: the last stamp used or seen
   }
+
+  /** The next stamp; `#used` makes it taken once a row was written with it. */
+  #next = (now) => Math.max(now, this.hlc + 1);
+  #used = (t) => { this.hlc = Math.max(this.hlc, t); };
+  /** A row's new version: never below its last one (a stamp from a fast clock), so the relay takes it. */
+  #bump = (row, t) => (row.updatedAt = Math.max(t, row.updatedAt + 1));
 
   #live = () => [...this.rows.values()].filter((r) => !r.deleted);
   #byHash = (h) => this.#live().find((r) => r.contentHash === h);
 
-  #tombstone(row, now, sync = true) {
-    Object.assign(row, { deleted: true, text: null, title: null, meta: null, contentHash: "deleted:" + row.id });
-    row.updatedAt = now;
-    row.dirty = sync;
+  #tombstone(rows, now, sync = true) {
+    const t = this.#next(now);
+    for (const row of rows) {
+      Object.assign(row, tombstoned(row), { dirty: sync, localOnly: !sync });
+      this.#bump(row, t);
+    }
+    if (rows.length) this.#used(t);
   }
 
   /** A local copy (Mac upsert / Android capture): same content bumps the existing clip. */
@@ -39,50 +118,60 @@ export class Store {
     const hash = image != null ? "image:" + sha(image) : "text:" + sha(text);
     const secret = text != null && isSensitive(text);
     const old = this.#byHash(hash);
+    const t = this.#next(now);
+    this.#used(t);
     if (old) {
-      Object.assign(old, { lastUsedAt: now, updatedAt: now, dirty: true, sensitive: old.sensitive || secret });
+      this.#bump(old, t);
+      Object.assign(old, { lastUsedAt: lastUse(old, t), lastUsedBy: this.deviceId, dirty: true, sensitive: old.sensitive || secret });
       return old.id;
     }
     this.rows.set(id, {
-      id, createdAt: now, updatedAt: now, lastUsedAt: now, deviceId: this.deviceId,
-      kind: image != null ? "image" : "text", sourceApp: null, text, title: null, meta: null,
-      contentHash: hash, pinned: false, derivedFrom: null, deleted: false, sensitive: secret, dirty: true,
+      v: VERSION, id, createdAt: t, updatedAt: t, lastUsedAt: t, lastUsedBy: this.deviceId, deviceId: this.deviceId,
+      kind: image != null ? "image" : "text", sourceApp: null, text, title: null, titleAt: 0, titleSrc: null,
+      meta: null, contentHash: hash, pinned: false, pinnedAt: 0, derivedFrom: null, deleted: false, extra: {},
+      sensitive: secret, dirty: true, localOnly: false,
     });
     return id;
   }
 
-  /** Last writer wins; same live content under two ids keeps the smaller id. Returns "changed". */
+  /**
+   * Merges a record from another device into this one (per-field, see `merge`); same live content under
+   * two ids keeps the smaller id. Returns the merged record if anything changed here, else null.
+   */
   applyRemote(remote, now) {
-    const local = this.rows.get(remote.id);
-    if (local && !newer(remote, local.updatedAt, local.deviceId)) return false;
-    const r = { ...remote };
-    if (r.deleted) Object.assign(r, { text: null, title: null, meta: null, contentHash: "deleted:" + r.id });
-    let dirty = false;
-    let secret = r.text != null && isSensitive(r.text); // stored as a secret here, never pushed back
-    if (!r.deleted) {
-      const twin = this.#live().find((x) => x.contentHash === r.contentHash && x.id !== r.id);
-      if (twin?.sensitive) secret = true;
-      if (twin && twin.id < r.id) {
-        Object.assign(r, { deleted: true, text: null, title: null, meta: null, contentHash: "deleted:" + r.id });
-        r.updatedAt = Math.max(now, remote.updatedAt + 1);
-        dirty = true;
-      } else if (twin) this.#tombstone(twin, Math.max(now, twin.updatedAt + 1));
+    const r = normalize(remote);
+    this.#used(Math.min(r.updatedAt, now + SKEW_MS)); // seen, capped: a fast clock can't drag ours far
+    const row = this.rows.get(r.id);
+    // A local-only (pruned) tombstone is this device's retention, not a deletion: the clip comes back.
+    let local = row && !row.localOnly ? recordOf(row) : null;
+    // A secret's title here is a synthetic label that never syncs: it doesn't take part.
+    if (local && row.sensitive) Object.assign(local, { title: r.title, titleAt: r.titleAt, titleSrc: r.titleSrc });
+    let { record: m, needsPush: push } = merge(local, r);
+    if (local && same(m, local)) { // nothing new here: only the version and whether ours must go out
+      if (push) { const t = this.#next(now); this.#bump(m, t); this.#used(t); }
+      Object.assign(row, { v: m.v, updatedAt: m.updatedAt, dirty: push }); // a newer v is kept (T10 step 1)
+      return null;
     }
-    const row = {
-      id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, lastUsedAt: r.lastUsedAt, deviceId: r.deviceId,
-      kind: r.kind, sourceApp: r.sourceApp ?? null, text: r.text ?? null, title: r.title ?? null,
-      meta: r.meta ?? null, contentHash: r.contentHash, pinned: !!r.pinned, derivedFrom: r.derivedFrom ?? null,
-      deleted: !!r.deleted, sensitive: (local?.sensitive ?? false) || (secret && !r.deleted), dirty,
-    };
-    if (local) Object.assign(local, row);
-    else this.rows.set(r.id, row);
-    return true;
+    let secret = m.text != null && isSensitive(m.text); // stored as a secret here, never pushed back
+    if (!m.deleted) {
+      const twin = this.#live().find((x) => x.contentHash === m.contentHash && x.id !== m.id);
+      if (twin?.sensitive) secret = true;
+      if (twin && twin.id < m.id) {
+        m = tombstoned(m);
+        push = true;
+      } else if (twin) this.#tombstone([twin], now);
+    }
+    if (push) { const t = this.#next(now); this.#bump(m, t); this.#used(t); }
+    const next = { ...m, sensitive: (row?.sensitive ?? false) || (secret && !m.deleted), dirty: push, localOnly: false };
+    if (row) Object.assign(row, next);
+    else this.rows.set(r.id, next);
+    return m;
   }
 
   /** Retention is per device: clips beyond maxItems become local-only tombstones (never pushed). */
   prune(maxItems, now) {
     const victims = this.#live().filter((r) => !r.pinned).sort((a, b) => b.lastUsedAt - a.lastUsedAt).slice(maxItems);
-    for (const r of victims) this.#tombstone(r, now, false);
+    this.#tombstone(victims, now, false);
   }
 
   /** Dirty rows that may leave the device, oldest edit first (ties: insertion order). */
@@ -90,7 +179,8 @@ export class Store {
     return [...this.rows.values()]
       .filter((r) => r.dirty && (!r.sensitive || (r.deleted && r.deviceId !== this.deviceId)))
       .sort((a, b) => a.updatedAt - b.updatedAt)
-      .map(({ sensitive, dirty, ...rec }) => ({ v: 1, ...rec }));
+      // Unknown fields go back as they came; a newer v is never down-converted.
+      .map((row) => { const { extra, v, ...rec } = recordOf(row); return { ...extra, ...rec, v: Math.max(v, VERSION) }; });
   }
 
   markSynced(records) {
@@ -103,25 +193,42 @@ export class Store {
   markAllDirty() { for (const r of this.#live()) r.dirty = true; }
 
   // Edits act on live clips only: a tombstone (above all a local-only prune one) never changes again here.
+  // The edited field's stamp is the row's new version (last use: see lastUse).
   #edit(id, now, f) {
     const r = this.rows.get(id);
-    if (r && !r.deleted) { f(r); r.updatedAt = now; r.dirty = true; }
+    if (!r || r.deleted) return;
+    const t = this.#next(now);
+    f(r, this.#bump(r, t), t);
+    r.dirty = true;
+    this.#used(t);
   }
-  delete(id, now) { const r = this.rows.get(id); if (r && !r.deleted) this.#tombstone(r, now); }
-  setPinned(id, pinned, now) { this.#edit(id, now, (r) => (r.pinned = pinned)); }
-  touch(id, now) { this.#edit(id, now, (r) => (r.lastUsedAt = now)); }
-  clearHistory(now) { for (const r of this.#live()) if (!r.pinned) this.#tombstone(r, now); }
+  delete(id, now) { const r = this.rows.get(id); if (r && !r.deleted) this.#tombstone([r], now); }
+  setPinned(id, pinned, now) { this.#edit(id, now, (r, at) => Object.assign(r, { pinned, pinnedAt: at })); }
+  touch(id, now) { this.#edit(id, now, (r, at, t) => Object.assign(r, { lastUsedAt: lastUse(r, t), lastUsedBy: this.deviceId })); }
+  clearHistory(now) { this.#tombstone(this.#live().filter((r) => !r.pinned), now); }
 
   /** What the vectors compare: display order, every row, and what would be pushed. */
   state() {
     const live = this.#live().sort((a, b) => b.pinned - a.pinned || b.lastUsedAt - a.lastUsedAt).map((r) => r.id);
     const rows = {};
     for (const r of [...this.rows.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
-      const { deleted, pinned, text, sensitive, updatedAt, lastUsedAt, deviceId } = r;
-      rows[r.id] = { deleted, pinned, text, sensitive, updatedAt, lastUsedAt, deviceId };
+      const { deleted, pinned, pinnedAt, text, sensitive, updatedAt, lastUsedAt, lastUsedBy, deviceId } = r;
+      rows[r.id] = { deleted, pinned, pinnedAt, text, sensitive, updatedAt, lastUsedAt, lastUsedBy, deviceId };
+      // A secret's stored title is the platform's synthetic label, which the model doesn't make.
+      if (!sensitive) Object.assign(rows[r.id], { title: r.title, titleSrc: r.titleSrc });
     }
     return { live, rows, pending: this.pendingSync().map((r) => r.id).sort() };
   }
+}
+
+/**
+ * The clip a device puts on its clipboard after a pull (Mac remotePick, Android clipboardPick): the newest
+ * text last copied on another device (T10: `lastUsedBy`, never an echo of our own use) within 5 min and
+ * after our own last copy.
+ */
+export function pick(records, me, after, now) {
+  return records.filter((r) => !r.deleted && r.text != null && r.lastUsedBy !== me && r.lastUsedAt > after
+    && r.lastUsedAt > now - 5 * 60_000).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
 }
 
 /** Runs one vector's steps on fresh model stores. Returns stores by device id. */
@@ -132,10 +239,19 @@ export function run(vector, check = () => {}) {
     const at = `${vector.name} step ${i} (${s.op})`;
     switch (s.op) {
       case "upsertLocal": st.upsertLocal(s); break;
-      case "applyRemote": check(st.applyRemote(s.record, s.now), s.expectChanged, at); break;
+      case "applyRemote": check(st.applyRemote(s.record, s.now) != null, s.expectChanged, at); break;
       case "prune": st.prune(s.maxItems, s.now); break;
       case "markAllDirty": st.markAllDirty(); break;
-      case "pendingSync": check(st.pendingSync().map((r) => r.id).sort(), [...s.expectIds].sort(), at); break;
+      case "pendingSync": {
+        const recs = st.pendingSync();
+        check(recs.map((r) => r.id).sort(), [...s.expectIds].sort(), at);
+        // expectJson: id → fields the pushed record's JSON must hold (unknown ones included).
+        for (const [id, want] of Object.entries(s.expectJson ?? {})) {
+          const got = recs.find((r) => r.id === id) ?? {};
+          check(Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])), want, at);
+        }
+        break;
+      }
       case "ackSynced": st.markSynced(st.pendingSync().filter((r) => s.ids.includes(r.id))); break;
       case "delete": st.delete(s.id, s.now); break;
       case "setPinned": st.setPinned(s.id, s.pinned, s.now); break;
@@ -145,9 +261,11 @@ export function run(vector, check = () => {}) {
       case "deliver": {
         const from = stores[s.from], to = stores[s.to];
         const batch = from.pendingSync();
-        const applied = batch.filter((r) => to.applyRemote(r, s.now)).map((r) => r.id).sort();
+        const merged = batch.map((r) => to.applyRemote(r, s.now)).filter(Boolean);
         from.markSynced(batch);
-        check(applied, s.expectApplied, at);
+        check(merged.map((r) => r.id).sort(), s.expectApplied, at);
+        // expectPick: what the receiver would put on its clipboard (`pickAfter` = its own last copy).
+        if ("expectPick" in s) check(pick(merged, s.to, s.pickAfter ?? 0, s.now)?.id ?? null, s.expectPick, at);
         break;
       }
       default: throw new Error(`${at}: unknown op`);

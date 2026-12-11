@@ -9,7 +9,7 @@ private let vectorsDir = URL(fileURLWithPath: #filePath)
   .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
   .appending(path: "protocol/vectors")
 
-private func vector<T: Decodable>(_ name: String, _: T.Type) throws -> T {
+func vector<T: Decodable>(_ name: String, _: T.Type) throws -> T {
   try JSONDecoder().decode(T.self, from: Data(contentsOf: vectorsDir.appending(path: name)))
 }
 
@@ -56,8 +56,12 @@ func checkSync() throws {
   try checkSyncVectors()
   try checkPackVectors()
   try checkSyncScenarioVectors()
+  try checkMergeVectors()
   checkMigrationsFrozen()
   try checkSyncMerge()
+  try checkHlc()
+  try checkPinVsTouch()
+  try checkAutoTitle()
   checkRemotePick()
   checkRetryPolicy()
 }
@@ -87,43 +91,56 @@ private func checkRetryPolicy() {
 
 /// Cmd+V after a phone copy: newest fresh text from another device, never older than our own copy.
 private func checkRemotePick() {
-  func rec(_ id: String, _ dev: String, _ used: Int64, kind: String = "text", deleted: Bool = false)
+  func rec(_ id: String, _ dev: String, _ used: Int64, kind: String = "text", by: String? = nil)
     -> SyncRecord
   {
     SyncRecord(
       id: id, createdAt: used, updatedAt: used, lastUsedAt: used, deviceId: dev, kind: kind,
-      text: "t",
-      contentHash: id, pinned: false, deleted: deleted)
+      text: "t", contentHash: id, pinned: false, deleted: false, lastUsedBy: by ?? dev)
   }
   let now: Int64 = 1_000_000_000
+  var gone = rec("gone", "phone", now)
+  gone.deleted = true
   let rs = [
     rec("old", "phone", now - 11 * 60_000), rec("a", "phone", now - 5_000),
     rec("b", "phone", now - 1_000),
     rec("mine", "mac", now), rec("img", "phone", now, kind: "image"),
-    rec("gone", "phone", now, deleted: true),
+    gone,
   ]
   let phone = Array(rs[0...2])
   precondition(
-    remotePick(rs.filter { $0.id != "mine" }, after: 0, now: now)?.id == "img",
+    remotePick(rs.filter { $0.id != "mine" }, me: "mac", after: 0, now: now)?.id == "img",
     "newest phone clip, images too")
-  precondition(remotePick(phone, after: now - 2_000, now: now)?.id == "b", "after our copy")
-  precondition(remotePick(phone, after: now - 500, now: now) == nil, "Mac copied later: keep it")
+  precondition(
+    remotePick(phone, me: "mac", after: now - 2_000, now: now)?.id == "b", "after our copy")
+  precondition(
+    remotePick(phone, me: "mac", after: now - 500, now: now) == nil, "Mac copied later: keep it")
   // QA #12: our own clip copied again on the phone comes back newer: it goes on the pasteboard.
   precondition(
-    remotePick([rec("mine", "mac", now)], after: now - 5_000, now: now)?.id == "mine",
-    "re-copied elsewhere")
+    remotePick([rec("mine", "mac", now, by: "phone")], me: "mac", after: now - 5_000, now: now)?.id
+      == "mine", "re-copied elsewhere")
+  // T10: a fresh record whose last use was here (only pinned on the phone) never echoes back.
+  precondition(
+    remotePick([rec("mine", "mac", now)], me: "mac", after: now - 5_000, now: now) == nil,
+    "last used here")
+  precondition(
+    remotePick([rec("a", "phone", now, by: "mac")], me: "mac", after: 0, now: now) == nil,
+    "phone's clip, last used here")
   // QA #17: a saved (downloaded) image isn't a copy.
   var saved = rec("dl", "phone", now, kind: "image")
   saved.sourceApp = "Saved image"
-  precondition(remotePick([saved], after: 0, now: now) == nil, "saved images stay in history")
+  precondition(
+    remotePick([saved], me: "mac", after: 0, now: now) == nil, "saved images stay in history")
   // T00 H9: phone screenshots and Mac screenshot files only appeared: history only.
   for src in ["Screenshot", "com.apple.screenshot.launcher"] {
     saved.sourceApp = src
-    precondition(remotePick([saved], after: 0, now: now) == nil, "\(src) stays in history")
+    precondition(
+      remotePick([saved], me: "mac", after: 0, now: now) == nil, "\(src) stays in history")
   }
   saved.sourceApp = "com.apple.Preview"
   precondition(
-    remotePick([saved], after: 0, now: now)?.id == "dl", "a copied image goes on the pasteboard")
+    remotePick([saved], me: "mac", after: 0, now: now)?.id == "dl",
+    "a copied image goes on the pasteboard")
   precondition(
     Sync.relayError(413).contains("full") && Sync.relayError(410).contains("unpaired"),
     "readable errors")
@@ -144,7 +161,7 @@ private func checkRemotePick() {
   precondition(
     pictureData([("public.file-url", Data([1])), ("public.png", png)]) == png,
     "preview skips the file URL")
-  precondition(remotePick([rs[0]], after: 0, now: now) == nil, "too old")
+  precondition(remotePick([rs[0]], me: "mac", after: 0, now: now) == nil, "too old")
 }
 
 @MainActor
@@ -232,8 +249,8 @@ private func checkSyncMerge() throws {
     precondition(ok108, "touch synced")
     var stale = newer[0]
     stale.updatedAt = 15
-    let ok112 = try a.applyRemote(stale)
-    precondition(!ok112, "older version loses")
+    let ok112 = try a.applyRemote(stale) == nil
+    precondition(ok112, "older version changes nothing")
 
     try a.clearHistory(now: 30)
     try send(a, b, now: 31)
@@ -241,6 +258,94 @@ private func checkSyncMerge() throws {
     precondition(ok117, "delete synced")
     // Twins and local-only prune tombstones: protocol/vectors/sync-scenarios.json.
   }
+}
+
+/// T10: the clock is monotonic, capped at now + 10 min by a remote stamp, and survives a restart.
+@MainActor
+private func checkHlc() throws {
+  let h = Hlc(0)
+  precondition(
+    h.next(100) == 100 && h.used(100) && h.next(100) == 101 && h.next(50) == 101, "monotonic")
+  precondition(!h.used(99) && h.lastSeen == 100, "never back")
+  h.observe(100 + 3 * 3_600_000, now: 200)
+  precondition(h.lastSeen == 200 + Hlc.maxAhead, "a fast clock moves ours at most 10 min ahead")
+  precondition(h.next(300) == 201 + Hlc.maxAhead, "stamps go on from the cap")
+  precondition(clockSkewNote(3 * 3_600_000 + 60_000).contains("about 3 h ahead"), "skew note")
+
+  let path = NSTemporaryDirectory() + "kopumi-hlc-\(UUID()).sqlite"
+  defer {
+    for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
+  }
+  var s: Store? = try Store(path: path, deviceId: "mac")
+  let id = try s!.upsert(clip("stamped"), now: 1_000)
+  let other = try Store(path: path, deviceId: "mac")  // the Capturer's connection: same clock
+  precondition(other.hlc === s!.hlc, "one clock per database file")
+  // A remote record from a phone 3 h ahead: the record keeps its stamp, our clock is capped.
+  var phone = try s!.pendingSync(limit: 9)[0]
+  phone.updatedAt = 2_000 + 3 * 3_600_000
+  phone.lastUsedAt = phone.updatedAt
+  phone.lastUsedBy = "phone"
+  let applied = try s!.applyRemote(phone, now: 2_000) != nil
+  let skew = try s!.kv(Store.clockSkewKey)
+  precondition(applied && skew == String(3 * 3_600_000), "applied, skew noted")
+  try other.touch(id: id, now: 2_100)  // an edit of that clip still goes above its stamp
+  let touched = try s!.pendingSync(limit: 9)[0]
+  precondition(touched.updatedAt == phone.updatedAt + 1 && touched.lastUsedBy == "mac", "edit wins")
+  try other.upsert(clip("new"), now: 2_200)
+  let fresh = try s!.pendingSync(limit: 9).first { $0.text == "new" }!
+  precondition(fresh.updatedAt == 2_002 + Hlc.maxAhead, "a new clip: capped clock, not +3 h")
+  s = nil
+  _ = consume other  // both connections closed: a relaunch loads the clock from kv
+  let relaunched = try Store(path: path, deviceId: "mac")
+  precondition(relaunched.hlc.lastSeen == 2_002 + Hlc.maxAhead, "clock survives a restart")
+  try relaunched.setPinned(id: id, true, now: 5)  // wall clock went back: still above
+  let pinned = try relaunched.pendingSync(limit: 9).first { $0.id == id }!
+  precondition(pinned.pinnedAt == phone.updatedAt + 2 && pinned.pinned, "after a restart")
+}
+
+/// T10 acceptance: pin on the Mac and a paste on the phone in the same second leave the clip pinned
+/// on both (and the paste's last use), after at most 2 sync rounds. Two file stores, real methods.
+@MainActor
+private func checkPinVsTouch() throws {
+  try withStores { mac, phone in
+    let id = try mac.upsert(clip("pin me"), now: 1_000)
+    try send(mac, phone, now: 1_001)
+    try mac.setPinned(id: id, true, now: 5_000)
+    try phone.touch(id: id, now: 5_000)  // same millisecond
+    for round in 1...2 {
+      try send(mac, phone, now: 6_000 + Int64(round) * 10)
+      try send(phone, mac, now: 6_001 + Int64(round) * 10)
+    }
+    for s in [mac, phone] {
+      let c = try s.clip(id: id)
+      precondition(c?.pinned == true, "pin survived on \(s.deviceId)")
+      let pending = try s.pendingSync(limit: 9)
+      precondition(pending.isEmpty, "converged on \(s.deviceId): \(pending.map(\.id))")
+    }
+    let both = try [mac, phone].map { try $0.records(forCheck: id) }
+    precondition(SyncRules.same(both[0], both[1]) && both[0].lastUsedBy == "dev-b", "same on both")
+  }
+}
+
+/// T10: an auto title is stamped createdAt and goes out, but never overrides a user's title.
+@MainActor
+private func checkAutoTitle() throws {
+  let s = try Store(path: ":memory:", deviceId: "mac")
+  let id = try s.upsert(clip("titled"), now: 1_000)
+  try s.markSynced(try s.pendingSync(limit: 9))
+  try s.saveEnrichment(id: id, title: "Auto", ocr: nil, embedding: nil, now: 2_000)
+  let a = try s.records(forCheck: id)
+  precondition(
+    a.title == "Auto" && a.titleSrc == "auto" && a.titleAt == a.createdAt && a.updatedAt >= 2_000,
+    "auto title stamped")
+  let out = try s.pendingSync(limit: 9).map(\.id)
+  precondition(out == [id], "auto title goes out")
+  try s.run(
+    "UPDATE clips SET title='Mine', titleSrc='user', titleAt=3000, dirty=0 WHERE id=?", [id])
+  try s.saveEnrichment(id: id, title: "Auto 2", ocr: nil, embedding: nil, now: 4_000)
+  let b = try s.records(forCheck: id)
+  let quiet = try s.pendingSync(limit: 9).isEmpty
+  precondition(b.title == "Mine" && b.titleSrc == "user" && quiet, "a user title is kept")
 }
 
 /// Every Store migration that shipped, hashed: editing one fails here. A new migration appends
@@ -251,6 +356,8 @@ private let frozenMigrations = [
   "0d9e80fc06ad43a5280724a6b584865d81e7008ec56bc5dfffcb23a99750152c",  // v3 secrets out of FTS
   "cafa76d88f27e833a7cf9c5abeafae53f39489ef4df5a7df8e7f696d820bd49f",  // v4 secrets by title only
   "2b9698a1a40e6f5860b851c103d3db7f30bec0f55a842b020bd5ff9a7a6f2c79",  // v5 localOnly tombstones
+  "78079b3f86aa57a545a67af1d5cfe5d2cf57c0ac6c2e991a1285a990d52db584",  // v6 unknown record fields
+  "a8f2aa7528b7568bd35762115d9ea8216528328e2bcb5245a8a173cb3fdead1b",  // v7 per-field merge (T10)
 ]
 
 @MainActor
@@ -284,188 +391,13 @@ private func checkPackVectors() throws {
         id: "\($0)", createdAt: 0, updatedAt: 0, lastUsedAt: 0, deviceId: "mac", kind: "text",
         contentHash: "h\($0)", pinned: false, deleted: false)
     }
-    let p = Sync.pack(recs) { String(repeating: "A", count: c.sizes[Int($0.id)!]) }
+    let p = Sync.pack(recs, writer: "me") { String(repeating: "A", count: c.sizes[Int($0.id)!]) }
     precondition(
       p.batch.map { Int($0.id)! } == c.batch && p.tooBig.map { Int($0.id)! } == c.tooBig
         && p.envelopes.count == p.batch.count, "pack vector \(c.name)")
+    // T10: the envelope names the writer (the relay's tie-break), not the clip's creator.
+    precondition(p.envelopes.allSatisfy { $0["dev"] as? String == "me" }, "envelope dev")
   }
-}
-
-/// One step or expectation value in protocol/vectors/sync-*.json (format in SYNC.md).
-private enum JSONValue: Decodable, Equatable, CustomStringConvertible {
-  case bool(Bool)
-  case num(Int64)
-  case str(String)
-  case null
-  init(from d: Decoder) throws {
-    let c = try d.singleValueContainer()
-    if c.decodeNil() {
-      self = .null
-    } else if let b = try? c.decode(Bool.self) {
-      self = .bool(b)
-    } else if let n = try? c.decode(Int64.self) {
-      self = .num(n)
-    } else {
-      self = .str(try c.decode(String.self))
-    }
-  }
-  var description: String {
-    switch self {
-    case .bool(let b): "\(b)"
-    case .num(let n): "\(n)"
-    case .str(let s): s.debugDescription
-    case .null: "null"
-    }
-  }
-}
-
-private struct SyncVector: Decodable {
-  struct Step: Decodable {
-    let op: String
-    var on, id, text, image, data, from, to: String?
-    var now: Int64?
-    var record: SyncRecord?
-    var expectChanged, pinned: Bool?
-    var maxItems: Int?
-    var expectIds, ids, expectApplied: [String]?
-  }
-  struct Expect: Decodable {
-    var live, pending, blobs: [String]?
-    var rows: [String: [String: JSONValue]]?
-  }
-  let name: String
-  var pending: String?
-  var platforms: [String]?
-  let devices: [String]
-  let steps: [Step]
-  var exactRows: Bool?
-  let expect: [String: Expect]
-}
-
-/// Shared sync scenarios and seeded fuzz sequences (protocol/vectors/sync-*.json, format in
-/// SYNC.md) through the real Store methods, one in-memory store per device.
-@MainActor
-private func checkSyncScenarioVectors() throws {
-  var ran = 0
-  for file in ["sync-scenarios.json", "sync-fuzz.json"] {
-    for v in try vector(file, [SyncVector].self) {
-      if let task = v.pending {
-        print("skipped sync vector \"\(v.name)\": pending \(task)")
-      } else if let only = v.platforms, !only.contains("mac") {
-        print("skipped sync vector \"\(v.name)\": \(only.joined(separator: ", ")) only")
-      } else {
-        try runSyncVector(v)
-        ran += 1
-      }
-    }
-  }
-  precondition(ran >= 212, "sync vectors ran: \(ran)")
-}
-
-@MainActor
-private func runSyncVector(_ v: SyncVector) throws {
-  var stores: [String: Store] = [:]
-  for d in v.devices { stores[d] = try Store(path: ":memory:", deviceId: d) }
-  for (i, s) in v.steps.enumerated() {
-    let ok = try runSyncStep(s, stores: stores, default: v.devices[0])
-    precondition(ok == nil, "sync vector \"\(v.name)\": step \(i) \(s.op): \(ok ?? "")")
-  }
-  for (dev, e) in v.expect {
-    if let bad = try syncMismatch(stores[dev]!, e, exactRows: v.exactRows == true) {
-      preconditionFailure("sync vector \"\(v.name)\": \(dev) \(bad)")
-    }
-  }
-}
-
-/// Runs one step; returns what didn't match, or nil.
-@MainActor
-private func runSyncStep(_ s: SyncVector.Step, stores: [String: Store], default dev: String) throws
-  -> String?
-{
-  let st = stores[s.on ?? dev]!
-  let now = s.now ?? 0
-  let id = s.id ?? ""
-  switch s.op {
-  case "upsertLocal":
-    if let img = s.image {
-      let d = Data(img.utf8)
-      let c = NewClip(
-        kind: .image, text: nil, contentHash: Watcher.hash("image", d), blobs: [("public.png", d)])
-      try st.upsert(c, now: now, id: id)
-    } else if let t = s.text {
-      let c = NewClip(
-        kind: classify(t).kind, text: t, contentHash: Watcher.hash("text", Data(t.utf8)),
-        sensitive: isSensitive(t))
-      try st.upsert(c, now: now, id: id)
-    }
-  case "applyRemote":
-    guard let r = s.record else { return "no record" }
-    let changed = try st.applyRemote(r, now: now)
-    if let want = s.expectChanged, changed != want { return "changed \(changed)" }
-  case "saveBlob": try st.saveBlob(id: id, uti: "public.data", data: Data((s.data ?? "").utf8))
-  case "prune": try st.prune(maxItems: s.maxItems ?? 0, now: now)
-  case "markAllDirty": try st.markAllDirty()
-  case "pendingSync":
-    let got = try st.pendingSync(limit: 100_000).map(\.id).sorted()
-    if got != (s.expectIds ?? []).sorted() { return "\(got)" }
-  case "ackSynced":
-    let ids = Set(s.ids ?? [])
-    try st.markSynced(try st.pendingSync(limit: 100_000).filter { ids.contains($0.id) })
-  case "delete": try st.delete(id: id, now: now)
-  case "setPinned": try st.setPinned(id: id, s.pinned ?? false, now: now)
-  case "touch": try st.touch(id: id, now: now)
-  case "clearHistory": try st.clearHistory(now: now)
-  case "deliver":
-    guard let from = stores[s.from ?? ""], let to = stores[s.to ?? ""] else { return "devices" }
-    let batch = try from.pendingSync(limit: 100_000)
-    var applied: [String] = []
-    for r in batch where try to.applyRemote(r, now: now) { applied.append(r.id) }
-    try from.markSynced(batch)
-    if let want = s.expectApplied, applied.sorted() != want { return "applied \(applied.sorted())" }
-  default: return "unknown op"
-  }
-  return nil
-}
-
-/// Compares one device's store with its `expect`; returns what differs, or nil.
-@MainActor
-private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) throws -> String? {
-  var rows: [String: [String: JSONValue]] = [:]
-  try st.run(
-    "SELECT id, kind, deleted, pinned, text, sensitive, updatedAt, lastUsedAt, deviceId FROM clips"
-  ) { q in
-    let str = { (i: Int32) in st.text(q, i).map(JSONValue.str) ?? .null }
-    let flag = { (i: Int32) in JSONValue.bool(sqlite3_column_int64(q, i) != 0) }
-    let num = { (i: Int32) in JSONValue.num(sqlite3_column_int64(q, i)) }
-    rows[st.text(q, 0) ?? ""] = [
-      "kind": str(1), "deleted": flag(2), "pinned": flag(3), "text": str(4), "sensitive": flag(5),
-      "updatedAt": num(6), "lastUsedAt": num(7), "deviceId": str(8),
-    ]
-  }
-  if let want = e.live, case let got = try st.recent(limit: 100_000, now: 0).map(\.id), got != want
-  {
-    return "live \(got)"
-  }
-  if let want = e.pending, case let got = try st.pendingSync(limit: 100_000).map(\.id).sorted(),
-    got != want
-  {
-    return "pending \(got)"
-  }
-  if let want = e.blobs {
-    var got: [String] = []
-    try st.run("SELECT DISTINCT clipId FROM blobs ORDER BY clipId") {
-      got.append(st.text($0, 0) ?? "")
-    }
-    if got != want { return "blobs \(got)" }
-  }
-  let wantRows = e.rows ?? [:]
-  if exactRows, Set(rows.keys) != Set(wantRows.keys) { return "row ids \(rows.keys.sorted())" }
-  for (id, fields) in wantRows {
-    for (k, want) in fields where rows[id]?[k] != want {
-      return "\(id) \(k) = \(rows[id]?[k].map(\.description) ?? "(no row)"), want \(want)"
-    }
-  }
-  return nil
 }
 
 /// Throwaway test accounts give their relay slot back.

@@ -1,4 +1,4 @@
-# Kopumi sync protocol v1
+# Kopumi sync protocol v2
 
 > **Canonical copy:** `KopumiMacOs/protocol/`. Edit it only there, then run `KopumiMacOs/scripts/sync-protocol.sh`: it rewrites `PROTOCOL.sha256` and copies the folder byte for byte to `KopumiAndroind/protocol/` and `KopumiWeb/protocol/`. Each repo's CI runs `node protocol/check-hash.mjs` and fails if its copy differs.
 
@@ -19,13 +19,20 @@ kopumi://pair?r=<relay base URL, percent-encoded>&a=<accountId>&k=<base64url(acc
 Shown as a QR code (and copyable text). Any paired device can show it.
 
 ## Record
-Plaintext = UTF-8 JSON of one clip (field order doesn't matter, unknown fields are ignored):
+Plaintext = UTF-8 JSON of one clip (field order doesn't matter; a missing optional field means null):
 ```json
-{"v":1,"id":"<uuidv7>","createdAt":0,"updatedAt":0,"lastUsedAt":0,"deviceId":"<uuidv7>",
- "kind":"text","sourceApp":null,"text":"…","title":null,"meta":null,"contentHash":"text:<sha256 hex>",
- "pinned":false,"derivedFrom":null,"deleted":false}
+{"v":2,"id":"<uuidv7>","createdAt":0,"updatedAt":0,"lastUsedAt":0,"lastUsedBy":"<uuidv7>","deviceId":"<uuidv7>",
+ "kind":"text","sourceApp":null,"text":"…","title":null,"titleAt":0,"titleSrc":null,"meta":null,
+ "contentHash":"text:<sha256 hex>","pinned":false,"pinnedAt":0,"derivedFrom":null,"deleted":false}
 ```
 - Times are Unix milliseconds. `meta` is a JSON-object string (as stored) or null.
+- `deviceId` is the device that **created** the clip; `lastUsedBy` the device that last copied or pasted it.
+- `pinnedAt`, `titleAt`: when `pinned` / `title` were last set. `titleSrc`: `"auto"` (made on a device, stamped
+  with `createdAt`), `"user"`, or null when there is no title.
+- **v1 records** (no `pinnedAt`, `titleAt`, `titleSrc`, `lastUsedBy`) read as `pinnedAt = titleAt = 0`,
+  `titleSrc = "auto"` if there is a title, `lastUsedBy = deviceId`.
+- **Unknown fields are kept**: a device stores the fields it doesn't know (and a higher `v`) and sends them back
+  unchanged. It writes `v = max(received v, its own)`, never lower.
 - `contentHash` = `<prefix>:` + lowercase hex SHA-256 of the raw UTF-8 bytes, no normalization. Prefixes: `text`, `files`, `image`. Tombstones: `deleted:<id>`.
 - Tombstone (`deleted: true`): `text`, `title`, `meta` are null.
 - Never sent: sensitive clips, embeddings, OCR text, rich-text blobs. Images send their picture as a separate blob (below).
@@ -36,10 +43,41 @@ The picture of an `image` clip, or the contents of a single copied file (`files`
 
 Sealed record = base64( nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16) ), key `encKey`, AAD = UTF-8 bytes of the clip `id` (the relay can't move a record to another id).
 
-## Order (last writer wins)
-A version is `(updatedAt, deviceId)`, compared lexicographically. The relay and every device keep only the greater version of each id. The envelope carries `ts` (= updatedAt) and `dev` (= deviceId) in the clear so the relay can enforce this. ponytail: this leaks edit times to the relay; ids are UUIDv7 and leak creation time anyway.
+## Order and merge
+**Clock.** Every stamp a device writes (`updatedAt`, `pinnedAt`, `lastUsedAt`, …) comes from a hybrid logical clock:
+plain Int64 milliseconds (safe as a JS number), `next = max(now, lastSeen + 1)`. Applying a remote record sets
+`lastSeen = max(lastSeen, min(its updatedAt, now + 10 min))`: a fast clock elsewhere moves ours at most 10 min ahead.
+`lastSeen` survives restarts. An edit of one clip takes `max(next, its updatedAt + 1)`, so the clip's version always
+grows (even when it came from a clock hours ahead), and the edited field's stamp is that new version, except a
+last use: `max(next, its lastUsedAt + 1)`, enough to win, so a skewed version elsewhere (say a pin from a phone 3 h
+ahead) doesn't put this device's last use hours ahead, where it would block auto-copy of every newer clip. A remote
+stamp more than 10 min ahead is shown once in Sync settings ("another device's clock is about 3 h ahead").
 
-**Same content on two devices** (`contentHash` is unique per device): when a live remote clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(now, its updatedAt + 1)` and pushed. Both devices reach the same result.
+**Relay order.** The envelope carries `ts` (= `updatedAt`) and `dev` (= the **writer's** device id, not the creator)
+in the clear; the relay keeps only the greater `(ts, dev)` of each id. Clients never read `dev`. ponytail: this
+leaks edit times to the relay; ids are UUIDv7 and leak creation time anyway.
+
+**Merge** (`merge(local, remote)`, pure, `vectors/merge.json`): a device never replaces a clip whole, it merges
+the two versions field by field.
+- Content is immutable (`kind, text, meta, contentHash, createdAt, deviceId, derivedFrom`): taken from the live
+  side; two different live contents (never expected) from the greater `(updatedAt, contentHash)`.
+- `deleted` is absorbing: if either side is deleted, the result is a tombstone (restoring makes a new id). A
+  **local-only** tombstone (this device's retention prune) is not a deletion: a remote version brings the clip back.
+- `pinned`: the greater `pinnedAt`; on a tie `pinned = true`.
+- `title`, `titleAt`, `titleSrc` together: `user` beats `auto`, then the greater `titleAt`, then the greater title.
+- `lastUsedAt`, `lastUsedBy`, `sourceApp` together: the greater `lastUsedAt`, then the greater `lastUsedBy`.
+- Unknown fields: whole from the side with the greater `updatedAt` (a tie keeps the local ones); `v` = the max,
+  kept even when nothing else changed. ponytail: a concurrent edit here (say a touch) wins over a newer app's edit
+  of its own fields it hasn't seen yet; give those fields their own stamps in that version if it matters.
+- Strings compare by Unicode code point (= UTF-8 bytes), never UTF-16 units or locale order.
+- `updatedAt` = the greater one. If the result differs from the remote record in any field but `v` and
+  `updatedAt`, it is restamped (`max(next, updatedAt + 1)`) and pushed: the relay may hold the "wrong" whole
+  record, and the restamped merge supersedes it. Both devices compute the same merge, so this settles within
+  two exchanges (the fuzz vectors check it). Local-only columns (OCR, embeddings, expiry, the secret flag) never
+  make a record differ.
+- A secret here is stored with a synthetic title that never syncs, so its title doesn't take part.
+
+**Same content on two devices** (`contentHash` is unique per device): when a live merged clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(next, its updatedAt + 1)` and pushed. Both devices reach the same result.
 
 ## HTTP API
 All requests carry `Authorization: Bearer <authToken>`. The first **write** (POST records, PUT blob, PUT limits) to an unknown `accountId` claims it (stores `sha256(authToken)`); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h.
@@ -63,29 +101,30 @@ Limits: `data` ≤ 400 000 chars of standard base64; a body ≤ 10 MB; per accou
 Clients: a record whose sealed `data` is over the limit stays on its device (never retried); batches stay under the body limit. A pull reply whose `seq` is **below** the requested `since` means the relay lost data: reset the cursor to 0, pull everything, and push everything again (pictures too).
 
 ## Client loop
-1. Pull `since=<cursor>` until `more=false`; apply each record (decrypt, last-writer-wins, collision rule); save cursor.
+1. Pull `since=<cursor>` until `more=false`; apply each record (decrypt, merge, collision rule); save cursor.
 2. Push local changes (dirty, non-sensitive) in batches of ≤ 200; clear dirty for rows that didn't change meanwhile.
 3. Keep the WebSocket open while the app is in use; on `{"seq":N}` with N > cursor, run the loop. Also run on launch, on local change (debounced 1 s), and periodically.
 4. Failures: `401`/`410` (unpaired) and `413` on POST records (account full) stop sync, socket included, until the user taps Sync Now, pairs again, or restarts the app. `413` on a blob PUT skips that blob for good. `400` naming an id skips that record. Anything else (`429`, `5xx`, network) backs off 2 s doubling to 5 min, ±30% jitter; a new local clip, a live hint, wake or a network change retries at once.
 
-Only a real copy takes over another device's clipboard: images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history.
+Only a real copy takes over another device's clipboard: a merged clip whose `lastUsedBy` is another device, used within the last 5 min and after this device's own last copy (so a pin or title change elsewhere never echoes a clip back, and a clip made here and copied again elsewhere does arrive). Images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history.
 
 ## Test vectors
 All in `vectors/`, Node scripts with no deps, byte-identical on every run (the Mac CI regenerates them and fails on any diff). Mac (`Kopumi --check`) and Android (JVM unit tests) both run all of them; neither runs JS.
 - `hash.json`, `crypto.json`, `classify.json`: content hashes, keys/sealing/pairing link, the classifier. `pack.json`: the push batch rule (sealed sizes in, which records go in the batch and which stay local as too big). All from `gen-vectors.mjs`.
 - `sync-scenarios.json`: named merge/prune/upload scenarios. Their expectations are **hand-written** in `gen-vectors.mjs`, and the reference model `model.mjs` (this file made executable) must agree with each one, or generation fails.
-- `sync-fuzz.json`: 200 seeded random op sequences over two devices from `gen-fuzz.mjs`; the expected states are computed by `model.mjs`.
+- `sync-fuzz.json`: 200 seeded random op sequences over two devices from `gen-fuzz.mjs`, each ending with two full exchanges; the expected states are computed by `model.mjs`, and generation fails unless both devices then have nothing to push and hold the same clips.
+- `merge.json`: the pure merge (`merge(local, remote)`) on wire JSON: hand-written cases and 200 seeded random pairs, expectations from `model.mjs`. Each case's merged record (compared whole, a missing field = null) and `needsPush` must match; with `commutes`, so must `merge(remote, local)`.
 
 **Rule:** every merge bug that gets fixed becomes a named scenario first. Vectors describe *intended* behaviour. Where today's code is wrong, fix it (if small) or mark the vector `"pending": "<task>"`: runners skip it and print its name. Never freeze a bug as expected output. `"behavior": "current"` marks a rule a later task will change on purpose. When the model and a platform disagree, settle it against this file, fix the wrong side, and add a named scenario.
 
 **Scenario format** (fuzz vectors use the same one):
 ```json
-{"name":"…", "devices":["dev-a","dev-b"], "platforms":["android"], "pending":"T10", "behavior":"current", "note":"…",
+{"name":"…", "devices":["dev-a","dev-b"], "platforms":["android"], "pending":"T11", "behavior":"current", "note":"…",
  "steps":[{"op":"upsertLocal","on":"dev-b","id":"<uuid>","text":"hello","now":10}, …],
  "exactRows":true,
  "expect":{"dev-a":{"live":["<id>",…],"rows":{"<id>":{"deleted":true,"pinned":false,"text":null,"sensitive":false}},"pending":["<id>"],"blobs":["<id>"]}}}
 ```
 - One fresh in-memory store per device; a step runs on `on` (default: the first device). Every time is an explicit `now`, and every step uses a different `now` (pending records are pushed oldest edit first; equal times would leave their order to SQLite).
 - `platforms` (optional) limits a vector to those runners (`mac`, `android`); others skip it and print why.
-- Ops: `upsertLocal` {id, text | image (its bytes as a UTF-8 string), expiresAt (Android only), now}: a local copy with that id (an existing clip with the same content keeps its own); sensitive iff the platform classifier says so. `applyRemote` {record (a full record as in **Record**), now, expectChanged}. `saveBlob` {id, data, name}: a downloaded picture/file. `prune` {maxItems, now}. `markAllDirty`. `pendingSync` {expectIds, any order}. `ackSynced` {ids}: `markSynced` for those pending records. `delete`/`touch` {id, now}, `setPinned` {id, pinned, now}, `clearHistory` {now}: user edits; on a deleted clip they do nothing. `deliver` {from, to, now, expectApplied}: everything pending on `from` is applied on `to` in `pendingSync` order, then marked synced on `from`; `expectApplied` = ids whose apply returned true, sorted.
-- `expect` per device: `live` = live clip ids in display order (pinned first, then `lastUsedAt` descending); `rows` = fields per id (only the listed fields are compared; `kind`, `deleted`, `pinned`, `text`, `sensitive`, `updatedAt`, `lastUsedAt`, `deviceId`); `pending` = what `pendingSync` would push, sorted; `blobs` = ids with a picture/file stored, sorted. `exactRows`: the store holds exactly the ids in `rows`, no others.
+- Ops: `upsertLocal` {id, text | image (its bytes as a UTF-8 string), expiresAt (Android only), now}: a local copy with that id (an existing clip with the same content keeps its own); sensitive iff the platform classifier says so. `applyRemote` {record (a full record as in **Record**), now, expectChanged}: expectChanged = the merge changed anything here. `saveBlob` {id, data, name}: a downloaded picture/file. `prune` {maxItems, now}. `markAllDirty`. `pendingSync` {expectIds, any order; expectJson: id → fields the pushed record's JSON must hold}. `ackSynced` {ids}: `markSynced` for those pending records. `delete`/`touch` {id, now}, `setPinned` {id, pinned, now}, `clearHistory` {now}: user edits; on a deleted clip they do nothing. `deliver` {from, to, now, expectApplied}: everything pending on `from` is applied on `to` in `pendingSync` order, then marked synced on `from`; `expectApplied` = ids whose apply changed something, sorted; `expectPick` (with `pickAfter`, default 0) = the id the receiver would put on its clipboard (remotePick / clipboardPick on the merged records, with the receiver as "me"), or null.
+- `expect` per device: `live` = live clip ids in display order (pinned first, then `lastUsedAt` descending); `rows` = fields per id (only the listed fields are compared; `kind`, `deleted`, `pinned`, `pinnedAt`, `text`, `title`, `titleSrc`, `sensitive`, `updatedAt`, `lastUsedAt`, `lastUsedBy`, `deviceId`); `pending` = what `pendingSync` would push, sorted; `blobs` = ids with a picture/file stored, sorted. `exactRows`: the store holds exactly the ids in `rows`, no others.

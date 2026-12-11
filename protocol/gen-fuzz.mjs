@@ -3,7 +3,7 @@
 // stores and must end in the same state. Node, no deps: `node protocol/gen-fuzz.mjs`
 // Deterministic: fixed seeds, so the output is byte-identical on every run (CI checks it).
 import { writeFileSync } from "node:fs";
-import { run } from "./model.mjs";
+import { run, same } from "./model.mjs";
 
 /** mulberry32: tiny seeded PRNG. */
 function mulberry32(a) {
@@ -48,6 +48,11 @@ function sequence(seed) {
     else if (r < 0.96) steps.push({ op: "clearHistory", on, now });
     else steps.push({ op: "markAllDirty", on });
   }
+  // Then two full exchanges: every sequence must have converged by the end (T10: no ping-pong).
+  for (const [from, to] of [["dev-a", "dev-b"], ["dev-b", "dev-a"], ["dev-a", "dev-b"], ["dev-b", "dev-a"]]) {
+    now += 10;
+    steps.push({ op: "deliver", from, to, now });
+  }
   return { name: `fuzz ${seed}`, devices: DEVS, steps };
 }
 
@@ -60,6 +65,15 @@ for (let seed = 1; out.length < 200; seed++) {
   let k = 0;
   for (const s of v.steps) if (s.op === "deliver") s.expectApplied = applied[k++][1];
   v.exactRows = true;
+  // Converged: nothing left to push, and every clip both devices hold (not a local secret or a local-only
+  // prune tombstone) is the same on both.
+  const [a, b] = DEVS.map((d) => stores[d]);
+  const shared = (st, id) => { const r = st.rows.get(id); return r && !r.sensitive && !r.localOnly; };
+  for (const st of [a, b]) if (st.pendingSync().length) throw new Error(`${v.name}: ${st.deviceId} still has pending records`);
+  for (const id of a.rows.keys()) {
+    if (!shared(a, id) || !shared(b, id)) continue;
+    if (!same(a.rows.get(id), b.rows.get(id))) throw new Error(`${v.name}: ${id} differs between the devices`);
+  }
   v.expect = Object.fromEntries(Object.entries(stores).map(([d, st]) => [d, st.state()]));
   out.push(v);
 }

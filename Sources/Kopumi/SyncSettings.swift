@@ -9,6 +9,18 @@ final class SyncForm: ObservableObject {
   @Published var error: String?
   @Published var confirmRotate = false
   @Published var showCode = false  // the QR holds the sync key: shown only on request
+  @Published var skew: String?
+}
+
+/// T10: a record stamped more than 10 min ahead of this Mac's clock (Store.clockSkewKey). Shown once.
+func clockSkewNote(_ aheadMs: Int64) -> String {
+  let min = aheadMs / 60_000
+  let amount =
+    min >= 48 * 60
+    ? "\((min + 720) / 1440) days" : min >= 60 ? "\((min + 30) / 60) h" : "\(min) min"
+  return
+    "Another device's clock is about \(amount) ahead. Its changes win sync conflicts until it is "
+    + "corrected: check its date and time settings."
 }
 
 /// Puts a secret on `pb` for this Mac only (no Universal Clipboard), marked concealed and
@@ -101,6 +113,7 @@ struct SyncSection: View {
           }
         }
       }
+      if let skew = form.skew { note(skew) }
       RelayLimitRows(sync: sync)
       HStack {
         Button("Sync Now") { sync.kick(.user) }  // also clears "unpaired" / "account full"
@@ -117,6 +130,13 @@ struct SyncSection: View {
           "Clips on the relay are deleted and this Mac moves to a new sync key. Other devices "
             + "stop syncing until you pair them again. Clips already on each device stay there.")
       }
+    }
+    .onAppear {
+      // One time: shown while this section is open, then forgotten until it happens again.
+      guard let ms = (try? sync.store.kv(Store.clockSkewKey)).flatMap({ $0.flatMap(Int64.init) })
+      else { return }
+      form.skew = clockSkewNote(ms)
+      try? sync.store.setKV(Store.clockSkewKey, nil)
     }
   }
 

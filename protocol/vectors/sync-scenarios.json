@@ -1,6 +1,6 @@
 [
   {
-    "name": "LWW tie broken by deviceId",
+    "name": "the same version again changes nothing; an older one is answered with ours (T10)",
     "devices": [
       "dev-b"
     ],
@@ -35,41 +35,45 @@
           "createdAt": 10,
           "updatedAt": 10,
           "lastUsedAt": 10,
-          "deviceId": "dev-0",
+          "deviceId": "dev-a",
           "kind": "text",
           "sourceApp": null,
-          "text": "tie loses",
+          "text": "tie",
           "title": null,
           "meta": null,
           "pinned": false,
           "derivedFrom": null,
           "deleted": false,
-          "contentHash": "text:58d54a78ced4f6767683720bf14d1d760e89557f4b0c613123581726ae043cd3"
+          "contentHash": "text:6f595eba3f46ceaa9fd0b0a93cb363cad6c66fedd2699850115c8d85d9e5b852"
         },
         "now": 12,
         "expectChanged": false
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": []
       },
       {
         "op": "applyRemote",
         "record": {
           "v": 1,
           "id": "01936c2e-0000-7000-8000-000000000001",
-          "createdAt": 10,
-          "updatedAt": 10,
-          "lastUsedAt": 10,
-          "deviceId": "dev-c",
+          "createdAt": 5,
+          "updatedAt": 9,
+          "lastUsedAt": 5,
+          "deviceId": "dev-a",
           "kind": "text",
           "sourceApp": null,
-          "text": "tie wins",
+          "text": "tie",
           "title": null,
           "meta": null,
           "pinned": false,
           "derivedFrom": null,
           "deleted": false,
-          "contentHash": "text:aec7281b3f1643baa8743ebf456d92fb580f159cb9d55f09abf4012a1bb1d5a5"
+          "contentHash": "text:6f595eba3f46ceaa9fd0b0a93cb363cad6c66fedd2699850115c8d85d9e5b852"
         },
         "now": 13,
-        "expectChanged": true
+        "expectChanged": false
       }
     ],
     "expect": {
@@ -79,17 +83,21 @@
         ],
         "rows": {
           "01936c2e-0000-7000-8000-000000000001": {
-            "text": "tie wins",
-            "deviceId": "dev-c",
-            "updatedAt": 10
+            "text": "tie",
+            "deviceId": "dev-a",
+            "updatedAt": 13,
+            "lastUsedAt": 10
           }
         },
-        "pending": []
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
       }
     }
   },
   {
     "name": "tombstone beats older edit",
+    "note": "T10: its last use (15 > 10) still merges into the tombstone, which goes out again",
     "devices": [
       "dev-a"
     ],
@@ -111,9 +119,9 @@
         "record": {
           "v": 1,
           "id": "01936c2e-0000-7000-8000-000000000001",
-          "createdAt": 20,
+          "createdAt": 10,
           "updatedAt": 20,
-          "lastUsedAt": 20,
+          "lastUsedAt": 10,
           "deviceId": "dev-a",
           "kind": "text",
           "sourceApp": null,
@@ -148,7 +156,7 @@
           "contentHash": "text:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
         },
         "now": 22,
-        "expectChanged": false
+        "expectChanged": true
       }
     ],
     "expect": {
@@ -157,17 +165,20 @@
         "rows": {
           "01936c2e-0000-7000-8000-000000000001": {
             "deleted": true,
-            "text": null
+            "text": null,
+            "lastUsedAt": 15,
+            "updatedAt": 22
           }
         },
-        "pending": []
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
       }
     }
   },
   {
-    "name": "edit newer than tombstone wins",
-    "behavior": "current",
-    "note": "T10 (M6) changes this rule",
+    "name": "delete wins over a newer edit (T10)",
+    "note": "deleted is absorbing; the newer last use still merges into the tombstone, which goes out again",
     "devices": [
       "dev-a"
     ],
@@ -182,12 +193,6 @@
         "op": "delete",
         "id": "01936c2e-0000-7000-8000-000000000001",
         "now": 20
-      },
-      {
-        "op": "pendingSync",
-        "expectIds": [
-          "01936c2e-0000-7000-8000-000000000001"
-        ]
       },
       {
         "op": "ackSynced",
@@ -220,13 +225,109 @@
     ],
     "expect": {
       "dev-a": {
+        "live": [],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "text": null,
+            "lastUsedAt": 30,
+            "updatedAt": 31
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "pin on A vs touch on B: the pin survives, converged in 2 exchanges (T10)",
+    "devices": [
+      "dev-a",
+      "dev-b"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "clip",
+        "now": 10,
+        "on": "dev-a"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 11,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "setPinned",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": true,
+        "now": 20
+      },
+      {
+        "op": "touch",
+        "on": "dev-b",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 21
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 30,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 40,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 50,
+        "expectApplied": []
+      }
+    ],
+    "expect": {
+      "dev-a": {
         "live": [
           "01936c2e-0000-7000-8000-000000000001"
         ],
         "rows": {
           "01936c2e-0000-7000-8000-000000000001": {
-            "deleted": false,
-            "text": "hello",
+            "pinned": true,
+            "pinnedAt": 20,
+            "lastUsedAt": 21,
+            "lastUsedBy": "dev-b",
+            "updatedAt": 30
+          }
+        },
+        "pending": []
+      },
+      "dev-b": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "pinned": true,
+            "pinnedAt": 20,
+            "lastUsedAt": 21,
+            "lastUsedBy": "dev-b",
             "updatedAt": 30
           }
         },
@@ -235,22 +336,343 @@
     }
   },
   {
-    "name": "delete wins over a newer edit",
-    "pending": "T10",
-    "note": "intended after M6; T10 settles the exact rule and un-pends this",
+    "name": "delete vs pin: deleted wins on both (T10)",
     "devices": [
-      "dev-a"
+      "dev-a",
+      "dev-b"
     ],
     "steps": [
       {
         "op": "upsertLocal",
         "id": "01936c2e-0000-7000-8000-000000000001",
-        "text": "hello",
-        "now": 10
+        "text": "clip",
+        "now": 10,
+        "on": "dev-a"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 11,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
       },
       {
         "op": "delete",
+        "on": "dev-a",
         "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "setPinned",
+        "on": "dev-b",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": true,
+        "now": 21
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 30,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 40,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 50,
+        "expectApplied": []
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "text": null,
+            "pinned": true,
+            "updatedAt": 30
+          }
+        },
+        "pending": []
+      },
+      "dev-b": {
+        "live": [],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "text": null,
+            "pinned": true,
+            "updatedAt": 30
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "a user title beats an auto title whatever their times (T10)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 100,
+          "updatedAt": 100,
+          "lastUsedAt": 100,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "notes",
+          "title": "Auto",
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+          "titleSrc": "auto",
+          "titleAt": 100
+        },
+        "now": 101,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 100,
+          "updatedAt": 110,
+          "lastUsedAt": 100,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "notes",
+          "title": "Mine",
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+          "titleSrc": "user",
+          "titleAt": 50
+        },
+        "now": 111,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 100,
+          "updatedAt": 300,
+          "lastUsedAt": 100,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "notes",
+          "title": "Newer auto",
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+          "titleSrc": "auto",
+          "titleAt": 200
+        },
+        "now": 301,
+        "expectChanged": false
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "title": "Mine",
+            "titleSrc": "user",
+            "updatedAt": 301
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "auto titles: the later one wins, a tie goes to the greater title in code point order (T10)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 100,
+          "updatedAt": 100,
+          "lastUsedAt": 100,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "notes",
+          "title": "zebra",
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+          "titleSrc": "auto",
+          "titleAt": 100
+        },
+        "now": 101,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 100,
+          "updatedAt": 110,
+          "lastUsedAt": 100,
+          "deviceId": "dev-c",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "notes",
+          "title": "éclair",
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+          "titleSrc": "auto",
+          "titleAt": 100
+        },
+        "now": 111,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 100,
+          "updatedAt": 120,
+          "lastUsedAt": 100,
+          "deviceId": "dev-c",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "notes",
+          "title": "😀 smile",
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+          "titleSrc": "auto",
+          "titleAt": 100
+        },
+        "now": 121,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 100,
+          "updatedAt": 130,
+          "lastUsedAt": 100,
+          "deviceId": "dev-c",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "notes",
+          "title": "～ tilde",
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+          "titleSrc": "auto",
+          "titleAt": 100
+        },
+        "now": 131,
+        "expectChanged": false
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "title": "😀 smile",
+            "titleSrc": "auto"
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "a v1 record without the new fields: its pin stamp is 0, so a local pin edit wins (T10)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 1,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "old app",
+          "title": "T",
+          "meta": null,
+          "pinned": true,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:e16c47d1b5ac3fa04692682c1dc00e933ee270a4ed4a2cb07732ed32fa932377"
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "setPinned",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": false,
         "now": 20
       },
       {
@@ -264,30 +686,150 @@
         "record": {
           "v": 1,
           "id": "01936c2e-0000-7000-8000-000000000001",
-          "createdAt": 30,
-          "updatedAt": 30,
-          "lastUsedAt": 30,
-          "deviceId": "dev-a",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
           "kind": "text",
           "sourceApp": null,
-          "text": "hello",
-          "title": null,
+          "text": "old app",
+          "title": "T",
           "meta": null,
-          "pinned": false,
+          "pinned": true,
           "derivedFrom": null,
           "deleted": false,
-          "contentHash": "text:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+          "contentHash": "text:e16c47d1b5ac3fa04692682c1dc00e933ee270a4ed4a2cb07732ed32fa932377"
         },
-        "now": 31,
+        "now": 30,
         "expectChanged": false
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "v": 2,
+            "pinned": false,
+            "pinnedAt": 20,
+            "title": "T",
+            "titleSrc": "auto",
+            "titleAt": 0,
+            "lastUsedBy": "dev-b"
+          }
+        }
       }
     ],
     "expect": {
       "dev-a": {
-        "live": [],
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
         "rows": {
           "01936c2e-0000-7000-8000-000000000001": {
-            "deleted": true
+            "pinned": false,
+            "pinnedAt": 20,
+            "lastUsedBy": "dev-b",
+            "updatedAt": 30
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "re-copied on the phone, a Mac clip lands on the Mac pasteboard; an echo of our own use never does (QA #12, T10)",
+    "devices": [
+      "dev-mac",
+      "dev-phone"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "made on the mac",
+        "now": 10,
+        "on": "dev-mac"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-mac",
+        "to": "dev-phone",
+        "now": 20,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "made on the mac",
+        "now": 100000,
+        "on": "dev-phone"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-phone",
+        "to": "dev-mac",
+        "now": 100010,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "pickAfter": 50,
+        "expectPick": "01936c2e-0000-7000-8000-000000000001"
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "mac only",
+        "now": 200000,
+        "on": "dev-mac"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-mac",
+        "to": "dev-phone",
+        "now": 200010,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "expectPick": "01936c2e-0000-7000-8000-000000000002"
+      },
+      {
+        "op": "setPinned",
+        "on": "dev-phone",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "pinned": true,
+        "now": 200020
+      },
+      {
+        "op": "deliver",
+        "from": "dev-phone",
+        "to": "dev-mac",
+        "now": 200030,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "expectPick": null
+      }
+    ],
+    "expect": {
+      "dev-mac": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000002",
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "lastUsedBy": "dev-phone",
+            "deviceId": "dev-mac"
+          },
+          "01936c2e-0000-7000-8000-000000000002": {
+            "pinned": true,
+            "lastUsedBy": "dev-mac"
           }
         },
         "pending": []
@@ -740,9 +1282,7 @@
         "from": "dev-a",
         "to": "dev-b",
         "now": 50,
-        "expectApplied": [
-          "01936c2e-0000-7000-8000-000000000002"
-        ]
+        "expectApplied": []
       },
       {
         "op": "deliver",
@@ -772,7 +1312,7 @@
         "rows": {
           "01936c2e-0000-7000-8000-000000000002": {
             "deleted": true,
-            "updatedAt": 40
+            "updatedAt": 30
           }
         },
         "pending": []
@@ -780,8 +1320,7 @@
     }
   },
   {
-    "name": "unknown v, kind and fields are stored as is",
-    "behavior": "current",
+    "name": "unknown v, kind and fields round-trip unchanged (T10)",
     "devices": [
       "dev-a"
     ],
@@ -789,7 +1328,7 @@
       {
         "op": "applyRemote",
         "record": {
-          "v": 2,
+          "v": 3,
           "id": "01936c2e-0000-7000-8000-000000000001",
           "createdAt": 10,
           "updatedAt": 10,
@@ -804,12 +1343,43 @@
           "derivedFrom": null,
           "deleted": false,
           "contentHash": "text:94fdd56f628543d8841ee4f8628353ec708f295224c840e4a5de3bea209dbeda",
+          "foo": "bar",
           "future": {
-            "x": 1
+            "x": [
+              1,
+              "y",
+              null
+            ]
           }
         },
         "now": 11,
         "expectChanged": true
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "v": 3,
+            "kind": "video",
+            "foo": "bar",
+            "future": {
+              "x": [
+                1,
+                "y",
+                null
+              ]
+            },
+            "lastUsedAt": 20
+          }
+        }
       }
     ],
     "expect": {
@@ -823,14 +1393,254 @@
             "kind": "video"
           }
         },
-        "pending": []
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
       }
     }
   },
   {
-    "name": "a far-future record sticks",
-    "behavior": "current",
-    "note": "the clock-skew cap is T10",
+    "name": "a +3 h clock: our clock moves at most 10 min ahead, an edit of its clip still wins (T10)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "skewed",
+        "now": 10
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10800010,
+          "lastUsedAt": 10800010,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "skewed",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:44f2f920aee5d31fe422d296b9089a9c1a8a47c7a897f4ecabd97195e2b74b3a",
+          "lastUsedBy": "dev-b"
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "new",
+        "now": 30
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "updatedAt": 10800011,
+            "lastUsedAt": 10800011,
+            "lastUsedBy": "dev-a"
+          },
+          "01936c2e-0000-7000-8000-000000000002": {
+            "updatedAt": 600013,
+            "lastUsedAt": 600013
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      }
+    }
+  },
+  {
+    "name": "a skewed device's pin doesn't push our last use hours ahead (T10)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "x",
+        "now": 10
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10800010,
+          "lastUsedAt": 10,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "x",
+          "title": null,
+          "meta": null,
+          "pinned": true,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "lastUsedBy": "dev-a",
+          "pinnedAt": 10800010
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "pinned": true,
+            "updatedAt": 10800011,
+            "lastUsedAt": 600012
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "a newer v on an otherwise equal record is kept (T10)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "same",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:0967115f2813a3541eaef77de9d9d5773f1c0c04314b0bbfe4ff3b3b1c55b5d5"
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 3,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "same",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:0967115f2813a3541eaef77de9d9d5773f1c0c04314b0bbfe4ff3b3b1c55b5d5"
+        },
+        "now": 12,
+        "expectChanged": false
+      },
+      {
+        "op": "setPinned",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": true,
+        "now": 20
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "v": 3,
+            "pinned": true
+          }
+        }
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "pinned": true
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "a far-future record sticks, but never drags our clock along (T10)",
     "devices": [
       "dev-a"
     ],
@@ -900,7 +1710,7 @@
           "contentHash": "text:44f2f920aee5d31fe422d296b9089a9c1a8a47c7a897f4ecabd97195e2b74b3a"
         },
         "now": 30,
-        "expectChanged": true
+        "expectChanged": false
       }
     ],
     "expect": {
@@ -910,11 +1720,13 @@
         ],
         "rows": {
           "01936c2e-0000-7000-8000-000000000001": {
-            "updatedAt": 9999999999999,
-            "lastUsedAt": 9999999999999
+            "updatedAt": 10000000000001,
+            "lastUsedAt": 10000000000000
           }
         },
-        "pending": []
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
       }
     }
   },
