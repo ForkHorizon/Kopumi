@@ -219,7 +219,9 @@ final class Store: @unchecked Sendable {
     self.deviceId = deviceId
     self.path = path
     if readOnly {
-      guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw error() }
+      guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        throw error()
+      }
       sqlite3_busy_timeout(db, 3000)
       return
     }

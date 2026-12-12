@@ -33,7 +33,9 @@ private func run(_ events: [S.Event], from: S = S(), at: Date = t0, jitter: Doub
 private func checkSyncStatusStates() throws {
   let started = run([.start])
   precondition(started.state == .syncing && !started.blocked, "start")
-  let terminal: [(Int, SyncState)] = [(401, .unpaired), (410, .unpaired), (413, .accountFull), (403, .relayFull)]
+  let terminal: [(Int, SyncState)] = [
+    (401, .unpaired), (410, .unpaired), (413, .accountFull), (403, .relayFull),
+  ]
   for (code, want) in terminal {
     let s = run([.start, .failure(RelayError(code), code: code)])
     precondition(s.state == want && s.blocked && s.retryAt == nil, "\(code) → \(want)")
@@ -89,7 +91,8 @@ private func checkSyncStatusHints() throws {
   precondition(nine.hint(host: host, pending: true, device: "Mac") == nil, "9 min: still quiet")
   let long = S.reduce(nine, .failure(.busy, code: 429), now: t0 + 660)
   precondition(long.state == .relayUnreachable(since: t0), "11 min: unreachable \(long.state)")
-  precondition(long.hint(host: host, pending: false, device: "Mac") == nil, "nothing pending: quiet")
+  precondition(
+    long.hint(host: host, pending: false, device: "Mac") == nil, "nothing pending: quiet")
   let shown = long.hint(host: host, pending: true, device: "Mac")
   precondition(shown?.text.hasPrefix("Can't reach relay.example since") == true, "hint \(shown!)")
   precondition(shown?.action == nil, "no action for unreachable")
@@ -97,7 +100,8 @@ private func checkSyncStatusHints() throws {
   let woke = S.reduce(long, .wake, now: t0 + 9_000)
   precondition(woke.state == .syncing && woke.failingSince == nil && woke.retryAt == nil, "wake")
   let blipAfterWake = S.reduce(woke, .failure(.network, code: nil), now: t0 + 9_001)
-  precondition(blipAfterWake.hint(host: host, pending: true, device: "Mac") == nil, "post-wake blip")
+  precondition(
+    blipAfterWake.hint(host: host, pending: true, device: "Mac") == nil, "post-wake blip")
   // a local error is never "can't reach the relay"
   let localLong = S.reduce(nine, .failure(.local, code: nil), now: t0 + 660)
   precondition(localLong.state == .retrying(next: localLong.retryAt!, cause: .local), "local error")
@@ -106,23 +110,28 @@ private func checkSyncStatusHints() throws {
   precondition(back.hint(host: host, pending: true, device: "Mac") == nil, "quiet again")
   precondition(back.text(host: host).hasPrefix("Synced"), "status text")
   let unpaired = run([.start, .failure(.unpaired, code: 410)])
-  precondition(unpaired.hint(host: host, pending: false, device: "Mac")?.action == .repair, "re-pair")
+  precondition(
+    unpaired.hint(host: host, pending: false, device: "Mac")?.action == .repair, "re-pair")
   let full = run([.start, .failure(.accountFull, code: 413)])
   let fullText = full.hint(host: host, pending: false, device: "Mac")?.text ?? ""
-  precondition(fullText.contains("Clear History") && !fullText.contains("image"), "account full hint")
+  precondition(
+    fullText.contains("Clear History") && !fullText.contains("image"), "account full hint")
   precondition(
     run([.start, .failure(.relayFull, code: 403)]).hint(host: host, pending: false, device: "Mac")?
       .action == .otherRelay, "relay full: another relay")
 
   // counters, and what survives a restart
   let counted = run([.start, .skipped(2), .skipped(3), .relayReset, .success])
-  precondition(counted.tooLargeNote(device: "Mac") == "3 clips are too large to sync and stay on this Mac.", "too large note")
+  precondition(
+    counted.tooLargeNote(device: "Mac") == "3 clips are too large to sync and stay on this Mac.",
+    "too large note")
   let restored = SyncStatus(saved: counted.saved)
   precondition(
     restored.skippedTooLarge == 3 && restored.lastSuccess == t0 && restored.relayResetAt == t0
       && restored.state == .off, "saved parts")
 
-  precondition(NSImage(systemSymbolName: S.badgeSymbol, accessibilityDescription: nil) != nil, "badge")
+  precondition(
+    NSImage(systemSymbolName: S.badgeSymbol, accessibilityDescription: nil) != nil, "badge")
   try checkDiagnosticsRedacted()
 }
 

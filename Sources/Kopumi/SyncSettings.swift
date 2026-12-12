@@ -177,7 +177,9 @@ struct SyncSection: View {
     }
     if let n = sync.status.tooLargeNote(device: "Mac") { note(n) }
     if sync.store.sawUniversalClipboard() {
-      note("Universal Clipboard is also on: copies may arrive twice. Turn Handoff off to avoid doubles.")
+      note(
+        "Universal Clipboard is also on: copies may arrive twice. Turn Handoff off to avoid doubles."
+      )
     }
   }
 

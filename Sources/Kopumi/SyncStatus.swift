@@ -170,7 +170,8 @@ struct SyncStatus: Equatable {
       Hint(text: "Sync stopped: this \(device) was unpaired.", action: .repair)
     case .accountFull:
       Hint(
-        text: "Your synced history on the relay is full. Clear History, or Unpair All to start fresh.",
+        text:
+          "Your synced history on the relay is full. Clear History, or Unpair All to start fresh.",
         action: .settings)
     case .relayFull:
       Hint(text: "This relay has no free accounts; use another relay.", action: .otherRelay)
@@ -226,7 +227,8 @@ private func clock(_ d: Date) -> String { d.formatted(date: .omitted, time: .sho
 
 /// Everything "Copy Diagnostics" prints. Deliberately no account, key, token, link or clip field.
 struct SyncDiagnostics {
-  var app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+  var app =
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
   var platform = "macOS"
   var os = ProcessInfo.processInfo.operatingSystemVersionString
   var status: SyncStatus

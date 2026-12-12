@@ -404,8 +404,11 @@ final class Sync: ObservableObject {
   var hint: SyncStatus.Hint? {
     guard let a = account else { return nil }
     var pending = false
-    if case .relayUnreachable = state { pending = (try? store.pendingSync(limit: 1).isEmpty) == false }
-    return status.hint(host: a.relay.host() ?? a.relay.absoluteString, pending: pending, device: "Mac")
+    if case .relayUnreachable = state {
+      pending = (try? store.pendingSync(limit: 1).isEmpty) == false
+    }
+    return status.hint(
+      host: a.relay.host() ?? a.relay.absoluteString, pending: pending, device: "Mac")
   }
 
   /// "Copy Diagnostics": live state plus counts; never a key, token, link or clip text.
@@ -483,7 +486,7 @@ final class Sync: ObservableObject {
               connected = true
             }
           }
-        } catch where gen == generation {
+        } catch  where gen == generation {
           socketConnected = false  // dropped: reconnect below (the sync state doesn't change)
         } catch {
           ws.cancel()

@@ -102,7 +102,8 @@ private func snapshotSync(_ store: Store, to dir: String) throws {
   s = SyncStatus.reduce(s, .skipped(3), now: t)
   s = SyncStatus.reduce(s, .failure(.network, code: nil), now: .now)
   sync.force(s)
-  try store.upsert(NewClip(kind: .text, text: "waiting", contentHash: Watcher.hash("text", Data("waiting".utf8))))
+  try store.upsert(
+    NewClip(kind: .text, text: "waiting", contentHash: Watcher.hash("text", Data("waiting".utf8))))
   try render(section, "\(dir)/settings-sync-unreachable-dark.png", .darkAqua)
 }
 
