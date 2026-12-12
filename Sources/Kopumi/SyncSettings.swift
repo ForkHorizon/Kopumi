@@ -92,8 +92,18 @@ struct SyncSection: View {
 
   private func paired(_ a: SyncAccount) -> some View {
     Group {
-      LabeledContent("Status", value: sync.status)
-      LabeledContent("Relay", value: a.relay.host() ?? a.relay.absoluteString)
+      let host = a.relay.host() ?? a.relay.absoluteString
+      LabeledContent("Status", value: sync.status.text(host: host))
+      health
+      LabeledContent("Relay", value: host)
+      LabeledContent("Diagnostics") {
+        Button("Copy") {  // no key, token, link or clip text (diagnosticsReport)
+          let pb = NSPasteboard.general
+          pb.clearContents()
+          pb.setString(sync.diagnostics(), forType: .string)
+          Paster.remember(pb, id: nil)  // Kopumi's own write: never captured
+        }
+      }
       HStack(alignment: .top, spacing: 16) {
         if form.showCode, let qr = qrImage(a.link, size: 140) {
           Image(decorative: qr, scale: 2).interpolation(.none)
@@ -145,6 +155,29 @@ struct SyncSection: View {
       else { return }
       form.skew = clockSkewNote(ms)
       try? sync.store.setKV(Store.clockSkewKey, nil)
+    }
+  }
+
+  /// T12: last success, what waits, the hint with its one action, and info-only notes.
+  @ViewBuilder private var health: some View {
+    if let last = sync.status.lastSuccess {
+      LabeledContent("Last successful sync", value: last.formatted(.relative(presentation: .named)))
+    }
+    if let n = try? sync.store.pendingCount(), n > 0 {
+      LabeledContent("Waiting to sync", value: "\(n) clip\(n == 1 ? "" : "s")")
+    }
+    if let hint = sync.hint {
+      note(hint.text)
+      switch hint.action {
+      // the account is gone (or the relay has no room): pair again, or on another relay
+      case .repair?: Button("Re-pair…") { sync.use(nil) }
+      case .otherRelay?: Button("Use Another Relay…") { sync.use(nil) }
+      default: EmptyView()
+      }
+    }
+    if let n = sync.status.tooLargeNote(device: "Mac") { note(n) }
+    if sync.store.sawUniversalClipboard() {
+      note("Universal Clipboard is also on: copies may arrive twice. Turn Handoff off to avoid doubles.")
     }
   }
 

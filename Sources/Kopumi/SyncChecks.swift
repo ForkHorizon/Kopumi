@@ -67,30 +67,7 @@ func checkSync() throws {
   checkFreshPick()
   try checkFreshnessVectors()
   checkEchoRing()
-  checkRetryPolicy()
-}
-
-/// T00 H8: which failures stop sync until the user acts, and the backoff.
-private func checkRetryPolicy() {
-  typealias P = RetryPolicy
-  precondition(
-    P.classify(401) == .terminal(.unpaired) && P.classify(410) == .terminal(.unpaired), "unpaired")
-  precondition(P.classify(413) == .terminal(.accountFull), "account full")
-  precondition(P.classify(413, blob: true) == .skipItem, "picture too big: skip it")
-  precondition(P.classify(400, hasId: true) == .skipItem, "one bad record: skip it")
-  for code in [400, 429, 500, 503, nil] {
-    precondition(P.classify(code) == .transient, "transient \(code ?? 0)")
-  }
-  let plain = (0..<10).map { P.nextDelay(attempt: $0, jitter: 0) }
-  precondition(plain == [2, 4, 8, 16, 32, 64, 128, 256, 300, 300], "backoff \(plain)")
-  precondition(P.nextDelay(attempt: 10_000, jitter: 0) == 300, "no overflow")
-  for a in 0..<12 {
-    let base = min(2 * pow(2, Double(a)), 300)
-    let (lo, hi) = (P.nextDelay(attempt: a, jitter: -1), P.nextDelay(attempt: a, jitter: 1))
-    precondition(abs(lo - base * 0.7) < 1e-9 && abs(hi - base * 1.3) < 1e-9, "jitter bounds \(a)")
-    let r = P.nextDelay(attempt: a, jitter: .random(in: -1...1))
-    precondition(r >= base * 0.7 - 1e-9 && r <= base * 1.3 + 1e-9, "jitter in bounds")
-  }
+  try checkSyncStatusReducer()
 }
 
 /// Cmd+V after a phone copy: newest fresh text from another device, never older than our own copy.
@@ -244,7 +221,7 @@ private func send(_ from: Store, _ to: Store, now: Int64) throws {
 }
 
 @MainActor
-private func clip(_ t: String, secret: Bool = false) -> NewClip {
+func clip(_ t: String, secret: Bool = false) -> NewClip {
   NewClip(
     kind: .text, text: t, contentHash: Watcher.hash("text", Data(t.utf8)), sensitive: secret)
 }
@@ -418,6 +395,10 @@ private func checkPackVectors() throws {
   }
 }
 
+@MainActor func healthy(_ s: Sync) -> Bool {
+  if case .healthy = s.state { true } else { false }
+}
+
 /// Throwaway test accounts give their relay slot back.
 func deleteAccount(_ account: SyncAccount) async {
   var req = URLRequest(url: account.base)
@@ -438,9 +419,9 @@ func checkSyncRelay(_ relay: URL) async throws {
   let id = try a.store.upsert(clip("over the relay"))
   await a.syncNow()
   await b.syncNow()
-  precondition(a.status.hasPrefix("Synced"), "A: \(a.status)")
+  precondition(healthy(a), "A: \(a.state)")
   let ok149 = try b.store.recent(limit: 9).map(\.id) == [id]
-  precondition(ok149, "B got the clip: \(b.status)")
+  precondition(ok149, "B got the clip: \(b.state)")
   // An image travels with its picture (uploaded by A, downloaded by B).
   let rep = NSBitmapImageRep(
     bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
@@ -455,7 +436,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   let got = try b.store.blobs(id: img)
   precondition(
     got.count == 1 && got[0].data == png && got[0].uti == "public.png",
-    "B got the picture: \(b.status)")
+    "B got the picture: \(b.state)")
 
   try await checkRelayHousekeeping(a, b, account)
 
@@ -464,7 +445,11 @@ func checkSyncRelay(_ relay: URL) async throws {
   let after = try a.store.upsert(clip("after the huge one"))
   await a.syncNow()
   await b.syncNow()
-  precondition(a.status.hasPrefix("Synced"), "A not wedged: \(a.status)")
+  precondition(healthy(a), "A not wedged: \(a.state)")
+  precondition(a.status.skippedTooLarge == 1, "counted: \(a.status.skippedTooLarge)")
+  try a.store.touch(id: huge)  // pasted again: skipped again, still one clip
+  await a.syncNow()
+  precondition(a.status.skippedTooLarge == 1, "counted once: \(a.status.skippedTooLarge)")
   let bIds = try b.store.recent(limit: 50).map(\.id)
   precondition(
     bIds.contains(after) && !bIds.contains(huge), "B got the later clip, not the huge one")
@@ -474,7 +459,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   // QA relay reset: a cursor past the relay's end means it lost data; A starts over and re-sends.
   try a.store.setKV("cursor:" + account.id, "999999")
   await a.syncNow()
-  precondition(a.status.hasPrefix("Synced"), "A after reset: \(a.status)")
+  precondition(healthy(a) && a.status.relayResetAt != nil, "A after reset: \(a.state)")
   let cur = Int64(try a.store.kv("cursor:" + account.id) ?? "") ?? -1
   precondition(cur > 0 && cur < 999_999, "cursor restarted: \(cur)")
   try b.store.clearHistory()
@@ -491,21 +476,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   req.setValue("Bearer \(account.authToken)", forHTTPHeaderField: "Authorization")
   _ = try await URLSession.shared.data(for: req)
 
-  // T00 H8: the account is gone (410): A stops for good, sends nothing more until Sync Now.
-  try a.store.upsert(clip("after unpair"))
-  await a.syncNow()
-  precondition(a.blocked == .unpaired && a.status.hasPrefix("Unpaired"), "A blocked: \(a.status)")
-  let sent = a.requests
-  for _ in 0..<5 {
-    precondition(!a.kick() && !a.kick(.fresh), "kick does nothing while blocked")
-    a.reconnect()
-    await a.syncNow()
-  }
-  try await Task.sleep(for: .seconds(1))
-  precondition(a.requests == sent, "no request while blocked: \(a.requests - sent)")
-  precondition(a.kick(.user) && a.blocked == nil, "Sync Now clears the block")
-  try await Task.sleep(for: .seconds(1))
-  precondition(a.blocked == .unpaired, "and blocks again if still unpaired")
+  try await checkUnpairedRelay(b, account)
   print("relay sync passed:", relay.absoluteString)
 }
 

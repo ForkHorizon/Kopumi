@@ -18,37 +18,20 @@ private struct PullReply: Decodable {
   let more: Bool
 }
 
-/// What a failed relay call means for the sync loop. Pure, so it's checked (same rules on Android).
-struct RetryPolicy {
-  enum Block: Equatable { case unpaired, accountFull }
-  enum Outcome: Equatable {
-    case terminal(Block)
-    case transient, skipItem
-  }
-
-  /// `code` nil = no reply (network). `blob` = a picture PUT; `hasId` = a 400 naming one record.
-  static func classify(_ code: Int?, blob: Bool = false, hasId: Bool = false) -> Outcome {
-    switch code {
-    case 401, 410: .terminal(.unpaired)
-    case 413: blob ? .skipItem : .terminal(.accountFull)
-    case 400 where hasId: .skipItem
-    default: .transient  // 429, 5xx, other codes, network
-    }
-  }
-
-  /// 2 s doubling to 5 min, ±30%; `jitter` in -1...1 (random in the app, fixed in checks).
-  static func nextDelay(attempt: Int, jitter: Double) -> TimeInterval {
-    let base = min(2 * pow(2, Double(min(attempt, 20))), 300)
-    return base * (1 + 0.3 * max(-1, min(1, jitter)))
-  }
-}
-
 @MainActor
 final class Sync: ObservableObject {
   static var shared: Sync?
 
   @Published private(set) var account: SyncAccount?
-  @Published private(set) var status = "Off"
+  /// Typed sync health (T12); every change goes through `apply`.
+  @Published private(set) var status: SyncStatus
+  var state: SyncState { status.state }
+  /// Unpaired, account full or relay full: nothing syncs until Sync Now, pairing again, or a restart.
+  var blocked: Bool { status.blocked }
+  /// The state or a hint changed: the menu-bar icon follows.
+  var onChange: () -> Void = {}
+  @Published private(set) var socketConnected = false
+  private(set) var lastHintAt: Date?
   let store: Store
   /// After a pull: the records that changed something here, and whether the pull was live (T11).
   var onApplied: ([SyncRecord], _ live: Bool) -> Void = { _, _ in }
@@ -60,12 +43,7 @@ final class Sync: ObservableObject {
   /// When the last WS `{"seq"}` hint came (ms); the next pull is live if it starts within 10 s.
   private var hintAt: Int64 = 0
   private var generation = 0  // bumps on account change so old loops stop
-  /// Unpaired or account full: nothing syncs until Sync Now, pairing again, or a restart.
-  @Published private(set) var blocked: RetryPolicy.Block?
-  /// After a transient failure, automatic kicks wait until then.
-  private var retryAt: Date?
-  private var attempt = 0
-  /// Requests sent to the relay (checks count them).
+  /// Requests and socket connects sent to the relay (checks count them).
   private(set) var requests = 0
   /// Live runs (T11), applied or not (checks count them).
   private(set) var liveRuns = 0
@@ -82,6 +60,31 @@ final class Sync: ObservableObject {
   init(store: Store, account: SyncAccount?) {
     self.store = store
     self.account = account
+    let saved = (try? store.kv(SyncStatus.kvKey)).flatMap { $0 }.flatMap {
+      try? JSONDecoder().decode(SyncStatus.Saved.self, from: Data($0.utf8))
+    }
+    status = SyncStatus.reduce(SyncStatus(saved: saved), account == nil ? .stop : .start, now: .now)
+    status = SyncStatus.reduce(status, .skipped(store.tooLargeCount()), now: .now)
+    if account != nil { save() }
+  }
+
+  /// Snapshots only: show a given state.
+  func force(_ s: SyncStatus) { status = s }
+
+  /// The one way the status changes; saves what `--diagnostics` and a restart read.
+  private func apply(_ e: SyncStatus.Event) {
+    let old = status
+    status = SyncStatus.reduce(status, e, now: .now)
+    if status.saved != old.saved || e == .start || e == .stop { save() }
+    // a failure too: the hint (and the icon badge) also depends on what waits to go up
+    if status.state != old.state || e != .fresh { onChange() }
+  }
+
+  private func save() {
+    var v = status.saved
+    (v.relayHost, v.account) = (account?.relay.host(), account?.id)
+    guard let json = try? JSONEncoder().encode(v) else { return }
+    try? store.setKV(SyncStatus.kvKey, String(decoding: json, as: UTF8.self))
   }
 
   // MARK: account
@@ -90,10 +93,10 @@ final class Sync: ObservableObject {
     if persist { SyncKeychain.save(a) }
     account = a
     generation += 1
-    (blocked, retryAt, attempt) = (nil, nil, 0)
     socket?.cancel(with: .goingAway, reason: nil)
     socket = nil
-    status = a == nil ? "Off" : "Connecting…"
+    socketConnected = false
+    apply(a == nil ? .stop : .start)
     start()
   }
 
@@ -122,25 +125,29 @@ final class Sync: ObservableObject {
   func kick(_ kind: Kick = .auto, hint: Bool = false) -> Bool {
     guard account != nil else { return false }
     if hint { hintAt = nowMs() }
-    if kind == .user, blocked != nil {
-      blocked = nil
-      attempt = 0
+    if kind == .user, blocked {
+      apply(.user)
       generation += 1  // a fresh socket loop; the old one stopped when the block was set
       listen(generation)
+    } else if kind != .auto {
+      apply(kind == .user ? .user : .fresh)
     }
-    if kind != .auto { retryAt = nil }
-    guard blocked == nil else { return false }
-    if let retryAt, retryAt > .now { return false }
+    guard !blocked else { return false }
+    if let r = status.retryAt, r > .now { return false }
     if running {
       again = true
+      if kind == .user { userAgain = true }
       return true
     }
     Task { await syncNow() }
     return true
   }
 
+  /// Sync Now came while a run was in flight: if that run fails, it retries once more.
+  private var userAgain = false
+
   func syncNow() async {
-    guard let a = account, !running, blocked == nil else { return }
+    guard let a = account, !running, !blocked else { return }
     running = true
     defer { running = false }
     repeat {
@@ -158,8 +165,8 @@ final class Sync: ObservableObject {
         // before onApplied, so a fresh phone image can go on the pasteboard
         let fetched = await fetchImages(a)
         let pushed = try await push(a)
-        status = "Synced \(Date().formatted(date: .omitted, time: .shortened))"
-        (attempt, retryAt) = (0, nil)
+        apply(.success)
+        userAgain = false
         // a new picture also needs reading (OCR)
         if !applied.isEmpty || fetched > 0 {
           if live { print("sync: live, pull → applied in \(nowMs() - started) ms") }
@@ -169,14 +176,20 @@ final class Sync: ObservableObject {
           print("sync: pulled \(applied.count), pushed \(pushed)")
         }
       } catch {
-        if case .terminal(let b) = RetryPolicy.classify((error as? SyncError)?.code), account == a {
-          blocked = b
-          status = b == .unpaired ? "Unpaired: pair this Mac again" : "Relay account full"
-          socket?.cancel()  // and the listen loop stops: no requests until the user acts
-        } else {
-          status = "Offline: \(error.localizedDescription)"
-          retryAt = .now + RetryPolicy.nextDelay(attempt: attempt, jitter: .random(in: -1...1))
-          attempt += 1
+        guard account == a else {  // turned off or re-paired meanwhile
+          userAgain = false
+          return
+        }
+        let e = error as? SyncError
+        let kind = e?.kind ?? (error is URLError ? .network : .local)
+        print("sync: failed: \(kind)")
+        apply(.failure(kind, code: e?.code))
+        // and the listen loop stops: no requests until the user acts
+        if blocked { socket?.cancel() }
+        if userAgain {  // Sync Now pressed during this run: it still owes one retry
+          userAgain = false
+          running = false
+          kick(.user)
         }
         return
       }
@@ -196,6 +209,7 @@ final class Sync: ObservableObject {
         // send everything again, pictures included.
         print("sync: relay is behind our cursor (\(reply.seq) < \(since)), resyncing")
         since = 0
+        apply(.relayReset)
         try store.setKV(cursorKey, "0")
         try store.markAllDirty()
         try store.deleteKV(prefix: blobKey(a, ""))
@@ -234,6 +248,7 @@ final class Sync: ObservableObject {
       if !tooBig.isEmpty {
         // ponytail: a huge clip (a log, a dump) stays here instead of blocking every later sync.
         try store.markSynced(tooBig)
+        apply(.skipped(try store.markTooLarge(tooBig.map(\.id))))
         print("sync: kept \(tooBig.count) clip(s) on this Mac: too big to sync")
       }
       if batch.isEmpty { continue }
@@ -242,16 +257,21 @@ final class Sync: ObservableObject {
       req.httpBody = try JSONSerialization.data(withJSONObject: ["records": envelopes])
       let (data, resp) = try await URLSession.shared.data(for: req)
       let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-      if code == 400,
-        let bad = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"]
-          as? String,
+      let bad = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
+      if RelayError(code, hasId: bad != nil) == .tooLarge,
         let r = batch.first(where: { $0.id == bad })
       {
         try store.markSynced([r])  // the relay refuses this one: keep it here, push the rest
+        apply(.skipped(try store.markTooLarge([r.id])))
         print("sync: relay refused \(bad); kept on this Mac")
         continue
       }
-      guard code == 200 else { throw SyncError(Self.relayError(code), code: code) }
+      guard code == 200 else {
+        // 413 "account full" stops sync; a 413 for the body's size doesn't (RelayError)
+        throw SyncError(
+          Self.relayError(code), code: code,
+          kind: RelayError(code, body: String(decoding: data, as: UTF8.self)))
+      }
       try store.markSynced(batch)
       pushed += batch.count
     }
@@ -281,14 +301,8 @@ final class Sync: ObservableObject {
     return (batch, envelopes, tooBig)
   }
 
-  nonisolated static func relayError(_ code: Int) -> String {
-    switch code {
-    case 401, 410: "this device was unpaired"
-    case 413: "the sync account on the relay is full"
-    case 429: "the relay is busy, retrying soon"
-    default: "relay replied \(code)"
-    }
-  }
+  /// Text for a relay code (the typed meaning is `RelayError`).
+  nonisolated static func relayError(_ code: Int) -> String { RelayError(code).text }
 
   // MARK: images (sealed blobs next to the records, see protocol/SYNC.md)
 
@@ -339,7 +353,7 @@ final class Sync: ObservableObject {
         blobRetryAt[r.id] = nil
       } catch {
         print("sync: picture \(r.id) not uploaded: \(error.localizedDescription)")
-        if RetryPolicy.classify((error as? SyncError)?.code, blob: true) == .skipItem {
+        if RelayError((error as? SyncError)?.code, blob: true) == .tooLarge {
           try? store.setKV(key, Self.blobSkip)  // it stays in history here
         } else {
           blobRetryAt[r.id] = now + Self.blobRetry
@@ -386,6 +400,25 @@ final class Sync: ObservableObject {
     return req
   }
 
+  /// The quiet-by-default hint (menu, icon badge, Settings); asks the database only when it matters.
+  var hint: SyncStatus.Hint? {
+    guard let a = account else { return nil }
+    var pending = false
+    if case .relayUnreachable = state { pending = (try? store.pendingSync(limit: 1).isEmpty) == false }
+    return status.hint(host: a.relay.host() ?? a.relay.absoluteString, pending: pending, device: "Mac")
+  }
+
+  /// "Copy Diagnostics": live state plus counts; never a key, token, link or clip text.
+  func diagnostics() -> String {
+    var d = SyncDiagnostics(status: status)
+    d.socketConnected = socketConnected
+    d.lastHintAt = lastHintAt
+    d.blobRetries = blobRetryAt.count
+    store.fillDiagnostics(&d, account: account?.id)
+    d.relayHost = account?.relay.host()
+    return diagnosticsReport(d)
+  }
+
   /// A pull is live when a WS hint came less than 10 s before it started.
   nonisolated static func isLive(hintAt: Int64, pullAt: Int64) -> Bool {
     hintAt > 0 && pullAt - hintAt >= 0 && pullAt - hintAt < Freshness.liveMs
@@ -401,8 +434,10 @@ final class Sync: ObservableObject {
   // MARK: live socket
 
   /// After sleep or a network change: drop the socket (the listen loop reconnects) and catch up.
-  func reconnect() {
+  /// `wake`: after sleep the 10-min count starts over, so a post-wake blip stays quiet.
+  func reconnect(wake: Bool = false) {
     socket?.cancel()
+    if wake { apply(.wake) }
     kick(.fresh)
   }
 
@@ -410,11 +445,12 @@ final class Sync: ObservableObject {
   private func listen(_ gen: Int) {
     Task {
       var delay: Double = 2
-      while gen == generation, blocked == nil, let a = account {
+      while gen == generation, !blocked, let a = account {
         var url = URLComponents(url: a.base.appending(path: "ws"), resolvingAgainstBaseURL: false)!
         url.scheme = url.scheme == "https" ? "wss" : "ws"
         var req = URLRequest(url: url.url!)
         req.setValue("Bearer \(a.authToken)", forHTTPHeaderField: "Authorization")
+        requests += 1
         let ws = URLSession.shared.webSocketTask(with: req)
         socket = ws
         ws.resume()
@@ -442,20 +478,22 @@ final class Sync: ObservableObject {
           while gen == generation {
             if case .string(let s) = try await ws.receive(), s.contains("\"seq\"") {
               delay = 2
+              (socketConnected, lastHintAt) = (true, .now)
               kick(.fresh, hint: connected)  // the relay is reachable again
               connected = true
             }
           }
-        } catch  where gen == generation {
-          status = "Reconnecting…"  // socket dropped; the kick after the backoff sets it again
+        } catch where gen == generation {
+          socketConnected = false  // dropped: reconnect below (the sync state doesn't change)
         } catch {
           ws.cancel()
+          if gen == generation { socketConnected = false }
           return  // sync was turned off or moved to another account
         }
         ws.cancel()
-        guard gen == generation, blocked == nil else { return }
+        guard gen == generation, !blocked else { return }
         try? await Task.sleep(for: .seconds(delay))
-        delay = min(delay * 2, 60)
+        delay = min(delay * 2, 300)  // like the sync backoff; wake and network changes skip it
         kick()  // catch up on anything missed while disconnected
       }
     }

@@ -224,7 +224,7 @@ struct RelayLimitRows: View {
     do {
       limits = try await sync.relayLimits(set: new)
       error = nil
-      if new != nil, sync.blocked == .accountFull { sync.kick(.user) }
+      if new != nil, sync.state == .accountFull { sync.kick(.user) }
     } catch { self.error = "Relay limits: \(error.localizedDescription)" }
   }
 }
