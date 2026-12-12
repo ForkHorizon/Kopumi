@@ -247,7 +247,8 @@ func checkPurgedStaysDeleted(_ a: Sync, _ b: Sync, _ account: SyncAccount) async
   try b.store.setKV("cursor:" + account.id, "0")
   await b.syncNow()
   let stillGone = try !b.store.recent(limit: 50).map(\.id).contains(gone)
-  precondition(stillGone && b.status.hasPrefix("Synced"), "stays deleted after a full re-pull")
+  let healthy = if case .healthy = b.state { true } else { false }
+  precondition(stillGone && healthy, "stays deleted after a full re-pull")
 }
 
 /// The history size limit: each "when over" choice removes the right clips, never pinned ones,

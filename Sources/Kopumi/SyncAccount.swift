@@ -86,9 +86,12 @@ struct SyncError: LocalizedError {
   let message: String
   /// The relay's HTTP status, if it replied.
   var code: Int?
-  init(_ message: String, code: Int? = nil) {
+  /// What the reply means for the sync loop (T12); from `code` unless the caller knows more.
+  var kind: RelayError
+  init(_ message: String, code: Int? = nil, kind: RelayError? = nil) {
     self.message = message
     self.code = code
+    self.kind = kind ?? RelayError(code)
   }
   var errorDescription: String? { message }
 }

@@ -214,9 +214,17 @@ final class Store: @unchecked Sendable {
       FROM clips WHERE deleted=0;
     """
 
-  init(path: String, deviceId: String) throws {
+  /// `readOnly` (`Kopumi --diagnostics`): no setup, no migration, never a write.
+  init(path: String, deviceId: String, readOnly: Bool = false) throws {
     self.deviceId = deviceId
     self.path = path
+    if readOnly {
+      guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        throw error()
+      }
+      sqlite3_busy_timeout(db, 3000)
+      return
+    }
     guard sqlite3_open(path, &db) == SQLITE_OK else { throw error() }
     sqlite3_busy_timeout(db, 3000)  // the other connection's write: wait, don't fail
     // auto_vacuum here takes effect on a new file only (an old one: enableIncrementalVacuum).

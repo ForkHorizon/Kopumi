@@ -1,5 +1,6 @@
 // App entry: wiring, menu bar item, and the clip history menu.
 import AppKit
+import Network
 import UniformTypeIdentifiers
 
 // a cloud CLI that exits before reading its prompt must not kill the app; the write throws instead
@@ -76,6 +77,15 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-sync-pair"),
   }
   dispatchMain()
 }
+if CommandLine.arguments.contains("--diagnostics") {  // the on-disk DB, read-only; no UI
+  do {
+    try printDiagnostics()
+    exit(0)
+  } catch {
+    print("diagnostics failed:", error)
+    exit(1)
+  }
+}
 if CommandLine.arguments.contains("--check-ai") {  // real on-device models; no UI
   Task {
     await runAIChecks()
@@ -124,6 +134,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
+    addSyncRows()
     addHookRows(AccessGuard.shared?.health.hook ?? .active)
     if let note = AccessGuard.shared?.health.menuNote {
       add(note, #selector(showAccessSheet))
@@ -160,6 +171,19 @@ final class MenuController: NSObject, NSMenuDelegate {
     add("Settings…", #selector(openSettings), key: ",")
     menu.addItem(
       withTitle: "Quit Kopumi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+  }
+
+  /// Only when sync needs the user (T12): what's wrong, then the one thing to do about it.
+  private func addSyncRows() {
+    guard let hint = Sync.shared?.hint else { return }
+    menu.addItem(withTitle: hint.text, action: nil, keyEquivalent: "").isEnabled = false
+    switch hint.action {
+    case .repair?: add("Re-pair…", #selector(openSettings))
+    case .otherRelay?: add("Use Another Relay…", #selector(openSettings))
+    case .settings?: add("Open Sync Settings…", #selector(openSettings))
+    case nil: break
+    }
+    menu.addItem(.separator())
   }
 
   /// Why hold-⌘V is silent and how to fix it: a disabled explanation, then one fix per holder.
@@ -273,11 +297,14 @@ let statusItemMs = msSinceProcessStart()
   if case .pausedBySecureInput(let holder) = health?.hook {
     statusItem.button?.image = lockIcon
     tip = SecureInput.explain(name: holder?.localizedName)
+  } else if health?.menuNote != nil {
+    statusItem.button?.image = Health.blockedIcon
+  } else if let hint = Sync.shared?.hint {
+    statusItem.button?.image = syncIcon  // T12: only when sync needs the user
+    tip = hint.text
   } else {
-    statusItem.button?.image =
-      health?.menuNote != nil
-      ? Health.blockedIcon
-      : NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
+    statusItem.button?.image = NSImage(
+      systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
   }
   statusItem.button?.toolTip = tip ?? health?.menuNote
   statusItem.button?.appearsDisabled = Prefs.isPaused
@@ -291,6 +318,9 @@ let statusItemMs = msSinceProcessStart()
     MainActor.assumeIsolated { refreshStatusIcon() }
   }
 }
+let syncIcon = NSImage(
+  systemSymbolName: SyncStatus.badgeSymbol,
+  accessibilityDescription: "Kopumi: sync needs attention")
 let lockIcon =
   NSImage(systemSymbolName: "lock.doc", accessibilityDescription: "Kopumi: hold-⌘V paused")
   ?? NSImage(systemSymbolName: "lock", accessibilityDescription: "Kopumi: hold-⌘V paused")
@@ -342,6 +372,7 @@ NotificationCenter.default.addObserver(
 watcher.onPending = { panelController.model.pendingChanged($0) }
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
+sync.onChange = refreshStatusIcon
 sync.onApplied = { records, live in
   enricher.kick()
   // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
@@ -389,12 +420,27 @@ sync.start()
 // The socket rarely survives sleep: reconnect and pull what other devices sent meanwhile.
 NSWorkspace.shared.notificationCenter.addObserver(
   forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-) { _ in MainActor.assumeIsolated { sync.reconnect() } }
+) { _ in MainActor.assumeIsolated { sync.reconnect(wake: true) } }
+// A network change (Wi-Fi back, another network): retry now, not after the backoff. The first
+// update is the network at launch: sync.start() already covers it.
+var lastPath: NWPath?
+let pathMonitor = NWPathMonitor()
+pathMonitor.pathUpdateHandler = { path in
+  DispatchQueue.main.async {
+    MainActor.assumeIsolated {
+      defer { lastPath = path }
+      if lastPath != nil, path != lastPath, path.status == .satisfied { sync.reconnect() }
+    }
+  }
+}
+pathMonitor.start(queue: .global(qos: .utility))
 // ponytail: deletes, pastes and enrichment don't notify; a cheap poll pushes them within 10 s.
-// kick() itself waits out a block (unpaired, account full) and the backoff after a failure.
+// Nothing while blocked (unpaired, account full, relay full); kick() waits out the backoff.
 Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
   MainActor.assumeIsolated {
-    if sync.account != nil, (try? store.pendingSync(limit: 1).isEmpty) == false { sync.kick() }
+    if sync.account != nil, !sync.blocked, (try? store.pendingSync(limit: 1).isEmpty) == false {
+      sync.kick()
+    }
   }
 }
 enricher.kick()  // backfill anything not enriched yet

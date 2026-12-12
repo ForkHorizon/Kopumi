@@ -75,12 +75,36 @@ func snapshotPanel(to dir: String) throws {
   }.formStyle(.grouped).frame(width: 520).fixedSize(horizontal: false, vertical: true)
   try render(storage, "\(dir)/settings-storage-light.png", .aqua)
   try render(storage, "\(dir)/settings-storage-dark.png", .darkAqua)
+  try snapshotSync(store, to: dir)
   try snapshotAccess(model, to: dir)
   try snapshotHook(to: dir)
   if let i = model.actions.firstIndex(where: { $0.id == "cloud.summarize" }) {
     model.runAction(i)  // first use of a cloud action → asks before sending
     try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
   }
+}
+
+/// T12: Settings → Sync when this Mac was unpaired, and when the relay was unreachable for 12 min with
+/// clips waiting and some kept here as too large (forced states, no network).
+@MainActor
+private func snapshotSync(_ store: Store, to dir: String) throws {
+  let sync = Sync(store: store, account: .create(relay: URL(string: "https://relay.example.com")!))
+  let section = Form { SyncSection(sync: sync) }.formStyle(.grouped).frame(width: 520)
+    .fixedSize(horizontal: false, vertical: true)
+  let t = Date.now - 720
+  var s = SyncStatus.reduce(SyncStatus(), .start, now: t)
+  s = SyncStatus.reduce(s, .success, now: t - 60)
+  s = SyncStatus.reduce(s, .failure(.unpaired, code: 410), now: t)
+  sync.force(s)
+  try render(section, "\(dir)/settings-sync-unpaired-light.png", .aqua)
+  s = SyncStatus.reduce(s, .start, now: t)
+  s = SyncStatus.reduce(s, .failure(.network, code: nil), now: t)
+  s = SyncStatus.reduce(s, .skipped(3), now: t)
+  s = SyncStatus.reduce(s, .failure(.network, code: nil), now: .now)
+  sync.force(s)
+  try store.upsert(
+    NewClip(kind: .text, text: "waiting", contentHash: Watcher.hash("text", Data("waiting".utf8))))
+  try render(section, "\(dir)/settings-sync-unreachable-dark.png", .darkAqua)
 }
 
 /// Secure Input held by an app (forced): the Settings row and the text HUD.
