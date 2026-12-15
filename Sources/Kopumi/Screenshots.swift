@@ -53,7 +53,7 @@ final class Screenshots {
     Task(priority: .userInitiated) {
       guard let data = await capturer.screenshot(path) else { return }
       onChange()
-      if let img = NSImage(data: data) { Toast.show(img) }
+      Toast.show(picture: data)
     }
   }
 }

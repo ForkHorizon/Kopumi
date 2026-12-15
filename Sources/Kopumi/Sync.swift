@@ -336,7 +336,12 @@ final class Sync: ObservableObject {
         }
         guard now - upAt > Self.blobReupload else { continue }
         let blobs = try store.blobs(id: r.id)
-        guard let img = r.kind == "image" ? imagePayload(blobs) : filePayload(blobs) else {
+        let kind = r.kind
+        // Off the main actor: a legacy TIFF or an over-8 MB picture is re-encoded (T13).
+        let payload = await Task.detached(priority: .utility) {
+          kind == "image" ? imagePayload(blobs) : filePayload(blobs)
+        }.value
+        guard let img = payload else {
           continue
         }
         var req = request(a, "/blobs/\(r.id)", method: "PUT")
@@ -523,23 +528,17 @@ func filePayload(_ blobs: [Blob]) -> (mime: String, data: Data)? {
   return (UTType(b.uti)?.preferredMIMEType ?? "application/octet-stream", b.data)
 }
 
-/// The picture to send for an image clip: PNG/JPEG/HEIC/GIF as copied, TIFF re-encoded as PNG,
-/// and anything over 8 MB as JPEG. Nil if it still doesn't fit.
-func imagePayload(_ blobs: [Blob]) -> (mime: String, data: Data)? {
+/// The picture to send for an image clip: the stored bytes as they are (capture already made them
+/// PNG/HEIC/…, T13). Legacy TIFF rows go as PNG, and anything over 8 MB as HEIC, halved until it
+/// fits. Re-encodes: call it off the main actor. Nil if it isn't a picture.
+nonisolated func imagePayload(_ blobs: [Blob]) -> (mime: String, data: Data)? {
   guard let b = blobs.first(where: { UTType($0.uti)?.conforms(to: .image) == true }),
     let type = UTType(b.uti)
   else { return nil }
   let limit = 8_000_000
-  var mime = type.preferredMIMEType ?? "image/png"
-  var data = b.data
-  if type.conforms(to: .tiff) || data.count > limit {
-    guard let rep = NSBitmapImageRep(data: b.data) else { return nil }
-    let png = data.count <= limit ? rep.representation(using: .png, properties: [:]) : nil
-    if let png, png.count <= limit {
-      (mime, data) = ("image/png", png)
-    } else if let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
-      (mime, data) = ("image/jpeg", jpg)
-    }
+  if !type.conforms(to: .tiff), b.data.count <= limit {
+    return (type.preferredMIMEType ?? "image/png", b.data)
   }
-  return data.count <= limit ? (mime, data) : nil
+  guard let n = ImagePipeline.normalize(b.data, maxBytes: limit, withKey: false) else { return nil }
+  return (n.type.preferredMIMEType ?? "image/png", n.data)
 }

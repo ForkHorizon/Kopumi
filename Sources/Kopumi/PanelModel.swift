@@ -37,7 +37,17 @@ final class PanelModel: ObservableObject {
   private var actionGen = 0
   /// The clip the current result belongs to.
   private var actionClip: String?
-  private var imageCache: (id: String, image: NSImage?)?
+  /// Preview thumbnails by clip id (T13): bounded, decoded off the main thread.
+  private let thumbs: NSCache<NSString, NSImage> = {
+    let c = NSCache<NSString, NSImage>()
+    c.countLimit = 20
+    return c
+  }()
+  /// Loads in flight, and clips with nothing ImageIO can show (their text is shown instead).
+  private var loading: Set<String> = []
+  private(set) var noPicture: Set<String> = []
+  /// Bumped when a thumbnail lands, so the preview redraws.
+  @Published private(set) var thumbsLoaded = 0
 
   init(store: Store, embedder: Embedder) {
     self.store = store
@@ -49,6 +59,7 @@ final class PanelModel: ObservableObject {
 
   func reset() {
     hovered = nil
+    noPicture = []  // a picture still downloading then may be here at the next open
     query = ""
     refresh()
     shown += 1
@@ -276,22 +287,73 @@ final class PanelModel: ObservableObject {
     consent = nil
   }
 
-  /// The picture to preview: an image clip's data, or the first image or PDF of a files clip
-  /// (NSImage draws a PDF's first page).
+  /// The preview picture if it's ready, else nil (and a load starts). Never decodes on the main
+  /// thread: an ImageIO thumbnail at preview size, made in a detached task (T13). The neighbours of
+  /// the selection are prefetched.
   func image(for clip: Clip) -> NSImage? {
-    if let c = imageCache, c.id == clip.id { return c.image }
-    let img =
-      clip.kind == .files
-      ? (clip.text ?? "").split(separator: "\n").lazy.map(String.init)
-        .first {
-          let t = UTType(filenameExtension: ($0 as NSString).pathExtension)
-          return t?.conforms(to: .image) == true || t?.conforms(to: .pdf) == true
-        }
-        .flatMap(NSImage.init(contentsOfFile:))
-      : pictureData((try? store.blobs(id: clip.id)) ?? []).flatMap { NSImage(data: $0) }
-    imageCache = (clip.id, img)
-    return img
+    defer {
+      for i in [selection - 1, selection + 1] where clips.indices.contains(i) { load(clips[i]) }
+    }
+    if let img = thumbs.object(forKey: clip.id as NSString) { return img }
+    load(clip)
+    return nil
   }
+
+  /// Whether the preview shows a picture (or its placeholder) rather than the text.
+  func hasPicture(_ clip: Clip) -> Bool {
+    !noPicture.contains(clip.id)
+      && (clip.kind == .image || (clip.kind == .files && Self.pictureFile(clip) != nil))
+  }
+
+  /// A files clip's first image or PDF.
+  nonisolated static func pictureFile(_ clip: Clip) -> String? {
+    (clip.text ?? "").split(separator: "\n").lazy.map(String.init).first {
+      let t = UTType(filenameExtension: ($0 as NSString).pathExtension)
+      return t?.conforms(to: .image) == true || t?.conforms(to: .pdf) == true
+    }
+  }
+
+  /// Long side of a preview thumbnail in pixels: the preview pane at the screen's scale.
+  static var thumbPixels: Int { Int(640 * (NSScreen.main?.backingScaleFactor ?? 2)) }
+
+  private func load(_ clip: Clip) {
+    let id = clip.id
+    guard hasPicture(clip), !loading.contains(id), thumbs.object(forKey: id as NSString) == nil
+    else { return }
+    loading.insert(id)
+    let file = clip.kind == .files ? Self.pictureFile(clip) : nil
+    let px = Self.thumbPixels
+    let capturer = Capturer.shared
+    let store = store
+    Task {
+      // The blob is read on the Capturer's connection; checks and snapshots have none: main store.
+      var data: Data?
+      if clip.kind == .image {
+        data =
+          if let capturer { await capturer.picture(id: id) } else {
+            pictureData((try? store.blobs(id: id)) ?? [])
+          }
+      }
+      let img = await Task.detached(priority: .userInitiated) { [data] () -> NSImage? in
+        if let file, UTType(filenameExtension: (file as NSString).pathExtension)?
+          .conforms(to: .pdf) == true
+        {
+          return NSImage(contentsOfFile: file)  // first page, drawn as vectors
+        }
+        let thumb =
+          if let data { ImagePipeline.thumbnail(data, maxPixel: px) } else {
+            file.flatMap { ImagePipeline.thumbnail(URL(fileURLWithPath: $0), maxPixel: px) }
+          }
+        return thumb.map { NSImage(cgImage: $0, size: .zero) }
+      }.value
+      loading.remove(id)
+      if let img { thumbs.setObject(img, forKey: id as NSString) } else { noPicture.insert(id) }
+      thumbsLoaded += 1
+    }
+  }
+
+  /// Preview loads in flight (snapshots render once they're in).
+  var thumbsLoading: Bool { !loading.isEmpty }
 
   func appName(_ bundle: String?) -> String? { appDisplayName(bundle) }
 }

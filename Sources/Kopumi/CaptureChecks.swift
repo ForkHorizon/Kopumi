@@ -87,7 +87,8 @@ func checkCaptureParity() throws {
   same(
     Watcher.capture(pb, sourceApp: "x"),
     NewClip(
-      kind: .image, text: nil, sourceApp: "x", contentHash: Watcher.hash("image", png),
+      kind: .image, text: nil, sourceApp: "x", meta: ["w": "2", "h": "2"],
+      contentHash: Watcher.hash("image", png),
       blobs: [(NSPasteboard.PasteboardType.png.rawValue, png)]), "image")
   // Concealed (password manager): nothing at all.
   pb.clearContents()
@@ -128,7 +129,8 @@ private func checkCaptureParityFiles(_ pb: NSPasteboard, png: Data) throws {
   same(
     Watcher.capture(pb, sourceApp: nil),
     NewClip(
-      kind: .image, text: nil, meta: ["file": "shot.png"], contentHash: Watcher.hash("image", png),
+      kind: .image, text: nil, meta: ["file": "shot.png", "w": "2", "h": "2"],
+      contentHash: Watcher.hash("image", png),
       blobs: [
         (UTType.png.identifier, png),
         (NSPasteboard.PasteboardType.fileURL.rawValue, Data(picture.absoluteString.utf8)),

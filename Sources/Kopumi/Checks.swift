@@ -526,13 +526,7 @@ private func checkQAFixes() throws {
   let next = try store.nextToEnrich()?.clip.id
   precondition(next == remote.id, "enriched once the picture is here")
 
-  // QA #21: a phone picture (JPEG/WebP/HEIC) also goes on the pasteboard as TIFF.
-  let item = NSPasteboardItem()
-  addTIFF(item, [(UTType.jpeg.identifier, jpeg)])
-  precondition(item.data(forType: .tiff) != nil, "tiff added")
-  let pngItem = NSPasteboardItem()
-  addTIFF(pngItem, [(UTType.png.identifier, rep.representation(using: .png, properties: [:])!)])
-  precondition(pngItem.data(forType: .tiff) == nil, "png pastes as is")
+  // QA #21 (a phone picture also pastes as TIFF) is checked in checkImagePipeline: lazily now.
 
   try checkQAFinderFiles(dir)
   print("qa checks passed")

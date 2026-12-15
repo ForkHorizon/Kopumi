@@ -5,6 +5,7 @@ import AppKit
 import SQLite3
 import SwiftUI
 import Synchronization
+import UniformTypeIdentifiers
 
 /// Monotonic milliseconds (maintenance budgets; never the wall clock).
 func uptimeMs() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
@@ -40,13 +41,19 @@ extension Store {
     try shred()
   }
 
+  /// Deletes one clip here and on other devices. A tombstone stays as it is (a local-only prune
+  /// one must never become pending).
+  func delete(id: String, now: Int64 = nowMs()) throws {
+    try tombstone(where: "id=? AND deleted=0", [id], now: now)
+  }
+
   /// `sync: false` = local-only (localOnly=1, never pushed); `maintain` purges those at once and
   /// synced ones after 90 days.
   /// Stamped like any edit (Store.stamped): `max(next, updatedAt + 1)`.
   func tombstone(where cond: String, _ args: [Any?], now: Int64, sync: Bool = true) throws {
     try stamped(
       """
-      UPDATE clips SET deleted=1, text=NULL, title=NULL, meta=NULL, ocr=NULL,
+      UPDATE clips SET deleted=1, text=NULL, title=NULL, meta=NULL, ocr=NULL, pixelKey=NULL,
         contentHash='deleted:' || id, updatedAt=max(?, updatedAt + 1), dirty=?, localOnly=? WHERE \(cond)
       """, [sync, !sync] + args, now: now)
     try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
@@ -147,6 +154,7 @@ extension Store {
         } while try int("SELECT changes()") == 500 && !over()
       }
     }
+    try step("pictures") { try backfillPictures(over: over) }
     try step("fts optimize") { try run("INSERT INTO clips_fts(clips_fts) VALUES('optimize')") }
     try step("optimize") { try run("PRAGMA optimize") }
     try step("vacuum") { try incrementalVacuum(until: over) }
@@ -169,6 +177,42 @@ extension Store {
       }
     }
     return done
+  }
+
+  /// T13 backfill: up to 20 pictures stored as TIFF before T13 become lossless PNG (the vacuum
+  /// after it gives the space back), with their pixel key. Never lossy: a picture whose PNG wouldn't
+  /// fit stays TIFF. The row's contentHash is kept: content fields never change once synced.
+  /// ponytail: `meta.file` of such a row may still say .tiff (shown only, never pasted by name).
+  func backfillPictures(over: () -> Bool) throws {
+    var rows: [(id: String, data: Data)] = []
+    try run(
+      """
+      SELECT b.clipId, b.data FROM blobs b JOIN clips c ON c.id = b.clipId
+      WHERE b.uti = 'public.tiff' AND c.deleted = 0 AND c.pixelKey IS NULL LIMIT 20
+      """
+    ) {
+      rows.append(
+        (self.text($0, 0)!, Data(bytes: sqlite3_column_blob($0, 1), count: Int(sqlite3_column_bytes($0, 1)))))
+    }
+    for r in rows where !over() {
+      let n = ImagePipeline.normalize(r.data)
+      if let n, !n.lossy, n.type == .png {
+        try run("BEGIN IMMEDIATE")
+        do {
+          try run("DELETE FROM blobs WHERE clipId=? AND uti='public.tiff'", [r.id])
+          try run(
+            "INSERT OR REPLACE INTO blobs(clipId, uti, data) VALUES(?,?,?)",
+            [r.id, UTType.png.identifier, n.data])
+          try run("UPDATE clips SET pixelKey=? WHERE id=?", [n.pixelKey, r.id])
+          try run("COMMIT")
+        } catch {
+          try? run("ROLLBACK")
+          throw error
+        }
+      } else {  // not converted: never picked again ("?" never matches a capture's key)
+        try run("UPDATE clips SET pixelKey=? WHERE id=?", [n?.pixelKey ?? "?", r.id])
+      }
+    }
   }
 
   /// Settings' storage line: file size, pictures, and free pages a compact would give back.

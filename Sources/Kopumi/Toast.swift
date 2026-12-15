@@ -10,6 +10,14 @@ enum Toast {
 
   static func show(_ image: NSImage) { present(ToastView(image: image), width: 220, seconds: 1.5) }
 
+  /// A stored picture: downsampled off the main thread (no full decode here), then shown (T13).
+  static func show(picture data: Data) {
+    Task.detached(priority: .utility) {
+      guard let thumb = ImagePipeline.thumbnail(data, maxPixel: 440) else { return }  // 220 pt @2x
+      await MainActor.run { show(NSImage(cgImage: thumb, size: .zero)) }
+    }
+  }
+
   /// A one-line text HUD (non-activating, clicks pass through). T06/T18 extend it.
   static func show(text: String) { present(ToastView(text: text), width: 320, seconds: 2.5) }
 
