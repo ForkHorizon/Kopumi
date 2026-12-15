@@ -26,6 +26,17 @@ final class PanelModel: ObservableObject {
   @Published private(set) var consent: (action: ClipAction, prompt: String, escalated: String?)?
   var target: NSRunningApplication?
   var close: () -> Void = {}
+  var isOpen: () -> Bool = { false }
+  /// A paste waiting for its picture to download (T14): progress 0…1 (nil until known), and
+  /// `slow` once it has taken 8 s ("will paste when ready").
+  @Published var download: (id: String, progress: Double?, slow: Bool)?  // set: snapshots
+  private var downloadTask: Task<Void, Never>?
+  /// Pictures from other devices not here yet, so their text isn't searchable (T14's footer).
+  @Published private(set) var unread: [String] = []
+  /// Decoded `meta.thumb`s of rows whose picture isn't here yet (≤ 256 px each).
+  private var cloudThumbs: [String: NSImage] = [:]
+  /// Pictures that landed since the panel opened: a thumbnail decoded meanwhile is stale.
+  private var landed: Set<String> = []
   var openSettings: () -> Void = {}
   /// Pasteboard access: a banner and ghost rows while macOS blocks reading.
   var access: AccessGuard?
@@ -60,6 +71,10 @@ final class PanelModel: ObservableObject {
   func reset() {
     hovered = nil
     noPicture = []  // a picture still downloading then may be here at the next open
+    cloudThumbs = [:]
+    landed = []
+    cancelDownload()  // reopened: the old paste is off (its download goes on in the background)
+    unread = ((try? store.missingBlobs(since: nowMs() - 7 * 86_400_000, limit: 100)) ?? []).map(\.id)
     query = ""
     refresh()
     shown += 1
@@ -153,6 +168,10 @@ final class PanelModel: ObservableObject {
 
   /// Esc: step back one level. Returns false when there's nothing to step back from (→ close).
   func back() -> Bool {
+    if download != nil {  // the paste is off; the download itself goes on in the background
+      cancelDownload()
+      return true
+    }
     if running != nil || result != nil || error != nil || consent != nil {
       resetAction()
       return true
@@ -168,11 +187,103 @@ final class PanelModel: ObservableObject {
     let i = index ?? selection
     guard clips.indices.contains(i) else { return }
     let clip = clips[i]
+    cancelDownload()
+    let blobs = (try? store.blobs(id: clip.id)) ?? []
+    if clip.kind == .image, pictureData(blobs) == nil {
+      fetchThenPaste(clip, forcePlain: forcePlain)
+      return
+    }
     close()
     try? store.touch(id: clip.id)
-    Paster.paste(
-      clip, blobs: (try? store.blobs(id: clip.id)) ?? [],
-      target: target?.bundleIdentifier, forcePlain: forcePlain)
+    Paster.paste(clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain)
+  }
+
+  /// Fetch-on-paste (T14): the panel stays open with a progress ring and pastes when the picture is
+  /// here. After 8 s it says so; Esc gives up. Closed meanwhile, it still pastes, but only into the
+  /// same app if it's still in front; otherwise the picture just goes on the pasteboard. Never a
+  /// pasteboard promise: nothing blocks the target app while the picture downloads.
+  private func fetchThenPaste(_ clip: Clip, forcePlain: Bool) {
+    guard let fetcher = Sync.shared?.fetcher, Sync.shared?.account != nil else {
+      error = "This picture hasn't downloaded, and sync is off."
+      return
+    }
+    let id = clip.id
+    let target = target
+    // The sealed body is base64: ~4/3 of the picture (used when the relay sends no length).
+    let estimate = clip.bytes.map { Int64($0) * 4 / 3 } ?? -1
+    download = (id, nil, false)
+    let started = Date()
+    downloadTask = Task {
+      let slow = Task {
+        try? await Task.sleep(for: .seconds(Self.pasteDeadline))
+        if !Task.isCancelled, download?.id == id { download?.slow = true }
+      }
+      defer { slow.cancel() }
+      do {
+        try await fetcher.fetchNow(id) { [weak self] got, of in
+          let total = of > 0 ? of : estimate
+          guard let self, self.download?.id == id, total > 0 else { return }
+          self.download?.progress = min(1, Double(got) / Double(total))
+        }
+      } catch {
+        guard !Task.isCancelled, download?.id == id else { return }
+        download = nil
+        let why =
+          (error as? BlobError) == .notFound
+          ? "The other device hasn't uploaded it yet (or it expired)." : "Check the connection."
+        if isOpen() { self.error = "Couldn't download this picture. " + why }
+        else { Toast.show(text: "Couldn't download the picture") }
+        return
+      }
+      guard !Task.isCancelled, download?.id == id else { return }
+      download = nil
+      let blobs = (try? store.blobs(id: id)) ?? []
+      guard pictureData(blobs) != nil else {  // never an empty paste
+        if isOpen() { self.error = "This picture is gone (deleted meanwhile)." }
+        return
+      }
+      try? store.touch(id: id)
+      // ⌘V only into the same app, and not after a minute: by then the user has moved on.
+      let inFront =
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == target?.processIdentifier
+        && Date().timeIntervalSince(started) < 60
+      if isOpen() { close() }
+      Paster.paste(
+        clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain, post: inFront)
+      if !inFront { Toast.show(text: "Picture copied — paste with ⌘V") }
+    }
+  }
+
+  /// How long a paste waits before saying it will paste when ready.
+  static let pasteDeadline = 8.0
+
+  private func cancelDownload() {
+    downloadTask?.cancel()
+    downloadTask = nil
+    download = nil
+  }
+
+  /// The footer's "Download": every missing picture, ahead of the eager queue.
+  func downloadUnread() {
+    Sync.shared?.fetcher.enqueue(unread, priority: .high)
+  }
+
+  /// A row's thumbnail for a picture not here yet (`meta.thumb`), decoded off the main thread.
+  func cloudThumb(_ clip: Clip) -> NSImage? {
+    guard clip.cloud, let b64 = clip.thumb else { return nil }
+    if let img = cloudThumbs[clip.id] { return img }
+    guard !loading.contains("t:" + clip.id) else { return nil }
+    loading.insert("t:" + clip.id)
+    Task {
+      let img = await Task.detached(priority: .userInitiated) { () -> NSImage? in
+        Data(base64Encoded: b64).flatMap { ImagePipeline.thumbnail($0, maxPixel: 256) }
+          .map { NSImage(cgImage: $0, size: .zero) }
+      }.value
+      loading.remove("t:" + clip.id)
+      if let img { cloudThumbs[clip.id] = img }
+      thumbsLoaded += 1
+    }
+    return nil
   }
 
   func runAction(_ index: Int? = nil) {
@@ -318,7 +429,8 @@ final class PanelModel: ObservableObject {
 
   private func load(_ clip: Clip) {
     let id = clip.id
-    guard hasPicture(clip), !loading.contains(id), thumbs.object(forKey: id as NSString) == nil
+    guard hasPicture(clip), !loading.contains(id), thumbs.object(forKey: id as NSString) == nil,
+      !(clip.cloud && clip.thumb == nil)  // nothing to show until it downloads (T14)
     else { return }
     loading.insert(id)
     let file = clip.kind == .files ? Self.pictureFile(clip) : nil
@@ -333,6 +445,12 @@ final class PanelModel: ObservableObject {
       } else if clip.kind == .image {
         data = pictureData((try? store.blobs(id: id)) ?? [])
       }
+      // Not downloaded yet: the sealed thumbnail until it lands (blobLanded reloads it, T14).
+      var fromThumb = false
+      if data == nil, clip.cloud {
+        data = clip.thumb.flatMap { Data(base64Encoded: $0) }
+        fromThumb = data != nil
+      }
       let ext = file.map { ($0 as NSString).pathExtension } ?? ""
       let isPDF = UTType(filenameExtension: ext)?.conforms(to: .pdf) == true
       let img = await Task.detached(priority: .userInitiated) { [data] () -> NSImage? in
@@ -346,9 +464,25 @@ final class PanelModel: ObservableObject {
         return thumb.map { NSImage(cgImage: $0, size: .zero) }
       }.value
       loading.remove(id)
-      if let img { thumbs.setObject(img, forKey: id as NSString) } else { noPicture.insert(id) }
+      // The picture landed while its thumbnail was decoding: don't keep the small one.
+      let stale = fromThumb && landed.contains(id)
+      if let img, !stale {
+        thumbs.setObject(img, forKey: id as NSString)
+      } else if img == nil {
+        noPicture.insert(id)
+      }
       thumbsLoaded += 1
     }
+  }
+
+  /// A picture downloaded (T14): its preview loads again, in full.
+  func blobLanded(_ id: String) {
+    thumbs.removeObject(forKey: id as NSString)
+    noPicture.remove(id)
+    unread.removeAll { $0 == id }
+    landed.insert(id)
+    if let i = clips.firstIndex(where: { $0.id == id }) { clips[i].cloud = false }
+    thumbsLoaded += 1
   }
 
   /// Preview loads in flight (snapshots render once they're in).

@@ -135,3 +135,19 @@ func needsTitle(_ kind: ClipKind, _ text: String) -> Bool {
   [.text, .code, .json, .table].contains(kind)
     && (text.count > 200 || text.split(whereSeparator: \.isNewline).count > 3)
 }
+
+extension Store {
+  func embeddingModels() throws -> [String] {
+    var out: [String] = []
+    try run("SELECT DISTINCT model FROM embeddings") { out.append(self.text($0, 0)!) }
+    return out
+  }
+
+  func embeddings(model: String) throws -> [(id: String, vector: [Float])] {
+    var out: [(String, [Float])] = []
+    try run("SELECT clipId, vec FROM embeddings WHERE model=?", [model]) {
+      out.append((self.text($0, 0)!, [Float](data: self.blob($0, 1))))
+    }
+    return out
+  }
+}

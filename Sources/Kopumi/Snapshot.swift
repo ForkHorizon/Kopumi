@@ -300,3 +300,29 @@ func snapshotLossyImage(to dir: String) throws {
   settleThumbs(model)
   try render(panel(model), "\(dir)/panel-image-lossy-light.png", .aqua)
 }
+
+/// T14: a phone picture not downloaded yet shows its sealed thumbnail with a cloud badge; ↩ on it
+/// shows the download progress, then the 8 s "will paste when ready" line; the footer offers OCR.
+@MainActor
+func snapshotCloudImage(to dir: String) throws {
+  let store = try Store(path: ":memory:", deviceId: "snapshot")
+  try store.upsert(NewClip(kind: .text, text: "copied on this Mac", contentHash: "local"), now: 1)
+  let pic = Watcher.imageClip(
+    encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: "com.apple.Preview")!
+  let meta = String(data: try JSONEncoder().encode(pic.meta), encoding: .utf8)
+  let t = nowMs()
+  try store.applyRemote(
+    SyncRecord(
+      id: uuidv7(now: t), createdAt: t, updatedAt: t, lastUsedAt: t, deviceId: "phone",
+      kind: "image", sourceApp: nil, text: nil, title: nil, meta: meta,
+      contentHash: pic.contentHash, pinned: false, derivedFrom: nil, deleted: false,
+      lastUsedBy: "phone"))
+  let model = PanelModel(store: store, embedder: Embedder())
+  model.reset()
+  for c in model.clips { _ = model.cloudThumb(c) }
+  settleThumbs(model)
+  try render(panel(model), "\(dir)/panel-cloud-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-cloud-dark.png", .darkAqua)
+  model.download = (model.clips[0].id, 0.63, true)
+  try render(panel(model), "\(dir)/panel-cloud-slow-light.png", .aqua)
+}

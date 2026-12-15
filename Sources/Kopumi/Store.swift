@@ -23,6 +23,11 @@ struct Clip {
   var lastUsedElsewhere = false
   /// A picture stored lossy to fit (`meta.lossy`, T13): "compressed" in the preview header.
   var lossy = false
+  /// An image from another device whose picture isn't here yet (T14), with the sealed thumbnail
+  /// (`meta.thumb`, base64; nil when the sender gave none) and its size (`meta.bytes`).
+  var cloud = false
+  var thumb: String?
+  var bytes: Int?
 
   /// One-line title for menus and lists.
   var label: String {
@@ -515,34 +520,26 @@ final class Store: @unchecked Sendable {
     }
   }
 
-  func embeddingModels() throws -> [String] {
-    var out: [String] = []
-    try run("SELECT DISTINCT model FROM embeddings") { out.append(self.text($0, 0)!) }
-    return out
-  }
-
-  func embeddings(model: String) throws -> [(id: String, vector: [Float])] {
-    var out: [(String, [Float])] = []
-    try run("SELECT clipId, vec FROM embeddings WHERE model=?", [model]) {
-      out.append((self.text($0, 0)!, [Float](data: self.blob($0, 1))))
-    }
-    return out
-  }
-
   // MARK: - SQLite plumbing
 
   private static let cols =
     "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt, clips.pinned, clips.lastUsedBy, "
-    + "coalesce(instr(clips.meta, '\"lossy\":\"1\"'), 0) > 0"
+    + "coalesce(instr(clips.meta, '\"lossy\":\"1\"'), 0) > 0, "
+    // T14: only a picture not here yet pays for its thumbnail; json_valid so odd meta never fails a search.
+    + "CASE WHEN clips.kind='image' AND NOT EXISTS (SELECT 1 FROM blobs WHERE blobs.clipId=clips.id) "
+    + "THEN json_object('t', CASE WHEN json_valid(clips.meta) THEN json_extract(clips.meta, '$.thumb') END, "
+    + "'b', CASE WHEN json_valid(clips.meta) THEN CAST(json_extract(clips.meta, '$.bytes') AS TEXT) END) END"
 
   private func clip(_ st: OpaquePointer) -> Clip {
-    Clip(
+    let cloud = cloudMeta(st)
+    return Clip(
       id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
       title: text(st, 3),
       sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
       lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
       lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false,
-      lossy: sqlite3_column_int(st, 9) != 0)
+      lossy: sqlite3_column_int(st, 9) != 0, cloud: sqlite3_column_type(st, 10) != SQLITE_NULL,
+      thumb: cloud?.t, bytes: cloud?.b.flatMap { Int($0) })
   }
 
   /// Rows the last statement changed.
@@ -552,7 +549,7 @@ final class Store: @unchecked Sendable {
     sqlite3_column_text(st, i).map { String(cString: $0) }
   }
 
-  private func blob(_ st: OpaquePointer, _ i: Int32) -> Data {
+  func blob(_ st: OpaquePointer, _ i: Int32) -> Data {
     let n = Int(sqlite3_column_bytes(st, i))
     return sqlite3_column_blob(st, i).map { Data(bytes: $0, count: n) } ?? Data()
   }

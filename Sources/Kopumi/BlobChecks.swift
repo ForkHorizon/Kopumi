@@ -1,5 +1,5 @@
-// T14 checks: BlobFetcher (single-flight, the cap of 3, priority, retries), the eager policy, and the
-// auto-apply follow-up rule.
+// T14 checks: BlobFetcher (single-flight, the cap of 3, priority, retries), the eager policy, the
+// auto-apply follow-up rule, and the thumbnail in meta.
 import AppKit
 import UniformTypeIdentifiers
 
@@ -91,4 +91,49 @@ private func checkBlobRules() throws {
   // A clip deleted while its picture downloaded gets no orphan blob, and says so.
   let st = try Store(path: ":memory:", deviceId: "me")
   expect(try !st.saveBlob(id: "gone", uti: "public.png", data: Data([1])), "no clip: not saved")
+}
+
+/// T14 step 6: an image clip carries a ≤ 16 KB JPEG thumbnail and its size; a file only its size.
+func checkThumbMeta() throws {
+  // A noisy 4K picture: its thumbnail needs the quality loop to fit.
+  let big = Watcher.imageClip(encoded(testImage(3840, 2160, noise: true), .png), uti: "public.png", sourceApp: nil)!
+  let small = Watcher.imageClip(encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: nil)!
+  for c in [big, small] {
+    let raw = Data(base64Encoded: c.meta["thumb"] ?? "")
+    precondition(raw != nil && raw!.count <= ImagePipeline.recordThumbBytes, "thumb ≤ 16 KB")
+    precondition(c.meta["thumbMime"] == "image/jpeg", "thumb mime")
+    let t = ImagePipeline.thumbnail(raw!, maxPixel: 1000)
+    precondition(t != nil && max(t!.width, t!.height) <= 256, "thumb decodes, ≤ 256 px")
+    precondition(c.meta["bytes"] == "\(c.blobs[0].data.count)", "bytes = the stored picture")
+  }
+  // Transparent: on white, not black.
+  let clear = Watcher.imageClip(encoded(clearImage(64, 64), .png), uti: "public.png", sourceApp: nil)!
+  let px = ImagePipeline.thumbnail(Data(base64Encoded: clear.meta["thumb"]!)!, maxPixel: 64)!
+  let ctx = CGContext(
+    data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  ctx.draw(px, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+  let p = ctx.data!.assumingMemoryBound(to: UInt8.self)
+  precondition(p[0] > 240 && p[1] > 240 && p[2] > 240, "transparent → white: \(p[0])")
+  // A single file: its size, never a thumbnail.
+  let dir = NSTemporaryDirectory() + "kopumi-thumb-\(UUID())"
+  try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(atPath: dir) }
+  let url = URL(fileURLWithPath: dir + "/notes.txt")
+  try Data(repeating: 65, count: 1234).write(to: url)
+  let file = Watcher.build(
+    PasteSnapshot(
+      changeCount: 1, sourceApp: nil,
+      payload: .files([url], single: .init(isRegular: true, size: 1234, mtime: 1))))!
+  precondition(file.meta["bytes"] == "1234" && file.meta["thumb"] == nil, "file: bytes only")
+  print("thumb meta passed")
+}
+
+/// A fully transparent square.
+func clearImage(_ w: Int, _ h: Int) -> CGImage {
+  CGContext(
+    data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
 }

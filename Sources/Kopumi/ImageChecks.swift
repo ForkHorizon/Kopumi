@@ -79,7 +79,9 @@ func checkImagePipeline() async throws {
       blobs.count == 1 && blobs[0].uti == UTType.png.identifier
         && blobs[0].data.count < Watcher.maxBlobBytes,
       "5K TIFF stored as PNG: \(blobs.map { ($0.uti, $0.data.count) })")
-    expect(saved.clip.meta == ["w": "5120", "h": "2880"], "size, not lossy: \(saved.clip.meta)")
+    expect(
+      saved.clip.meta["w"] == "5120" && saved.clip.meta["h"] == "2880"
+        && saved.clip.meta["lossy"] == nil, "size, not lossy: \(saved.clip.meta.keys)")
     expect(saved.clip.contentHash == Watcher.hash("image", blobs[0].data), "hash of stored PNG")
     let back = CGImageSourceCreateWithData(blobs[0].data as CFData, nil)
       .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }!

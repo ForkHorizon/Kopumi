@@ -87,7 +87,7 @@ func checkCaptureParity() throws {
   same(
     Watcher.capture(pb, sourceApp: "x"),
     NewClip(
-      kind: .image, text: nil, sourceApp: "x", meta: ["w": "2", "h": "2"],
+      kind: .image, text: nil, sourceApp: "x", meta: pngMeta(png),
       contentHash: Watcher.hash("image", png),
       blobs: [(NSPasteboard.PasteboardType.png.rawValue, png)]), "image")
   // Concealed (password manager): nothing at all.
@@ -97,6 +97,14 @@ func checkCaptureParity() throws {
   precondition(Watcher.snapshot(pb, sourceApp: nil) == nil, "concealed: no snapshot")
   try checkCaptureParityFiles(pb, png: png)
   print("capture parity passed")
+}
+
+/// A 2×2 PNG's meta: size, and the record thumbnail (T14).
+private func pngMeta(_ png: Data) -> [String: String] {
+  [
+    "w": "2", "h": "2", "bytes": "\(png.count)",
+    "thumb": ImagePipeline.recordThumb(png)!.base64EncodedString(), "thumbMime": "image/jpeg",
+  ]
 }
 
 /// Part of checkCaptureParity: Finder file copies.
@@ -118,7 +126,7 @@ private func checkCaptureParityFiles(_ pb: NSPasteboard, png: Data) throws {
   same(
     Watcher.capture(pb, sourceApp: nil),
     NewClip(
-      kind: .files, text: file.path, meta: ["count": "1", "file": "notes.txt"],
+      kind: .files, text: file.path, meta: ["count": "1", "file": "notes.txt", "bytes": "9"],
       contentHash: Watcher.hash("files", Data((file.path + stamp).utf8)),
       blobs: [(UTType.plainText.identifier, Data("file body".utf8))]), "small file")
   // One image file: an image clip plus its file URL.
@@ -129,7 +137,7 @@ private func checkCaptureParityFiles(_ pb: NSPasteboard, png: Data) throws {
   same(
     Watcher.capture(pb, sourceApp: nil),
     NewClip(
-      kind: .image, text: nil, meta: ["file": "shot.png", "w": "2", "h": "2"],
+      kind: .image, text: nil, meta: pngMeta(png).merging(["file": "shot.png"]) { a, _ in a },
       contentHash: Watcher.hash("image", png),
       blobs: [
         (UTType.png.identifier, png),

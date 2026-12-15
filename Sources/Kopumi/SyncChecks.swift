@@ -19,6 +19,11 @@ private struct CryptoVector: Decodable {
   let accountKeyHex, encKeyHex, authToken: String
   let record: Rec
   let pairing: Pair
+  struct ImageRec: Decodable {
+    let id, sealed: String
+    let thumbBytes, bytes: Int
+  }
+  let imageRecord: ImageRec
 }
 
 private struct ClassifyVector: Decodable {
@@ -198,6 +203,15 @@ private func checkSyncVectors() throws {
   precondition((try? a.open(v.record.sealed, id: "other")) == nil, "AAD binds the id")
   let r = try JSONDecoder().decode(SyncRecord.self, from: opened)
   precondition(r.kind == "url" && r.meta == #"{"host":"example.com"}"#, "record decode")
+  // T14: an image record with a sealed thumbnail and size in meta.
+  let iv = v.imageRecord
+  let img = try JSONDecoder().decode(SyncRecord.self, from: try a.open(iv.sealed, id: iv.id))
+  let im = try JSONDecoder().decode([String: String].self, from: Data((img.meta ?? "").utf8))
+  let thumb = Data(base64Encoded: im["thumb"] ?? "")
+  precondition(
+    img.kind == "image" && im["bytes"] == "\(iv.bytes)" && im["thumbMime"] == "image/jpeg"
+      && thumb?.count == iv.thumbBytes && thumb!.count <= ImagePipeline.recordThumbBytes
+      && ImagePipeline.thumbnail(thumb!, maxPixel: 256) != nil, "image record thumbnail")
   let again = try a.open(try a.seal(Data("x".utf8), id: "i"), id: "i")
   precondition(again == Data("x".utf8), "seal roundtrip")
 }
@@ -492,7 +506,7 @@ func settleBlobs(_ s: Sync) async throws {
 
 /// T14: A copies a picture, then a URL. B's picture downloads are held (a test hook, released by
 /// hand, so no timing is assumed): the URL is applied and onApplied fires before the picture lands;
-/// then BlobFetcher brings it.
+/// then BlobFetcher brings it. The record carries the sealed thumbnail and size.
 @MainActor
 private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
   let pic = Watcher.imageClip(
@@ -513,6 +527,12 @@ private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
   await b.syncNow()
   precondition(healthy(b) && applied.contains(urlId), "B applied the URL: \(applied)")
   expect(try b.store.blobs(id: picId).isEmpty && b.fetcher.busy, "the picture still waits")
+  let meta = try b.store.record(id: picId)?.meta ?? ""
+  let m = try JSONDecoder().decode([String: String].self, from: Data(meta.utf8))
+  precondition(
+    m["bytes"] == "\(pic.blobs[0].data.count)" && m["thumb"] != nil
+      && Data(base64Encoded: m["thumb"]!)!.count <= ImagePipeline.recordThumbBytes,
+    "the record carries meta.thumb and meta.bytes")
   var landed: [String] = []
   b.fetcher.onBlob = { landed.append($0) }
   held = false

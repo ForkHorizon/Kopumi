@@ -42,7 +42,10 @@ enum Paster {
   }
 
   /// `target` = bundle id of the app receiving the paste; drives context-aware formatting.
-  static func paste(_ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false) {
+  /// `post`: false only puts it on the pasteboard (a late download whose app is no longer in front, T14).
+  static func paste(
+    _ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false, post: Bool = true
+  ) {
     let style = pasteStyle(for: target, forcePlain: forcePlain)
     let pb = NSPasteboard.general
     pb.clearContents()
@@ -65,6 +68,7 @@ enum Paster {
       imageHash: clip.kind == .image && !clip.sensitive
         ? pictureData(blobs).map { Watcher.hash("image", $0) } : nil)
     lastUseMs = nowMs()
+    guard post else { return }
     // the menu-bar paste has no target: the frontmost app is where ⌘V would land
     let app = target ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     guard shouldPostPaste(target: app, passthrough: KeyTap.isPassthrough) else {
