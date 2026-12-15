@@ -50,8 +50,7 @@ func snapshotPanel(to dir: String) throws {
   model.move(1)
   try render(panel(model), "\(dir)/panel-actions-light.png", .aqua)
   try render(panel(model), "\(dir)/panel-actions-dark.png", .darkAqua)
-  model.selection = model.clips.firstIndex { $0.kind == .files } ?? 0
-  model.focus = .clips
+  settleThumbs(model, selecting: .files)
   try render(panel(model), "\(dir)/panel-file-image-dark.png", .darkAqua)
   // T08: a secret row is masked (prefix…last4); the preview shows it only while ⌥ is held.
   let token = PasteSnapshot(
@@ -273,4 +272,31 @@ private func snapshotRemote(_ store: Store, _ model: PanelModel, _ dir: String) 
   model.selection = 1
   try render(panel(model), "\(dir)/panel-remote-light.png", .aqua)
   try render(panel(model), "\(dir)/panel-remote-dark.png", .darkAqua)
+}
+
+/// Previews are decoded off the main thread (T13): let the selected one land before rendering.
+@MainActor
+func settleThumbs(_ model: PanelModel, selecting kind: ClipKind? = nil) {
+  if let kind {
+    model.selection = model.clips.firstIndex { $0.kind == kind } ?? 0
+    model.focus = .clips
+  }
+  if let c = model.selected { _ = model.image(for: c) }
+  let end = Date() + 3
+  while model.thumbsLoading, Date() < end { RunLoop.main.run(until: Date() + 0.02) }
+}
+
+/// T13: a picture that only fit as lossy HEIC says "compressed" in the preview header.
+@MainActor
+func snapshotLossyImage(to dir: String) throws {
+  let store = try Store(path: ":memory:", deviceId: "snapshot")
+  try store.upsert(NewClip(kind: .text, text: "older", contentHash: "older"), now: 1)
+  var pic = Watcher.imageClip(
+    encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: "com.apple.Preview")!
+  pic.meta["lossy"] = "1"
+  try store.upsert(pic)
+  let model = PanelModel(store: store, embedder: Embedder())
+  model.reset()
+  settleThumbs(model)
+  try render(panel(model), "\(dir)/panel-image-lossy-light.png", .aqua)
 }

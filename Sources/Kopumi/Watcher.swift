@@ -317,8 +317,8 @@ final class Watcher {
           sensitive: clip.sensitive)
       ]).suffix(4)
     onChange()
-    if clip.kind == .image, let img = pictureData(clip.blobs).flatMap({ NSImage(data: $0) }) {
-      Toast.show(img)  // screenshots to the clipboard get no other feedback
+    if clip.kind == .image, let data = pictureData(clip.blobs) {
+      Toast.show(picture: data)  // screenshots to the clipboard get no other feedback
     }
     return true
   }
@@ -480,9 +480,12 @@ final class Watcher {
         return .snap(snap(.text(text, rich: rich)))
       }
     }
+    // No size check here: a 59 MB 5K TIFF becomes a few-MB PNG in `build` (T13).
     for t in [NSPasteboard.PasteboardType.png, .tiff] {
       if let img = pb.data(forType: t), !img.isEmpty {
-        if img.count < maxBlobBytes { return .snap(snap(.image(uti: t.rawValue, data: img))) }
+        if img.count <= ImagePipeline.maxInputBytes {
+          return .snap(snap(.image(uti: t.rawValue, data: img)))
+        }
         skipped = .tooBig
       }
     }
@@ -508,17 +511,23 @@ final class Watcher {
       let size = single?.size ?? .max
       // One image file (Finder, screenshot thumbnails): keep it as an image so it pastes as a
       // picture anywhere and syncs to the phone; the file URL still pastes the file in Finder.
-      if urls.count == 1, single?.isRegular == true, size < maxBlobBytes,
+      if urls.count == 1, single?.isRegular == true, size <= ImagePipeline.maxInputBytes,
         let type = UTType(filenameExtension: urls[0].pathExtension),
-        type.conforms(to: .image), let img = try? Data(contentsOf: urls[0], options: .mappedIfSafe)
+        type.conforms(to: .image), let img = try? Data(contentsOf: urls[0], options: .mappedIfSafe),
+        var clip = imageClip(img, uti: type.identifier, sourceApp: sourceApp)
       {
-        return NewClip(
-          kind: .image, text: nil, sourceApp: sourceApp, meta: ["file": urls[0].lastPathComponent],
-          contentHash: hash("image", img),
-          blobs: [
-            (type.identifier, img),
-            (NSPasteboard.PasteboardType.fileURL.rawValue, Data(urls[0].absoluteString.utf8)),
-          ])
+        // The name keeps up with what is stored (x.tiff holding a PNG → x.png, QA #22).
+        let name = urls[0].lastPathComponent
+        let stored = UTType(clip.blobs[0].uti)
+        clip.meta["file"] =
+          stored == type || stored == nil
+          ? name
+          : (name as NSString).deletingPathExtension + "."
+            + (stored!.preferredFilenameExtension ?? urls[0].pathExtension)
+        // Finder paste still pastes the original file.
+        clip.blobs.append(
+          (NSPasteboard.PasteboardType.fileURL.rawValue, Data(urls[0].absoluteString.utf8)))
+        return clip
       }
       let paths = urls.map(\.path).joined(separator: "\n")
       // One small file (a PDF, a document): keep its contents too, so the phone gets the file
@@ -551,9 +560,7 @@ final class Watcher {
         contentHash: hash("text", Data(text.utf8)), sensitive: secret, blobs: secret ? [] : rich,
         title: secret ? secretTitle(kind: kind, app: appDisplayName(sourceApp)) : nil)
     case .image(let uti, let img):
-      return NewClip(
-        kind: .image, text: nil, sourceApp: sourceApp, contentHash: hash("image", img),
-        blobs: [(uti, img)])
+      return imageClip(img, uti: uti, sourceApp: sourceApp)
     }
   }
 

@@ -17,7 +17,9 @@ actor Capturer {
     guard let built = Watcher.build(s) else { return nil }
     let clip = store.notSecretApplied(built)
     try? store.dropExpiredSecrets()  // before dedupe: an expired secret copied again is new
-    if ifNew, (try? store.has(contentHash: clip.contentHash)) != false { return nil }
+    if ifNew, (try? store.has(contentHash: clip.contentHash, pixelKey: clip.pixelKey)) != false {
+      return nil
+    }
     if clip.meta["via"] == "universal-clipboard",
       (try? store.labelUniversalClipboard(
         contentHash: clip.contentHash, since: nowMs() - Freshness.freshMs)) == true
@@ -36,22 +38,27 @@ actor Capturer {
     return id
   }
 
-  /// A ⌘⇧3 screenshot file: read and stored here, not on the main thread.
+  /// A ⌘⇧3 screenshot file: read, normalized and stored here, not on the main thread. Returns the
+  /// stored picture. A big one is kept too (T13), lossy only past 20 MB.
   func screenshot(_ path: String) -> Data? {
-    guard let data = FileManager.default.contents(atPath: path), data.count < Watcher.maxBlobBytes
+    let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+    guard size <= ImagePipeline.maxInputBytes,
+      let data = FileManager.default.contents(atPath: path),
+      let clip = Watcher.imageClip(
+        data, uti: (UTType(filenameExtension: (path as NSString).pathExtension) ?? .png).identifier,
+        sourceApp: "com.apple.screenshot.launcher")
     else { return nil }
-    let type = UTType(filenameExtension: (path as NSString).pathExtension) ?? .png
     do {
-      _ = try save(
-        NewClip(
-          kind: .image, text: nil, sourceApp: "com.apple.screenshot.launcher",
-          contentHash: Watcher.hash("image", data), blobs: [(type.identifier, data)]))
-      return data
+      _ = try save(clip)
+      return clip.blobs[0].data
     } catch {
       print("screenshot:", error)
       return nil
     }
   }
+
+  /// An image clip's picture, read on this connection, not the main one (panel previews, T13).
+  func picture(id: String) -> Data? { pictureData((try? store.blobs(id: id)) ?? []) }
 
   func prune() {
     try? store.prune(maxItems: Prefs.maxItems)

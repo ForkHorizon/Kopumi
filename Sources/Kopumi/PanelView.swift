@@ -307,7 +307,9 @@ private struct Preview: View {
     let kind =
       [.url, .json].contains(clip.kind)
       ? clip.kind.rawValue.uppercased() : clip.kind.rawValue.capitalized
-    return ([kind, model.appName(clip.sourceApp), when] as [String?])
+    // A picture that only fit as lossy HEIC says so (T13).
+    let lossy = clip.lossy ? "compressed" : nil
+    return ([kind, lossy, model.appName(clip.sourceApp), when] as [String?])
       .compactMap { $0 }.joined(separator: "  —  ")
   }
 
@@ -318,10 +320,14 @@ private struct Preview: View {
           + "It stays on this Mac and deletes itself."
       )
       .foregroundStyle(Theme.muted).lineSpacing(3)
-    } else if [.image, .files].contains(clip.kind), let img = model.image(for: clip) {
+    } else if model.hasPicture(clip) {
       VStack(alignment: .leading, spacing: 8) {
-        Image(nsImage: img).resizable().scaledToFit()
-          .overlay(Rectangle().strokeBorder(Theme.hairline))
+        if let img = model.image(for: clip) {
+          Image(nsImage: img).resizable().scaledToFit()
+            .overlay(Rectangle().strokeBorder(Theme.hairline))
+        } else {  // decoding off the main thread: a neutral box meanwhile
+          Rectangle().fill(Theme.hairline.opacity(0.5)).frame(maxWidth: .infinity, minHeight: 160)
+        }
         if clip.kind == .files, let paths = clip.text {  // which file(s) a paste brings
           Text(paths).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(3)
             .truncationMode(.middle)

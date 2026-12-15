@@ -21,6 +21,8 @@ struct Clip {
   var pinned = false
   /// Last copied or pasted on another device (`lastUsedBy`, T10), for the panel's badge (T11).
   var lastUsedElsewhere = false
+  /// A picture stored lossy to fit (`meta.lossy`, T13): "compressed" in the preview header.
+  var lossy = false
 
   /// One-line title for menus and lists.
   var label: String {
@@ -58,6 +60,8 @@ struct NewClip {
   var sensitive = false
   var blobs: [Blob] = []
   var derivedFrom: String?
+  /// Images: the same pixels already in history make this a re-copy of that clip (T13).
+  var pixelKey: String?
   /// Set for secrets only: the searchable stand-in for their text ("secret Stripe key from 1Password").
   var title: String?
 }
@@ -203,6 +207,12 @@ final class Store: @unchecked Sendable {
     UPDATE clips SET titleAt=createdAt, titleSrc='auto' WHERE title IS NOT NULL;
     UPDATE clips SET lastUsedBy=deviceId;
     """,
+    // v8 (T13): images by their pixels ("WxH:" + SHA-256 of RGBA8 sRGB): the same picture in
+    // another container is a re-copy, never a second clip.
+    """
+    ALTER TABLE clips ADD COLUMN pixelKey TEXT;
+    CREATE INDEX clips_pixel ON clips(pixelKey) WHERE pixelKey IS NOT NULL;
+    """,
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -303,13 +313,16 @@ final class Store: @unchecked Sendable {
       c.meta.isEmpty ? nil : String(data: try JSONEncoder().encode(c.meta), encoding: .utf8)
     var id = id ?? uuidv7(now: now)
     let t = hlc.next(now)
+    var c = c
     try run("BEGIN IMMEDIATE")  // see applyRemote
     do {
+      // Same pixels as a live clip: bump it through the conflict path, keep its bytes (T13).
+      if let twin = try pixelTwin(c) { (c.contentHash, c.blobs) = (twin, []) }
       try run(
         """
         INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, meta,
-                          contentHash, sensitive, expiresAt, derivedFrom, title, lastUsedBy)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                          contentHash, sensitive, expiresAt, derivedFrom, title, lastUsedBy, pixelKey)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(contentHash) DO UPDATE SET
           -- a re-copy is a use here; it only has to beat the old one (a skewed device's version
           -- mustn't push it hours ahead), the row's version grows past any (see Store.stamped)
@@ -328,7 +341,7 @@ final class Store: @unchecked Sendable {
         [
           id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
           c.sensitive, c.sensitive ? now + Self.sensitiveTTL : nil, c.derivedFrom,
-          c.sensitive ? c.title : nil, deviceId,
+          c.sensitive ? c.title : nil, deviceId, c.pixelKey,
         ]
       ) { id = self.text($0, 0)! }
       // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
@@ -438,12 +451,6 @@ final class Store: @unchecked Sendable {
     return out
   }
 
-  /// Deletes one clip here and on other devices. A tombstone stays as it is (a local-only prune
-  /// one must never become pending).
-  func delete(id: String, now: Int64 = nowMs()) throws {
-    try tombstone(where: "id=? AND deleted=0", [id], now: now)
-  }
-
   /// Pins or unpins one clip (pinned stay at the top and are never pruned); syncs.
   func setPinned(id: String, _ pinned: Bool, now: Int64 = nowMs()) throws {
     try stamped(
@@ -451,15 +458,6 @@ final class Store: @unchecked Sendable {
       UPDATE clips SET pinned=?2, pinnedAt=max(?1, updatedAt + 1), updatedAt=max(?1, updatedAt + 1),
         dirty=1 WHERE id=?3 AND deleted=0
       """, [pinned ? 1 : 0, id], now: now)
-  }
-
-  /// Whether this content is already in the history.
-  func has(contentHash: String) throws -> Bool {
-    var found = false
-    try run("SELECT 1 FROM clips WHERE contentHash=? AND deleted=0 LIMIT 1", [contentHash]) { _ in
-      found = true
-    }
-    return found
   }
 
   /// A paste or copy from history here: this Mac used it last.
@@ -534,7 +532,8 @@ final class Store: @unchecked Sendable {
   // MARK: - SQLite plumbing
 
   private static let cols =
-    "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt, clips.pinned, clips.lastUsedBy"
+    "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt, clips.pinned, clips.lastUsedBy, "
+    + "coalesce(instr(clips.meta, '\"lossy\":\"1\"'), 0) > 0"
 
   private func clip(_ st: OpaquePointer) -> Clip {
     Clip(
@@ -542,7 +541,8 @@ final class Store: @unchecked Sendable {
       title: text(st, 3),
       sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
       lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
-      lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false)
+      lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false,
+      lossy: sqlite3_column_int(st, 9) != 0)
   }
 
   func text(_ st: OpaquePointer, _ i: Int32) -> String? {

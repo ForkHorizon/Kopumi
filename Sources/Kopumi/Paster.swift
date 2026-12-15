@@ -21,10 +21,15 @@ enum Paster {
 
   /// Call right after every Kopumi write to `pb`: the changeCount fast path plus the echo ring, keyed by
   /// the content hash a capture of it would get (text first, then PNG, then TIFF, like `Watcher.read`).
-  static func remember(_ pb: NSPasteboard, id: String?, now: Int64 = nowMs()) {
+  /// `imageHash`: a picture Kopumi wrote, hashed from its stored bytes, so the pasteboard isn't read
+  /// back (that would run the lazy TIFF encode, T13).
+  static func remember(
+    _ pb: NSPasteboard, id: String?, imageHash: String? = nil, now: Int64 = nowMs()
+  ) {
     lastWrite = pb.changeCount
-    var hash: String?
-    if let t = pb.string(forType: .string), !t.isEmpty {
+    var hash = imageHash
+    if hash != nil {
+    } else if let t = pb.string(forType: .string), !t.isEmpty {
       hash = Watcher.hash("text", Data(t.utf8))
     } else if let img = [NSPasteboard.PasteboardType.png, .tiff].lazy.compactMap({
       pb.data(forType: $0)
@@ -49,13 +54,16 @@ enum Paster {
       let item = NSPasteboardItem()
       if style == .asCopied || clip.kind == .image {
         for b in blobs { item.setData(b.data, forType: .init(b.uti)) }
-        if clip.kind == .image { addTIFF(item, blobs) }
+        if clip.kind == .image { addImageTypes(item, blobs) }
       }
       if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
       item.setString(bundleId, forType: sourceType)
       pb.writeObjects([item])
     }
-    remember(pb, id: clip.id)
+    remember(
+      pb, id: clip.id,
+      imageHash: clip.kind == .image && !clip.sensitive
+        ? pictureData(blobs).map { Watcher.hash("image", $0) } : nil)
     lastUseMs = nowMs()
     // the menu-bar paste has no target: the frontmost app is where ⌘V would land
     let app = target ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -117,12 +125,43 @@ struct EchoRing: Equatable {
   }
 }
 
-/// Many Mac apps paste only TIFF/PNG: a phone picture (WebP, HEIC, JPEG) gets a TIFF too (QA #21).
+/// Many Mac apps paste only TIFF/PNG: a phone picture (WebP, HEIC, JPEG) offers them too (QA #21).
+/// Lazily (T13): the stored type is written as is, TIFF (and PNG when the stored type is neither)
+/// is encoded only if an app asks for it, so ⌘V stays instant. Gone if Kopumi quits first.
 @MainActor
-func addTIFF(_ item: NSPasteboardItem, _ blobs: [Blob]) {
+func addImageTypes(_ item: NSPasteboardItem, _ blobs: [Blob]) {
   let types = Set(blobs.map(\.uti))
-  guard !types.contains(UTType.tiff.identifier), !types.contains(UTType.png.identifier),
-    let data = pictureData(blobs), let tiff = NSImage(data: data)?.tiffRepresentation
-  else { return }
-  item.setData(tiff, forType: .tiff)
+  guard let data = pictureData(blobs) else { return }
+  var lazy: [NSPasteboard.PasteboardType] = []
+  if !types.contains(UTType.tiff.identifier) { lazy.append(.tiff) }
+  if !types.contains(UTType.tiff.identifier), !types.contains(UTType.png.identifier) {
+    lazy.append(.png)
+  }
+  guard !lazy.isEmpty else { return }
+  let provider = LazyImage(data)
+  if item.setDataProvider(provider, forTypes: lazy) { LazyImage.live.insert(provider) }
+}
+
+/// Encodes a picture on demand for `addImageTypes`; held here until the pasteboard lets go of it.
+@MainActor
+final class LazyImage: NSObject, NSPasteboardItemDataProvider {
+  static var live: Set<LazyImage> = []
+  /// Encodes run so far (checks: none until an app asks).
+  nonisolated(unsafe) static var encodes = 0
+  let data: Data
+
+  init(_ data: Data) { self.data = data }
+
+  nonisolated func pasteboard(
+    _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+    provideDataForType type: NSPasteboard.PasteboardType
+  ) {
+    let t: UTType = type == .tiff ? .tiff : .png
+    Self.encodes += 1
+    if let out = ImagePipeline.encode(data, as: t) { item.setData(out, forType: type) }
+  }
+
+  nonisolated func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
+    Task { @MainActor in _ = Self.live.remove(self) }  // the calling thread isn't documented
+  }
 }

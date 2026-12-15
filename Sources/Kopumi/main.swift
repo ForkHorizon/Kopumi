@@ -12,6 +12,7 @@ if CommandLine.arguments.contains("--check") {
       try runChecks()
       try await checkDoubleCopyMerge()
       try await checkCaptureOffMain()
+      try await checkImagePipeline()
       try await checkCaptureQueue()
       try await checkEchoWatcher()
       try await checkAccessGate()
@@ -33,6 +34,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
   do {
     try snapshotPanel(to: CommandLine.arguments[i + 1])
     try snapshotLivePanel(to: CommandLine.arguments[i + 1])
+    try snapshotLossyImage(to: CommandLine.arguments[i + 1])
     exit(0)
   } catch {
     print("snapshot failed:", error)
@@ -387,6 +389,7 @@ sync.onApplied = { records, live in
     let pick = remotePick(records, me: store.deviceId, after: after, now: nowMs(), live: live)
   else { return }
   let item = NSPasteboardItem()
+  var imageHash: String?
   if let text = pick.text {
     item.setString(text, forType: .string)
   } else {
@@ -395,7 +398,8 @@ sync.onApplied = { records, live in
     }
     guard !pics.isEmpty else { return }  // picture not downloaded (yet)
     for b in pics { item.setData(b.data, forType: .init(b.uti)) }
-    addTIFF(item, pics)
+    addImageTypes(item, pics)
+    imageHash = pictureData(pics).map { Watcher.hash("image", $0) }
   }
   // A good pasteboard citizen: who wrote it, and which record (T11). Never com.apple.is-remote-clipboard.
   item.setString(Paster.bundleId, forType: Paster.sourceType)
@@ -404,7 +408,8 @@ sync.onApplied = { records, live in
   let pb = NSPasteboard.general
   pb.clearContents()
   pb.writeObjects([item])
-  Paster.remember(pb, id: pick.id)  // already in history: the Watcher must not capture it again
+  // Already in history: the Watcher must not capture it again.
+  Paster.remember(pb, id: pick.id, imageHash: imageHash)
   blinkStatusIcon()
 }
 watcher.onChange = {
