@@ -158,17 +158,19 @@ final class Sync: ObservableObject {
       let started = nowMs()
       do {
         let applied = try await pull(a)
+        // T14: downloads start now, beside the push; a failing push doesn't stop them. One that
+        // lands before onApplied just means the picture is already here when it's picked.
+        enqueueMissing()
         // Live if a hint came just before the pull, or during it (the hinted record may be in this
         // pull already; the next run then still runs, live, but finds nothing new).
         let live = Self.isLive(hintAt: hint, pullAt: started) || hintAt >= started
         if live { liveRuns += 1 }
-        // before onApplied, so a fresh phone image can go on the pasteboard
-        let fetched = await fetchImages(a)
         let pushed = try await push(a)
         apply(.success)
         userAgain = false
-        // a new picture also needs reading (OCR)
-        if !applied.isEmpty || fetched > 0 {
+        // T14: text never waits for pictures. A fresh picture that isn't here yet is remembered by
+        // onApplied and goes on the pasteboard when BlobFetcher brings it (main.swift).
+        if !applied.isEmpty {
           if live { print("sync: live, pull → applied in \(nowMs() - started) ms") }
           onApplied(applied, live)
         }
@@ -308,7 +310,8 @@ final class Sync: ObservableObject {
 
   /// "This picture is on the relay for this account", with when it went up (the relay keeps 7 days).
   private func blobKey(_ a: SyncAccount, _ id: String) -> String { "blob:\(a.id):\(id)" }
-  /// Pictures that failed lately, so one bad picture isn't retried on every sync: id → retry after.
+  /// Uploads that failed lately, so one bad picture isn't retried on every sync: id → retry after.
+  /// (Downloads: BlobFetcher.retryAt.)
   private var blobRetryAt: [String: Int64] = [:]
   nonisolated static let blobReupload: Int64 = 6 * 86_400_000
   nonisolated static let blobRetry: Int64 = 10 * 60_000
@@ -367,32 +370,61 @@ final class Sync: ObservableObject {
     }
   }
 
-  /// Downloads pictures and files other devices sent (a few per sync). Never throws: a missing or
-  /// failing one waits a while (404 = not uploaded yet, or expired).
-  @discardableResult
-  private func fetchImages(_ a: SyncAccount) async -> Int {
-    var fetched = 0
-    let ids = (try? store.imagesMissingBlob(since: nowMs() - 7 * 86_400_000, limit: 20)) ?? []
-    for id in ids.filter({ (blobRetryAt[$0] ?? 0) <= nowMs() }).prefix(10) {
-      do {
-        var req = request(a, "/blobs/\(id)", method: "GET")
-        req.timeoutInterval = 120
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw SyncError(Self.relayError(code)) }
-        let plain = try a.open(String(decoding: data, as: UTF8.self), id: "blob:" + id)
-        guard let nl = plain.firstIndex(of: 0x0A) else { throw SyncError("bad picture") }
-        let mime = String(decoding: plain[..<nl], as: UTF8.self)
-        let uti = UTType(mimeType: mime)?.identifier ?? UTType.png.identifier
-        try store.saveBlob(id: id, uti: uti, data: Data(plain[plain.index(after: nl)...]))
-        try store.setKV(blobKey(a, id), String(nowMs()))  // it's on the relay: no need to upload it
-        blobRetryAt[id] = nil
-        fetched += 1
-      } catch {
-        blobRetryAt[id] = nowMs() + Self.blobRetry
+  /// Downloads (T14): 3 at a time, outside `running`, so a slow picture never holds up text.
+  lazy var fetcher = BlobFetcher { [weak self] id, progress in
+    guard let self else { throw BlobError.noAccount }
+    try await self.download(id, progress: progress)
+  }
+  /// The network is metered or Low Data Mode (NWPathMonitor, main.swift): big pictures wait.
+  var expensive = false
+
+  /// Queues the pictures other devices sent that aren't here (last 7 days), by the eager policy.
+  func enqueueMissing() {
+    let now = nowMs()
+    let missing = (try? store.missingBlobs(since: now - 7 * 86_400_000, limit: 20)) ?? []
+    for m in missing {
+      let fresh = now - m.lastUsedAt <= Freshness.freshMs
+      guard BlobPolicy.eager(bytes: m.bytes, expensive: expensive, fresh: fresh) else { continue }
+      fetcher.enqueue([m.id], priority: fresh ? .fresh : .normal)
+    }
+  }
+
+  /// One download for BlobFetcher: GET, open, save. The network and the decrypt run off main.
+  func download(_ id: String, progress: @escaping @MainActor (Int64, Int64) -> Void) async throws {
+    guard let a = account else { throw BlobError.noAccount }
+    var req = request(a, "/blobs/\(id)", method: "GET")
+    req.timeoutInterval = 120
+    let (data, code) = try await Self.get(req, progress: progress)
+    if code == 404 { throw BlobError.notFound }
+    guard code == 200 else { throw SyncError(Self.relayError(code), code: code) }
+    let (uti, bytes) = try await Task.detached(priority: .utility) {
+      let plain = try a.open(String(decoding: data, as: UTF8.self), id: "blob:" + id)
+      guard let nl = plain.firstIndex(of: 0x0A) else { throw SyncError("bad picture") }
+      let mime = String(decoding: plain[..<nl], as: UTF8.self)
+      return (
+        UTType(mimeType: mime)?.identifier ?? UTType.png.identifier,
+        Data(plain[plain.index(after: nl)...])
+      )
+    }.value
+    guard account == a else { throw BlobError.noAccount }  // re-paired meanwhile
+    guard try store.saveBlob(id: id, uti: uti, data: bytes) else { throw BlobError.deleted }
+    try store.setKV(blobKey(a, id), String(nowMs()))  // it's on the relay: no need to upload it
+  }
+
+  /// A GET that reports bytes received (every 100 ms) while it runs.
+  private static func get(
+    _ req: URLRequest, progress: @escaping @MainActor (Int64, Int64) -> Void
+  ) async throws -> (Data, Int) {
+    let watch = TaskWatch()
+    let poll = Task { @MainActor in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(100))
+        if let t = watch.task { progress(t.countOfBytesReceived, t.countOfBytesExpectedToReceive) }
       }
     }
-    return fetched
+    defer { poll.cancel() }
+    let (data, resp) = try await URLSession.shared.data(for: req, delegate: watch)
+    return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
   }
 
   func request(_ a: SyncAccount, _ path: String, method: String) -> URLRequest {
@@ -421,7 +453,7 @@ final class Sync: ObservableObject {
     var d = SyncDiagnostics(status: status)
     d.socketConnected = socketConnected
     d.lastHintAt = lastHintAt
-    d.blobRetries = blobRetryAt.count
+    d.blobRetries = blobRetryAt.count + fetcher.retryAt.count
     store.fillDiagnostics(&d, account: account?.id)
     d.relayHost = account?.relay.host()
     return diagnosticsReport(d)
@@ -505,6 +537,16 @@ final class Sync: ObservableObject {
         kick()  // catch up on anything missed while disconnected
       }
     }
+  }
+}
+
+/// Hands the data task to `Sync.get`'s progress poll.
+private final class TaskWatch: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  private let lock = NSLock()
+  private var _task: URLSessionTask?
+  var task: URLSessionTask? { lock.withLock { _task } }
+  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    lock.withLock { _task = task }
   }
 }
 

@@ -434,10 +434,13 @@ func checkSyncRelay(_ relay: URL) async throws {
     ))
   await a.syncNow()
   await b.syncNow()
+  try await settleBlobs(b)  // T14: pictures follow the sync run
   let got = try b.store.blobs(id: img)
   precondition(
     got.count == 1 && got[0].data == png && got[0].uti == "public.png",
     "B got the picture: \(b.state)")
+
+  try await checkTextBeforePictures(a, b)
 
   try await checkRelayHousekeeping(a, b, account)
 
@@ -479,6 +482,44 @@ func checkSyncRelay(_ relay: URL) async throws {
 
   try await checkUnpairedRelay(b, account)
   print("relay sync passed:", relay.absoluteString)
+}
+
+@MainActor
+func settleBlobs(_ s: Sync) async throws {
+  for _ in 0..<1200 where s.fetcher.busy { try await Task.sleep(for: .milliseconds(50)) }
+  precondition(!s.fetcher.busy, "downloads settle")
+}
+
+/// T14: A copies a picture, then a URL. B's picture downloads are held (a test hook, released by
+/// hand, so no timing is assumed): the URL is applied and onApplied fires before the picture lands;
+/// then BlobFetcher brings it.
+@MainActor
+private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
+  let pic = Watcher.imageClip(
+    encoded(testImage(1200, 800, noise: true), .png), uti: "public.png", sourceApp: "x")!
+  let picId = try a.store.upsert(pic)
+  let urlId = try a.store.upsert(clip("https://example.com/after-the-picture"))
+  await a.syncNow()
+  var held = true
+  let real = b.fetcher.fetch
+  b.fetcher.fetch = { id, progress in
+    while held { try await Task.sleep(for: .milliseconds(20)) }
+    try await real(id, progress)
+  }
+  defer { b.fetcher.fetch = real }
+  var applied: [String] = []
+  b.onApplied = { rs, _ in applied += rs.map(\.id) }
+  defer { b.onApplied = { _, _ in } }
+  await b.syncNow()
+  precondition(healthy(b) && applied.contains(urlId), "B applied the URL: \(applied)")
+  expect(try b.store.blobs(id: picId).isEmpty && b.fetcher.busy, "the picture still waits")
+  var landed: [String] = []
+  b.fetcher.onBlob = { landed.append($0) }
+  held = false
+  try await settleBlobs(b)
+  precondition(landed == [picId], "then the picture lands: \(landed)")
+  expect(try b.store.blobs(id: picId).first?.data == pic.blobs[0].data, "same bytes")
+  b.fetcher.onBlob = { _ in }
 }
 
 /// Cross-device check: pushes "from mac", prints the pairing link, then waits (≤ 3 min) for

@@ -309,6 +309,8 @@ extension Store {
       [deviceId, limit])
   }
 
+  func record(id: String) throws -> SyncRecord? { try records("WHERE id=?", [id]).first }
+
   /// One row as a record, for checks.
   func records(forCheck id: String) throws -> SyncRecord {
     try records("WHERE id=?", [id])[0]
@@ -464,21 +466,36 @@ extension Store {
       """, [String(hlc.lastSeen)])
   }
 
-  /// Images from other devices whose picture isn't here yet, newest first (the relay keeps them 7 days).
-  func imagesMissingBlob(since: Int64, limit: Int) throws -> [String] {
-    var ids: [String] = []
+  /// Images from other devices whose picture isn't here yet, newest first (the relay keeps them
+  /// 7 days), with `meta.bytes` when the sender gave it (T14).
+  func missingBlobs(since: Int64, limit: Int) throws -> [(id: String, lastUsedAt: Int64, bytes: Int?)] {
+    var out: [(String, Int64, Int?)] = []
     try run(
       """
-      SELECT id FROM clips WHERE kind='image' AND deleted=0 AND deviceId<>? AND lastUsedAt>?
+      SELECT id, lastUsedAt,
+        CASE WHEN json_valid(meta) THEN CAST(json_extract(meta, '$.bytes') AS INTEGER) END FROM clips
+        WHERE kind='image' AND deleted=0 AND deviceId<>? AND lastUsedAt>?
         AND id NOT IN (SELECT clipId FROM blobs) ORDER BY lastUsedAt DESC LIMIT ?
       """, [deviceId, since, limit]
-    ) { ids.append(self.text($0, 0)!) }
-    return ids
+    ) {
+      out.append(
+        (self.text($0, 0)!, sqlite3_column_int64($0, 1),
+         sqlite3_column_type($0, 2) == SQLITE_NULL ? nil : Int(sqlite3_column_int64($0, 2))))
+    }
+    return out
   }
 
-  func saveBlob(id: String, uti: String, data: Data) throws {
-    try run("INSERT OR REPLACE INTO blobs(clipId, uti, data) VALUES(?,?,?)", [id, uti, data])
+  /// A downloaded picture. Not for a clip deleted while it downloaded (no orphan blob): false then.
+  @discardableResult
+  func saveBlob(id: String, uti: String, data: Data) throws -> Bool {
+    try run(
+      """
+      INSERT OR REPLACE INTO blobs(clipId, uti, data)
+        SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM clips WHERE id=?1 AND deleted=0)
+      """, [id, uti, data])
+    guard changes() > 0 else { return false }
     try run("UPDATE clips SET enrichedAt=NULL WHERE id=?", [id])  // now its picture can be read
+    return true
   }
 
   func deleteKV(prefix: String) throws {
