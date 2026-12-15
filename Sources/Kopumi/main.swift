@@ -23,6 +23,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkActionCancel()
       try await checkCloud()
       try await checkBlobFetcher()
+      try checkThumbMeta()
       exit(0)
     } catch {
       print("check failed:", error)
@@ -36,6 +37,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     try snapshotPanel(to: CommandLine.arguments[i + 1])
     try snapshotLivePanel(to: CommandLine.arguments[i + 1])
     try snapshotLossyImage(to: CommandLine.arguments[i + 1])
+    try snapshotCloudImage(to: CommandLine.arguments[i + 1])
     exit(0)
   } catch {
     print("snapshot failed:", error)
@@ -407,6 +409,7 @@ sync.onApplied = { records, live in
 }
 sync.fetcher.onBlob = { id in
   enricher.kick()  // its picture can be read (OCR) now
+  panelController.model.blobLanded(id)
   // A later remote pick already cleared it; a copy or paste here since shows in these two.
   guard let p = pendingImageApply,
     p.ready(landed: id, lastLocal: max(watcher.lastChangeMs, Paster.lastUseMs), now: nowMs())
@@ -464,6 +467,7 @@ pathMonitor.pathUpdateHandler = { path in
   DispatchQueue.main.async {
     MainActor.assumeIsolated {
       defer { lastPath = path }
+      sync.expensive = path.isExpensive || path.isConstrained  // T14: big pictures wait for Wi-Fi
       if lastPath != nil, path != lastPath, path.status == .satisfied { sync.reconnect() }
     }
   }

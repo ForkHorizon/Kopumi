@@ -113,6 +113,41 @@ enum ImagePipeline {
     return props?[kCGImagePropertyOrientation] as? Int ?? 1
   }
 
+  /// The thumbnail sealed into an image record (T14): JPEG on white, long side ≤ 256 px, at most
+  /// 16 KB. Quality steps down, then the side halves, until it fits. Nil if it can't be made.
+  static let recordThumbBytes = 16_384
+  static func recordThumb(_ data: Data) -> Data? {
+    guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    var side = 256
+    while side >= 16 {
+      guard let t = thumbnail(src, maxPixel: side), let flat = onWhite(t) else { return nil }
+      for q in [0.7, 0.5, 0.35, 0.2] {
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(
+          dest, flat, [kCGImageDestinationLossyCompressionQuality: q] as CFDictionary)
+        if CGImageDestinationFinalize(dest), out.length <= recordThumbBytes { return out as Data }
+      }
+      side /= 2
+    }
+    return nil
+  }
+
+  /// JPEG has no alpha: a transparent picture goes on white, not black.
+  private static func onWhite(_ img: CGImage) -> CGImage? {
+    guard
+      let ctx = CGContext(
+        data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    else { return nil }
+    ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: img.width, height: img.height))
+    ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+    return ctx.makeImage()
+  }
+
   /// A downsampled, orientation-corrected image no larger than `maxPixel` on its long side.
   static func thumbnail(_ data: Data, maxPixel: Int) -> CGImage? {
     CGImageSourceCreateWithData(data as CFData, nil).flatMap { thumbnail($0, maxPixel: maxPixel) }
@@ -172,10 +207,27 @@ extension Watcher {
     }
     var meta = ["w": "\(n.width)", "h": "\(n.height)"]
     if n.lossy { meta["lossy"] = "1" }
+    // T14: what a device without the picture yet shows, and the size its download policy reads.
+    // ponytail: over 8 MB the copy sent is re-encoded smaller (imagePayload): `bytes` is then an upper bound.
+    meta["bytes"] = "\(n.data.count)"
+    if let thumb = ImagePipeline.recordThumb(n.data) {
+      (meta["thumb"], meta["thumbMime"]) = (thumb.base64EncodedString(), "image/jpeg")
+    }
     var clip = NewClip(
       kind: .image, text: nil, sourceApp: sourceApp, meta: meta,
       contentHash: hash("image", n.data), blobs: [(n.type.identifier, n.data)])
     clip.pixelKey = n.pixelKey
     return clip
+  }
+}
+
+/// T14: the thumbnail and size of a picture not here yet (column 10 of Store.cols).
+extension Store {
+  struct CloudMeta: Decodable {
+    var t: String?
+    var b: String?
+  }
+  func cloudMeta(_ st: OpaquePointer) -> CloudMeta? {
+    text(st, 10).flatMap { try? JSONDecoder().decode(CloudMeta.self, from: Data($0.utf8)) }
   }
 }

@@ -93,6 +93,7 @@ final class PanelController {
     panel.contentMinSize = NSSize(width: 560, height: 300)
     panel.setFrameAutosaveName("KopumiPanel")  // drag any edge to resize; the size is remembered
     model.close = { [weak self] in self?.hide() }
+    model.isOpen = { [weak self] in self?.monitor != nil }
     NotificationCenter.default.addObserver(
       forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
     ) {

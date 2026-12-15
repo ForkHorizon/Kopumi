@@ -38,6 +38,21 @@ const nonce = Buffer.from("000102030405060708090a0b", "hex");
 const c = createCipheriv("aes-256-gcm", encKey, nonce);
 c.setAAD(Buffer.from(id, "utf8"));
 const sealed = Buffer.concat([nonce, c.update(plaintext, "utf8"), c.final(), c.getAuthTag()]);
+// T14: an image record whose meta carries the sealed thumbnail (a real 24×24 JPEG) and the size.
+const thumbB64 = "/9j/4AAQSkZJRgABAQAAkACQAAD/4QCARXhpZgAATU0AKgAAAAgABAEaAAUAAAABAAAAPgEbAAUAAAABAAAARgEoAAMAAAABAAIAAIdpAAQAAAABAAAATgAAAAAAAACQAAAAAQAAAJAAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAABigAwAEAAAAAQAAABgAAAAA/8AAEQgAGAAYAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMABAQEBAQEBgQEBgkGBgYJDAkJCQkMDwwMDAwMDxIPDw8PDw8SEhISEhISEhUVFRUVFRkZGRkZHBwcHBwcHBwcHP/bAEMBBAUFBwcHDAcHDB0UEBQdHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHf/dAAQAAv/aAAwDAQACEQMRAD8A9S+PXx7134c69ZeE/Ctnby3s8C3E010GZVV2ZVVVVl5+UkknGMcV4Ev7VHxecZjj0p+CflhY5AGTjEvNM/aq5+MNsB/0Drf/ANDlrjza6SNHlvdS8RXWmzQwRosKG52piCMJhYzjknoB9aAPq34A/H7W/iXrd34X8T2lvFeRW7XMM1srIrKjKrI6szc/MCCD68V9X1+c/wCzeS3x31RmOWNlckk9yWizX6MUAf/Q9P8Aj98Ada+JetWnifwxd28V3Hbi2nguWZFZUZmVlZVbn5iCCPTmvFG/Zn+MMm0zpoMzqqpvkVGchFCjLGDJwABk1+jVFAHyx8DfgX4h8B+JdQ8aeML22n1G7haCOG1yUUSMrOzEqgB+UBVUYAzX1PRRQB//2Q==";
+const imageId = "01936c2e-7b1a-7c00-8000-000000000002";
+const imagePlain = JSON.stringify({
+  v: 2, id: imageId, createdAt: 1700000001000, updatedAt: 1700000001000, lastUsedAt: 1700000001000,
+  lastUsedBy: "01936c2e-0000-7000-8000-00000000000b", deviceId: "01936c2e-0000-7000-8000-00000000000b",
+  kind: "image", sourceApp: "Screenshot", text: null, title: null, titleAt: 0, titleSrc: null,
+  meta: JSON.stringify({ w: "1170", h: "2532", bytes: "2483117", thumb: thumbB64, thumbMime: "image/jpeg" }),
+  contentHash: "image:" + sha("not the real picture"), pinned: false, pinnedAt: 0, derivedFrom: null, deleted: false,
+});
+const c2 = createCipheriv("aes-256-gcm", encKey, Buffer.from("0c0d0e0f1011121314151617", "hex"));
+c2.setAAD(Buffer.from(imageId, "utf8"));
+const imageSealed = Buffer.concat([Buffer.from("0c0d0e0f1011121314151617", "hex"), c2.update(imagePlain, "utf8"), c2.final(), c2.getAuthTag()]);
+if (Buffer.from(thumbB64, "base64").length > 16384) throw new Error("thumb over 16 KB");
+
 save("crypto.json", {
   accountKeyHex: accountKey.toString("hex"),
   accountKeyB64url: accountKey.toString("base64url"),
@@ -45,6 +60,7 @@ save("crypto.json", {
   authToken,
   authTokenSha256: sha(authToken),
   record: { id, plaintext, sealed: sealed.toString("base64") },
+  imageRecord: { id: imageId, plaintext: imagePlain, sealed: imageSealed.toString("base64"), thumbBytes: Buffer.from(thumbB64, "base64").length, bytes: 2483117 },
   pairing: {
     link: `kopumi://pair?r=${encodeURIComponent("https://relay.example.com")}&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&k=${accountKey.toString("base64url")}`,
     relay: "https://relay.example.com",

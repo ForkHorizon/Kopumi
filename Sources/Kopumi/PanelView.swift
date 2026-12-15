@@ -75,7 +75,9 @@ struct PanelView: View {
 
   private var hints: some View {
     let pairs: [(String, String)] =
-      if model.consent != nil {
+      if model.download != nil {
+        [("esc", "Cancel")]
+      } else if model.consent != nil {
         [("↩", "Send"), ("esc", "Cancel")]
       } else if model.result != nil {
         [("↩", "Paste result"), ("⌥↩", "Plain text"), ("esc", "Back")]
@@ -99,7 +101,24 @@ struct PanelView: View {
   }
 
   @ViewBuilder private var detail: some View {
-    if let c = model.consent {
+    if let d = model.download {
+      section("Downloading") {
+        HStack(spacing: 10) {
+          if let p = d.progress {
+            ProgressView(value: p).progressViewStyle(.circular).controlSize(.small)
+          } else {
+            ProgressView().controlSize(.small)
+          }
+          let pct = d.progress.map { " \(Int($0 * 100))%" } ?? ""
+          Text(
+            d.slow
+              ? "Still downloading\(pct) — will paste when ready · Esc to cancel"
+              : "Downloading the picture\(pct)…"
+          )
+          .foregroundStyle(Theme.muted)
+        }
+      }
+    } else if let c = model.consent {
       section("Send to \(CloudAI.name)?") {
         Text(
           c.escalated.map { $0 + " It leaves this Mac." }
@@ -140,7 +159,8 @@ struct PanelView: View {
             ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, c in
               Row(
                 clip: c, index: i, selected: i == model.selection,
-                outlined: model.focus == .actions, hovered: model.hovered == c.id
+                outlined: model.focus == .actions, hovered: model.hovered == c.id,
+                thumb: model.cloudThumb(c)
               )
               .hoverTracked(c.id, model)
               .onTapGesture(count: 2) { model.paste(i) }
@@ -152,12 +172,33 @@ struct PanelView: View {
           }
         }
         .scrollIndicators(.never)
+        .safeAreaInset(edge: .bottom) { unreadFooter }
         // Rows are identified by clip id only. An extra position-based .id(i) here made the
         // lazy list keep stale "ghost" rows when the history changed between openings.
         .onChange(of: model.selection) {
           if let id = model.selected?.id { proxy.scrollTo(id) }
         }
       }
+    }
+  }
+}
+
+extension PanelView {
+  /// T14: pictures from other devices that aren't here can't be found by their text (OCR) yet.
+  @ViewBuilder var unreadFooter: some View {
+    let n = model.unread.count
+    if n > 0 {
+      Button(action: model.downloadUnread) {
+        HStack(spacing: 6) {
+          Image(systemName: "icloud.and.arrow.down")
+          Text("\(n) synced \(n == 1 ? "image" : "images") not yet read").lineLimit(1)
+            .foregroundStyle(Theme.muted)
+          Text("Download").fontWeight(.medium)
+        }
+        .font(.system(size: 11)).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6).background(Theme.surface)
+      }
+      .buttonStyle(.plain)
     }
   }
 }
@@ -213,12 +254,29 @@ private struct Row: View {
   let selected: Bool
   let outlined: Bool
   let hovered: Bool
+  /// A picture not here yet (T14): its sealed thumbnail, with a cloud badge.
+  var thumb: NSImage?
 
   var body: some View {
     let inverted = selected && !outlined
     HStack(spacing: 10) {
-      Image(systemName: clip.sensitive ? "lock" : clip.kind.symbol)
-        .fontWeight(.light).frame(width: 16)
+      if clip.cloud {
+        ZStack(alignment: .bottomTrailing) {
+          if let thumb {
+            Image(nsImage: thumb).resizable().scaledToFill().frame(width: 16, height: 16).clipped()
+          } else {
+            Image(systemName: clip.kind.symbol).fontWeight(.light).frame(width: 16)
+          }
+          Image(systemName: "icloud.and.arrow.down").font(.system(size: 7, weight: .bold))
+            .padding(1).background(inverted ? Theme.ink : Theme.surface, in: .circle)
+            .offset(x: 4, y: 4)
+        }
+        .frame(width: 16, height: 16)
+        .help("Not downloaded yet: ↩ downloads and pastes it")
+      } else {
+        Image(systemName: clip.sensitive ? "lock" : clip.kind.symbol)
+          .fontWeight(.light).frame(width: 16)
+      }
       VStack(alignment: .leading, spacing: 1) {
         Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
         if let badge = remoteBadge(clip, now: nowMs()) {
@@ -313,6 +371,13 @@ private struct Preview: View {
       .compactMap { $0 }.joined(separator: "  —  ")
   }
 
+  /// On a picture not downloaded yet (T14).
+  private var cloudNote: some View {
+    Label("Not downloaded yet · ↩ downloads and pastes", systemImage: "icloud.and.arrow.down")
+      .font(.system(size: 11)).padding(.horizontal, 8).padding(.vertical, 4)
+      .background(Theme.surface.opacity(0.9), in: .rect(cornerRadius: 3)).padding(6)
+  }
+
   @ViewBuilder private var content: some View {
     if clip.sensitive && !model.peek {
       Text(
@@ -325,6 +390,10 @@ private struct Preview: View {
         if let img = model.image(for: clip) {
           Image(nsImage: img).resizable().scaledToFit()
             .overlay(Rectangle().strokeBorder(Theme.hairline))
+            .overlay(alignment: .bottomLeading) { if clip.cloud { cloudNote } }
+        } else if clip.cloud, clip.thumb == nil {
+          Rectangle().fill(Theme.hairline.opacity(0.5)).frame(maxWidth: .infinity, minHeight: 160)
+            .overlay(alignment: .bottomLeading) { cloudNote }
         } else {  // decoding off the main thread: a neutral box meanwhile
           Rectangle().fill(Theme.hairline.opacity(0.5)).frame(maxWidth: .infinity, minHeight: 160)
         }

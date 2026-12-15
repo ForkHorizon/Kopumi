@@ -539,6 +539,7 @@ final class Watcher {
         let data = try? Data(contentsOf: urls[0])
       {
         meta["file"] = urls[0].lastPathComponent
+        meta["bytes"] = "\(data.count)"  // T14: no thumbnail for files
         blobs = [
           (
             UTType(filenameExtension: urls[0].pathExtension)?.identifier ?? UTType.data.identifier,

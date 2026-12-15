@@ -41,6 +41,15 @@ Plaintext = UTF-8 JSON of one clip (field order doesn't matter; a missing option
 ## Image and file blobs
 The picture of an `image` clip, or the contents of a single copied file (`files` clip whose `meta` has `"file": "<name>"`, up to 8 MB), travels next to its record: `PUT /v1/a/{accountId}/blobs/{clipId}` (body: sealed text, `Content-Type: text/plain`) → `204`; `GET` the same path → `200` sealed text, or `404` if not there (yet, or expired). Sealed like a record but with AAD = UTF-8 of `"blob:" + clipId`; plaintext = `<mime>\n<image bytes>` (e.g. `image/png`). The device that captured the image uploads it once, before pushing the record; receivers download contents they don't have for such clips from other devices (a file is saved under its `meta.file` name) (created in the last 7 days). Max ~8 MB of image (bigger ones are re-encoded as JPEG or skipped). The relay keeps blobs 7 days in their own per-account budget (oldest dropped first when full); a failed upload or download is retried later and never stops the records from syncing.
 
+**Thumbnail and size in `meta` (T14).** An `image` record may carry, inside its sealed `meta` (never in the envelope or any clear field), all values strings:
+- `thumb`: base64 of a JPEG, HEIC or WebP preview, longest side ≤ 256 px, ≤ 16 384 bytes before base64 (writers: Mac JPEG on white, Android WebP lossy); `thumbMime`: its MIME type.
+- `bytes`: the size of the picture in bytes (an upper bound when the sender re-encodes it to fit the 8 MB blob cap); `w` / `h`: its pixel size.
+- A single-file `files` record carries only `bytes` (never a thumbnail).
+
+Readers treat all of them as optional (older records have none) and never show or index them as text. A device that has the record but not the blob shows the thumbnail with a cloud badge. The thumbnail counts against the account's 50 MB record budget (~22 KB of base64 per image record).
+
+**Downloading (T14).** Receivers apply and push records first; blob downloads run beside sync, never inside it (Mac: at most 3 at once, Android: 2; never two for the same id), so text is never held up by a picture. Fresh clips (used in the last 2 min) go first. A 404 is retried with a growing delay (Mac: 30 s doubling to 1 h). Policy: download on its own when `meta.bytes` ≤ 2 MB, the network is not metered (Mac: also not Low Data Mode), or the clip is fresh; a record without `meta.bytes` downloads as before. The rest download when the user pastes or asks.
+
 Sealed record = base64( nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16) ), key `encKey`, AAD = UTF-8 bytes of the clip `id` (the relay can't move a record to another id).
 
 ## Order and merge
