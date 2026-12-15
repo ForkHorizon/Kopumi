@@ -545,6 +545,9 @@ final class Store: @unchecked Sendable {
       lossy: sqlite3_column_int(st, 9) != 0)
   }
 
+  /// Rows the last statement changed.
+  func changes() -> Int { Int(sqlite3_changes(db)) }
+
   func text(_ st: OpaquePointer, _ i: Int32) -> String? {
     sqlite3_column_text(st, i).map { String(cString: $0) }
   }

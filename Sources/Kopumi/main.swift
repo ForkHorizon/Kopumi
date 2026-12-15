@@ -22,6 +22,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkTwoConnections()
       try await checkActionCancel()
       try await checkCloud()
+      try await checkBlobFetcher()
       exit(0)
     } catch {
       print("check failed:", error)
@@ -255,6 +256,11 @@ final class MenuController: NSObject, NSMenuDelegate {
       return
     }
     let blobs = (try? store.blobs(id: id)) ?? []
+    if clip.kind == .image, pictureData(blobs) == nil {  // T14: never an empty paste
+      sync.fetcher.enqueue([id], priority: .high)
+      Toast.show(text: "Downloading the picture — try again in a moment")
+      return
+    }
     try? store.touch(id: id)
     Paster.paste(clip, blobs: blobs)
   }
@@ -375,19 +381,42 @@ watcher.onPending = { panelController.model.pendingChanged($0) }
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
 sync.onChange = refreshStatusIcon
+/// A fresh remote picture picked before it downloaded (T14): applied when BlobFetcher brings it.
+var pendingImageApply: PendingImageApply?
+/// The last time something was copied or pasted on this Mac (or Kopumi put a remote clip there).
+@MainActor func lastLocalUse() -> Int64 {
+  max(
+    Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs,
+    Paster.lastUseMs)
+}
 sync.onApplied = { records, live in
   enricher.kick()
   // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
   // Never over something copied here later (what Kopumi didn't store too: passwords, ignored apps), never
   // from a wake or periodic catch-up (T11: only `live`), and not at all with "Only show in Kopumi".
-  let after = max(
-    Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs,
-    Paster.lastUseMs)
   // (Not the store's newest row: the record just applied may be this Mac's own clip that the phone
   // copied again, which must win, QA #12.)
   guard Prefs.remoteReplaces,
-    let pick = remotePick(records, me: store.deviceId, after: after, now: nowMs(), live: live)
+    let pick = remotePick(
+      records, me: store.deviceId, after: lastLocalUse(), now: nowMs(), live: live)
   else { return }
+  pendingImageApply = nil  // a newer pick replaces one still downloading
+  if !applyToPasteboard(pick) {  // picture not downloaded yet: when it lands
+    pendingImageApply = PendingImageApply(id: pick.id, decidedAt: nowMs(), lastUsedAt: pick.lastUsedAt)
+  }
+}
+sync.fetcher.onBlob = { id in
+  enricher.kick()  // its picture can be read (OCR) now
+  // A later remote pick already cleared it; a copy or paste here since shows in these two.
+  guard let p = pendingImageApply,
+    p.ready(landed: id, lastLocal: max(watcher.lastChangeMs, Paster.lastUseMs), now: nowMs())
+  else { return }
+  pendingImageApply = nil
+  guard Prefs.remoteReplaces, let r = try? store.record(id: id), !r.deleted else { return }
+  applyToPasteboard(r)
+}
+/// Puts a remote record on the pasteboard (T11). False when it's a picture that isn't here yet.
+@MainActor @discardableResult func applyToPasteboard(_ pick: SyncRecord) -> Bool {
   let item = NSPasteboardItem()
   var imageHash: String?
   if let text = pick.text {
@@ -396,7 +425,7 @@ sync.onApplied = { records, live in
     let pics = ((try? store.blobs(id: pick.id)) ?? []).filter {
       UTType($0.uti)?.conforms(to: .image) == true
     }
-    guard !pics.isEmpty else { return }  // picture not downloaded (yet)
+    guard !pics.isEmpty else { return false }
     for b in pics { item.setData(b.data, forType: .init(b.uti)) }
     addImageTypes(item, pics)
     imageHash = pictureData(pics).map { Watcher.hash("image", $0) }
@@ -411,6 +440,7 @@ sync.onApplied = { records, live in
   // Already in history: the Watcher must not capture it again.
   Paster.remember(pb, id: pick.id, imageHash: imageHash)
   blinkStatusIcon()
+  return true
 }
 watcher.onChange = {
   enricher.kick()
