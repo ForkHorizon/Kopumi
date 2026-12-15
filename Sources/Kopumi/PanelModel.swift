@@ -328,22 +328,21 @@ final class PanelModel: ObservableObject {
     Task {
       // The blob is read on the Capturer's connection; checks and snapshots have none: main store.
       var data: Data?
-      if clip.kind == .image {
-        data =
-          if let capturer { await capturer.picture(id: id) } else {
-            pictureData((try? store.blobs(id: id)) ?? [])
-          }
+      if clip.kind == .image, let capturer {
+        data = await capturer.picture(id: id)
+      } else if clip.kind == .image {
+        data = pictureData((try? store.blobs(id: id)) ?? [])
       }
+      let ext = file.map { ($0 as NSString).pathExtension } ?? ""
+      let isPDF = UTType(filenameExtension: ext)?.conforms(to: .pdf) == true
       let img = await Task.detached(priority: .userInitiated) { [data] () -> NSImage? in
-        if let file, UTType(filenameExtension: (file as NSString).pathExtension)?
-          .conforms(to: .pdf) == true
-        {
-          return NSImage(contentsOfFile: file)  // first page, drawn as vectors
+        if let file, isPDF { return NSImage(contentsOfFile: file) }  // first page, as vectors
+        var thumb: CGImage?
+        if let data {
+          thumb = ImagePipeline.thumbnail(data, maxPixel: px)
+        } else if let file {
+          thumb = ImagePipeline.thumbnail(URL(fileURLWithPath: file), maxPixel: px)
         }
-        let thumb =
-          if let data { ImagePipeline.thumbnail(data, maxPixel: px) } else {
-            file.flatMap { ImagePipeline.thumbnail(URL(fileURLWithPath: $0), maxPixel: px) }
-          }
         return thumb.map { NSImage(cgImage: $0, size: .zero) }
       }.value
       loading.remove(id)

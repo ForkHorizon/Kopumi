@@ -149,7 +149,8 @@ private func checkLossyAndDepth() async throws -> CGImage {
     "noise: lossy HEIC \(noisy.type) \(noisy.data.count)")
   let clip = Watcher.imageClip(encoded(noise, .tiff), uti: UTType.tiff.identifier, sourceApp: nil)!
   expect(clip.meta["lossy"] == "1" && clip.blobs[0].uti == UTType.heic.identifier, "meta.lossy")
-  let tiny = ImagePipeline.normalize(encoded(testImage(800, 600, noise: true), .png), maxBytes: 20_000)!
+  let tiny = ImagePipeline.normalize(
+    encoded(testImage(800, 600, noise: true), .png), maxBytes: 20_000)!
   let tinySize = CGImageSourceCreateWithData(tiny.data as CFData, nil)
     .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }!
   expect(
@@ -161,7 +162,9 @@ private func checkLossyAndDepth() async throws -> CGImage {
   let deep = ImagePipeline.normalize(encoded(testImage(32, 32, bits: 16), .tiff))!
   let deepImg = CGImageSourceCreateWithData(deep.data as CFData, nil)
     .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }!
-  expect(deep.type == .png && deepImg.bitsPerComponent == 16, "16-bit kept: \(deepImg.bitsPerComponent)")
+  expect(
+    deep.type == .png && deepImg.bitsPerComponent == 16,
+    "16-bit kept: \(deepImg.bitsPerComponent)")
   return noise
 }
 
@@ -181,7 +184,9 @@ private func checkImageFiles(_ pb: NSPasteboard) throws {
     pb.writeObjects([url as NSURL])
     let c = Watcher.capture(pb, sourceApp: "com.apple.finder")!
     expect(c.kind == .image && c.meta["file"] == want, "\(name) → \(c.meta["file"] ?? "-")")
-    expect(UTType(filenameExtension: (want as NSString).pathExtension)?.identifier == c.blobs[0].uti,
+    let ext = (want as NSString).pathExtension
+    expect(
+      UTType(filenameExtension: ext)?.identifier == c.blobs[0].uti,
       "\(name): extension matches the stored type")
     expect(
       c.blobs.last?.uti == NSPasteboard.PasteboardType.fileURL.rawValue, "\(name): file URL kept")

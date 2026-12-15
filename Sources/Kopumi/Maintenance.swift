@@ -191,8 +191,8 @@ extension Store {
       WHERE b.uti = 'public.tiff' AND c.deleted = 0 AND c.pixelKey IS NULL LIMIT 20
       """
     ) {
-      rows.append(
-        (self.text($0, 0)!, Data(bytes: sqlite3_column_blob($0, 1), count: Int(sqlite3_column_bytes($0, 1)))))
+      let n = Int(sqlite3_column_bytes($0, 1))
+      rows.append((self.text($0, 0)!, Data(bytes: sqlite3_column_blob($0, 1), count: n)))
     }
     for r in rows where !over() {
       let n = ImagePipeline.normalize(r.data)
