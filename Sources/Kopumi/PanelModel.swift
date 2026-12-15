@@ -220,9 +220,9 @@ final class PanelModel: ObservableObject {
       }
       defer { slow.cancel() }
       do {
-        try await fetcher.fetchNow(id) { [weak self] got, of in
+        try await fetcher.fetchNow(id) { got, of in  // the Task holds self until it ends anyway
           let total = of > 0 ? of : estimate
-          guard let self, self.download?.id == id, total > 0 else { return }
+          guard self.download?.id == id, total > 0 else { return }
           self.download?.progress = min(1, Double(got) / Double(total))
         }
       } catch {

@@ -507,6 +507,9 @@ func settleBlobs(_ s: Sync) async throws {
 /// T14: A copies a picture, then a URL. B's picture downloads are held (a test hook, released by
 /// hand, so no timing is assumed): the URL is applied and onApplied fires before the picture lands;
 /// then BlobFetcher brings it. The record carries the sealed thumbnail and size.
+/// Holds B's downloads in checkTextBeforePictures (main-actor, so the fetch closure may read it).
+@MainActor private final class Gate { var held = true }
+
 @MainActor
 private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
   let pic = Watcher.imageClip(
@@ -514,10 +517,10 @@ private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
   let picId = try a.store.upsert(pic)
   let urlId = try a.store.upsert(clip("https://example.com/after-the-picture"))
   await a.syncNow()
-  var held = true
+  let gate = Gate()
   let real = b.fetcher.fetch
   b.fetcher.fetch = { id, progress in
-    while held { try await Task.sleep(for: .milliseconds(20)) }
+    while gate.held { try await Task.sleep(for: .milliseconds(20)) }
     try await real(id, progress)
   }
   defer { b.fetcher.fetch = real }
@@ -535,7 +538,7 @@ private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
     "the record carries meta.thumb and meta.bytes")
   var landed: [String] = []
   b.fetcher.onBlob = { landed.append($0) }
-  held = false
+  gate.held = false
   try await settleBlobs(b)
   precondition(landed == [picId], "then the picture lands: \(landed)")
   expect(try b.store.blobs(id: picId).first?.data == pic.blobs[0].data, "same bytes")
