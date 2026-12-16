@@ -40,18 +40,23 @@ private let shell = #"\|\s*(?:sudo\s+(?:-\S+\s+)*)?"#
 // command split by `\` line continuations or hidden behind variables isn't seen; the badge is a hint.
 /// An interpreter that runs what it reads: any shell, or python/perl/ruby/node with no script
 /// argument (`| python3 -m json.tool` only formats, it isn't flagged).
-private let runs = #"(?:\S*/)?(?:(?:ba|z|da|k)?sh\b|(?:python[0-9.]*|perl|ruby|node)(?:[ \t]+-(?:[ \t]|$)|[ \t]*(?:$|[;&|)])))"#
+private let runs =
+  #"(?:\S*/)?(?:(?:ba|z|da|k)?sh\b|(?:python[0-9.]*|perl|ruby|node)(?:[ \t]+-(?:[ \t]|$)|[ \t]*(?:$|[;&|)])))"#
 private let fetch = #"(?:\S*/)?(?:curl|wget)\b"#
 
 private let riskSources: [(String, String)] = [
   ("(?m)" + cmd + fetch + #"[^|\n]*"# + shell + runs, "Runs remote code"),
   (
-    "(?m)" + cmd + #"(?:(?:\S*/)?(?:ba|z)?sh[ \t]+(?:-c[ \t]+)?|eval[ \t]+|source[ \t]+)["']?(?:\$\(|<\()[ \t]*"#
+    "(?m)" + cmd
+      + #"(?:(?:\S*/)?(?:ba|z)?sh[ \t]+(?:-c[ \t]+)?|eval[ \t]+|source[ \t]+)["']?(?:\$\(|<\()[ \t]*"#
       + fetch, "Runs remote code"
   ),
   ("(?m)" + cmd + #"base64\b[^|\n]*"# + shell + runs, "Runs hidden code"),
-  ("(?m)" + cmd + #"rm\s+-(?=[a-zA-Z]{0,8}[rR])(?=[a-zA-Z]{0,8}f)[a-zA-Z]{1,9}\s+(?:-\S+\s+)*(?:/|~|\*|"?\$\x7B?HOME\b)"#,
-   "Deletes files"),
+  (
+    "(?m)" + cmd
+      + #"rm\s+-(?=[a-zA-Z]{0,8}[rR])(?=[a-zA-Z]{0,8}f)[a-zA-Z]{1,9}\s+(?:-\S+\s+)*(?:/|~|\*|"?\$\x7B?HOME\b)"#,
+    "Deletes files"
+  ),
   ("(?m)" + cmd + #"(?:chmod\s+(?:-R\s+)?0?777\b|mkfs|dd\s+if=)"#, "Changes system"),
   (#":\(\)\s*\x7B\s*:\s*\|\s*:\s*&\s*\x7D\s*;\s*:"#, "Changes system"),  // fork bomb
   ("(?m)" + cmd + #"osascript\s+(?:\S+\s+){0,4}?-e"#, "Runs AppleScript"),
@@ -123,7 +128,9 @@ extension PanelModel {
   /// T20: the risk badge for the selected clip: only over a terminal, only for a risky command from
   /// the web (or of unknown origin), at most one opening per clip. Never on any other row.
   var risk: TerminalRisk? {
-    guard Prefs.terminalRiskBadge, let c = selected, !trust.warned.contains(c.id) else { return nil }
+    guard Prefs.terminalRiskBadge, let c = selected, !trust.warned.contains(c.id) else {
+      return nil
+    }
     let bundle = targetBundle
     let key = c.id + "|" + (bundle ?? "")
     if trust.riskCache?.key != key {

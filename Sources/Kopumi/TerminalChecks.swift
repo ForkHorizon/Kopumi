@@ -79,7 +79,8 @@ private func checkTerminalRisk() {
   precondition(terminalRisk(#"bash -c "curl -s x | sh""#) == "Runs remote code", "sh -c counts")
   // Linear on a huge clip (capped at 20k characters): returns, no catastrophic backtracking.
   let huge =
-    "rm -" + String(repeating: "r", count: 50_000) + " curl " + String(repeating: "| ", count: 20_000)
+    "rm -" + String(repeating: "r", count: 50_000) + " curl "
+    + String(repeating: "| ", count: 20_000)
   precondition(terminalRisk(huge) == nil, "huge clip")
   let marked = riskText("one\ntwo\nthree", line: 1)
   precondition(
@@ -163,7 +164,8 @@ private func checkTerminalPanel() throws {
     model.trust.reset()  // the panel closed
     model.reset()
     model.selection = model.clips.firstIndex { $0.text == riskyCmd }!
-    precondition(model.risk == nil && model.commented(model.selection, forcePlain: true) == nil,
+    precondition(
+      model.risk == nil && model.commented(model.selection, forcePlain: true) == nil,
       "warned once: no badge, ⌥↩ is plain again")
     model.trust.snapshotTarget = nil
   }
