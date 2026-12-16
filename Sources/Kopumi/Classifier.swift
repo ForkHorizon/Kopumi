@@ -57,21 +57,26 @@ func pasteStyle(for bundle: String?, forcePlain: Bool) -> PasteStyle {
 struct PastePlan: Equatable {
   var style: PasteStyle
   var label: String
+  /// T20: hidden characters a terminal paste drops (the HUD and "· cleaned" say so).
+  var cleaned = 0
 }
 
 let richTypes: Set<String> = ["public.rtf", "public.html"]
 
-func pastePlan(for clip: Clip, blobTypes: Set<String>, target: String?, forcePlain: Bool)
-  -> PastePlan
-{
+func pastePlan(
+  for clip: Clip, blobTypes: Set<String>, target: String?, forcePlain: Bool,
+  clean: Bool = Prefs.terminalClean
+) -> PastePlan {
   let style = pasteStyle(for: target, forcePlain: forcePlain)
   // Mirrors Paster.write's branches: pictures always go as pictures, secrets as their string.
   if clip.kind == .image { return .init(style: style, label: "image") }
   if style == .terminal {
-    let n = pasteText(clip.text ?? "", .terminal).split(
-      omittingEmptySubsequences: false, whereSeparator: \.isNewline
-    ).count
-    return .init(style: style, label: n == 1 ? "plain, 1 line" : "plain, \(n) lines")
+    let t = clip.text ?? ""
+    let safe = clean ? terminalSafe(t) : (text: dropTrailingNewlines(t), removed: 0)
+    let n = safe.text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+    let label = n == 1 ? "plain, 1 line" : "plain, \(n) lines"
+    return .init(
+      style: style, label: label + (safe.removed > 0 ? " · cleaned" : ""), cleaned: safe.removed)
   }
   if style == .plain { return .init(style: style, label: "plain text") }
   if clip.sensitive { return .init(style: style, label: "") }
@@ -97,8 +102,13 @@ func pasteHint(app: String?, _ plan: PastePlan) -> String {
   return "Paste to \(app)" + (plan.label.isEmpty ? "" : " · \(plan.label)")
 }
 
-func pasteText(_ text: String, _ style: PasteStyle) -> String {
+/// `clean`: T20's hidden-character filter for terminals (Settings can turn it off).
+func pasteText(_ text: String, _ style: PasteStyle, clean: Bool = Prefs.terminalClean) -> String {
   guard style == .terminal else { return text }
+  return clean ? terminalSafe(text).text : dropTrailingNewlines(text)
+}
+
+func dropTrailingNewlines(_ text: String) -> String {
   var t = Substring(text)
   while let last = t.last, last.isNewline { t.removeLast() }
   return String(t)
@@ -172,7 +182,7 @@ private func looksLikeCode(_ s: String, sourceApp: String?) -> Bool {
 
 /// Known token formats. Group 1, when present, is the prefix a masked label may show.
 /// The patterns below are constants that `--check` runs, so a typo crashes there, not later.
-private func re(_ pattern: String) -> Regex<AnyRegexOutput> {
+func re(_ pattern: String) -> Regex<AnyRegexOutput> {
   do { return try Regex(pattern) } catch { preconditionFailure("bad regex \(pattern): \(error)") }
 }
 

@@ -18,6 +18,8 @@ enum Prefs {
   static let tapDurationsKey = "tapDurationsMs"
   static let hideFromShareKey = "hideFromScreenShare"  // panel and toasts: sharingType = .none
   static let remoteReplacesKey = "remoteReplacesClipboard"  // remote clips replace; default on
+  static let terminalCleanKey = "terminalClean"  // T20: drop hidden characters; default on
+  static let terminalRiskBadgeKey = "terminalRiskBadge"  // T20: flag risky web commands; default on
 
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The slider value, never below the slider's minimum (a value saved by the old 200 ms slider).
@@ -39,6 +41,12 @@ enum Prefs {
   /// "When a clip arrives from another device": Replace clipboard (true) or Only show in Kopumi.
   static var remoteReplaces: Bool {
     UserDefaults.standard.object(forKey: remoteReplacesKey) as? Bool ?? true
+  }
+  static var terminalClean: Bool {
+    UserDefaults.standard.object(forKey: terminalCleanKey) as? Bool ?? true
+  }
+  static var terminalRiskBadge: Bool {
+    UserDefaults.standard.object(forKey: terminalRiskBadgeKey) as? Bool ?? true
   }
   static var hideFromScreenShare: Bool {
     UserDefaults.standard.object(forKey: hideFromShareKey) as? Bool ?? true

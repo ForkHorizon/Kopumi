@@ -290,7 +290,7 @@ final class PanelModel: ObservableObject {
   func paste(_ index: Int? = nil, forcePlain: Bool = false) {
     let i = index ?? selection
     guard clips.indices.contains(i) else { return }
-    let clip = clips[i]
+    let clip = commented(i, forcePlain: forcePlain) ?? clips[i]  // T20: ⌥↩ on a badged clip
     cancelDownload()
     let blobs = (try? store.blobs(id: clip.id)) ?? []
     if clip.kind == .image, pictureData(blobs) == nil {

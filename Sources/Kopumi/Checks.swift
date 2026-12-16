@@ -10,6 +10,7 @@ func runChecks() throws {
   checkReplayQueue()
   checkPasteAndActions()
   try checkPastePlan()
+  try checkTerminalSafety()
   checkSearchSyntax()
   checkCapture()
   try checkCaptureParity()
