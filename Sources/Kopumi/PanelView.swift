@@ -20,7 +20,13 @@ enum Theme {
 
 struct PanelView: View {
   @ObservedObject var model: PanelModel
+  @ObservedObject private var trust: TrustCues  // T19: redraws when an app icon or name lands
   @FocusState private var searchFocused: Bool
+
+  init(model: PanelModel) {
+    self.model = model
+    trust = model.trust
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -80,6 +86,7 @@ struct PanelView: View {
           .font(.system(size: 17))
           .focused($searchFocused)
         Text("type:  app:  is:today").font(.system(size: 11)).foregroundStyle(Theme.muted)
+        targetIcon
         Button(action: model.openSettings) { Image(systemName: "gearshape") }
           .buttonStyle(.plain).foregroundStyle(Theme.muted).help("Settings (⌘,)")
       }
@@ -89,8 +96,25 @@ struct PanelView: View {
 
   /// The armed row's promise (T15): what releasing ⌘ does, and where.
   private var armedLabel: String {
-    model.appName(model.target?.bundleIdentifier).map { "release ⌘ to paste → \($0)" }
-      ?? "release ⌘ to paste"
+    model.targetName.map { "release ⌘ to paste → \($0)" } ?? "release ⌘ to paste"
+  }
+
+  /// T19: where ↩ pastes; greyed out with the reason when the paste may not arrive.
+  @ViewBuilder private var targetIcon: some View {
+    if let bundle = model.targetBundle {
+      let problem = model.targetProblem
+      Group {
+        if let icon = model.appIcon(bundle) {
+          Image(nsImage: icon).resizable()
+        } else {
+          Image(systemName: "app").fontWeight(.light).foregroundStyle(Theme.muted)
+        }
+      }
+      .frame(width: 16, height: 16)
+      .saturation(problem == nil ? 1 : 0).opacity(problem == nil ? 1 : 0.35)
+      .help(problem ?? "Pastes into \(model.targetName ?? "the app in front")")
+      .accessibilityLabel(problem ?? "Target: \(model.targetName ?? "the app in front")")
+    }
   }
 
   private var hints: some View {
@@ -104,22 +128,36 @@ struct PanelView: View {
       } else if model.running != nil { [("esc", "Cancel")] } else if model.focus == .actions {
         [("↑↓", "Choose"), ("↩", "Run"), ("⇥", "Clips")]
       } else {
-        [
-          ("↩", "Paste"), ("⌥↩", "Plain text"), (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"),
-          ("⇥", "Actions"),
-          ("⌘1–9", "Quick"),
-          ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("esc", "Close"),
-        ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
+        clipHints
       }
-    return HStack(spacing: 14) {
-      ForEach(pairs, id: \.1) { key, label in
-        HStack(spacing: 5) {
-          Text(key).fontWeight(.medium).lineLimit(1)
-          Text(label).foregroundStyle(Theme.muted)
+    // Drops hints from the end until the bar fits the panel's width.
+    return ViewThatFits(in: .horizontal) {
+      ForEach((1...max(pairs.count, 1)).reversed(), id: \.self) { n in
+        HStack(spacing: 14) {
+          ForEach(pairs.prefix(n), id: \.1) { key, label in
+            HStack(spacing: 5) {
+              Text(key).fontWeight(.medium)
+              Text(label).foregroundStyle(Theme.muted)
+            }
+            .lineLimit(1).fixedSize()
+          }
         }
       }
     }
     .font(.system(size: 11))
+  }
+
+  /// T19: ↩ says where and how it pastes; ⌥↩ only when it changes that; a held ⌘ or ⌥ filters.
+  private var clipHints: [(String, String)] {
+    let plans = model.pastePlans
+    let plain = plans?.plain
+    if !model.armed, let held = heldHints(model.trust.heldModifier, plain: plain) { return held }
+    return [("↩", plans.map { pasteHint(app: model.targetName, $0.main) } ?? "Paste")]
+      + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
+      + [
+        (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
+        ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("esc", "Close"),
+      ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
   }
 
   @ViewBuilder private var detail: some View {
@@ -183,6 +221,9 @@ struct PanelView: View {
               Row(
                 clip: c, index: i, selected: i == model.selection,
                 related: model.isRelated(i),
+                appIcon: c.kind == .text && !c.sensitive && !c.cloud
+                  ? model.appIcon(c.sourceApp) : nil,
+                elsewhere: model.fromElsewhere(c),
                 outlined: model.focus == .actions, hovered: model.hovered == c.id,
                 thumb: model.cloudThumb(c),
                 armedLabel: model.armed && c.id == model.armedId ? armedLabel : nil
@@ -274,6 +315,25 @@ func remoteBadge(_ clip: Clip, now: Int64) -> String? {
   return "New from \(deviceLabel(nil)) · \(what)\(ago)"
 }
 
+/// T19: while ⌘ or ⌥ is held alone, only its chords (nil: the full bar, also when ⌥ has none).
+func heldHints(_ held: NSEvent.ModifierFlags?, plain: PastePlan?) -> [(String, String)]? {
+  if held == .command {
+    return [
+      ("⌘1–9", "Quick"), ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌘,", "Settings"),
+    ]
+  }
+  if held == .option, let plain { return [("⌥↩", plain.label.capitalizedFirst)] }
+  return nil
+}
+
+/// A colour clip's swatch colour (hex only, like the preview's).
+func swatchColor(_ text: String?) -> Color? {
+  guard let c = hexRGBA(text ?? "") else { return nil }
+  return Color(
+    .sRGB, red: Double(c[0]) / 255, green: Double(c[1]) / 255, blue: Double(c[2]) / 255,
+    opacity: Double(c[3]) / 255)
+}
+
 /// T17: a hairline and a quiet label above the meaning-only hits.
 func relatedDivider() -> some View {
   HStack(spacing: 8) {
@@ -291,6 +351,10 @@ private struct Row: View {
   let selected: Bool
   /// A meaning-only hit (T17): a small ✦ after its label.
   var related = false
+  /// T19: a plain text clip's source app (else the kind symbol), and a glyph if it came from
+  /// another device.
+  var appIcon: NSImage?
+  var elsewhere = false
   let outlined: Bool
   let hovered: Bool
   /// A picture not here yet (T14): its sealed thumbnail, with a cloud badge.
@@ -314,16 +378,28 @@ private struct Row: View {
         }
         .frame(width: 16, height: 16)
         .help("Not downloaded yet: ↩ downloads and pastes it")
+      } else if let appIcon {
+        Image(nsImage: appIcon).resizable().frame(width: 16, height: 16)
       } else {
         Image(systemName: clip.sensitive ? "lock" : clip.kind.symbol)
           .fontWeight(.light).frame(width: 16)
       }
       VStack(alignment: .leading, spacing: 1) {
         HStack(spacing: 4) {
+          if clip.kind == .color, !clip.sensitive, let swatch = swatchColor(clip.text) {
+            Circle().fill(swatch).frame(width: 10, height: 10)
+              .overlay(Circle().strokeBorder(Theme.hairline))
+          }
           Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
           if related {
             Text("✦").font(.system(size: 9)).foregroundStyle(inverted ? Theme.surface : Theme.muted)
               .accessibilityLabel("related by meaning")
+          }
+          if elsewhere {
+            // ponytail: one neutral glyph; phone vs Mac comes with the device registry (T39)
+            Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 9))
+              .foregroundStyle(inverted ? Theme.surface : Theme.muted)
+              .help("From another device").accessibilityLabel("from another device")
           }
         }
         if let badge = remoteBadge(clip, now: nowMs()) {
@@ -418,8 +494,11 @@ private struct Preview: View {
       ? clip.kind.rawValue.uppercased() : clip.kind.rawValue.capitalized
     // A picture that only fit as lossy HEIC says so (T13).
     let lossy = clip.lossy ? "compressed" : nil
-    return ([kind, lossy, model.appName(clip.sourceApp), when, model.matchReason] as [String?])
-      .compactMap { $0 }.joined(separator: "  —  ")
+    let elsewhere = model.fromElsewhere(clip) ? "from \(deviceLabel(clip.deviceId))" : nil
+    let parts: [String?] = [
+      kind, lossy, model.appName(clip.sourceApp), elsewhere, when, model.matchReason,
+    ]
+    return parts.compactMap { $0 }.joined(separator: "  —  ")
   }
 
   /// On a picture not downloaded yet (T14).
@@ -455,13 +534,8 @@ private struct Preview: View {
       }
     } else {
       VStack(alignment: .leading, spacing: 12) {
-        if clip.kind == .color, let c = hexRGBA(clip.text ?? "") {
-          Rectangle()
-            .fill(
-              Color(
-                .sRGB, red: Double(c[0]) / 255, green: Double(c[1]) / 255,
-                blue: Double(c[2]) / 255, opacity: Double(c[3]) / 255)
-            )
+        if clip.kind == .color, let swatch = swatchColor(clip.text) {
+          Rectangle().fill(swatch)
             .frame(width: 72, height: 72)
             .overlay(Rectangle().strokeBorder(Theme.hairline))
         }

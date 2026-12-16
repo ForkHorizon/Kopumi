@@ -39,6 +39,7 @@ final class PanelModel: ObservableObject {
   /// on-device action too long for the on-device model: always asked, never remembered.
   @Published private(set) var consent: (action: ClipAction, prompt: String, escalated: String?)?
   var target: NSRunningApplication?
+  let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
   var isOpen: () -> Bool = { false }
   /// A paste waiting for its picture to download (T14): progress 0…1 (nil until known), and
@@ -595,6 +596,4 @@ final class PanelModel: ObservableObject {
 
   /// Preview loads in flight (snapshots render once they're in).
   var thumbsLoading: Bool { !loading.isEmpty }
-
-  func appName(_ bundle: String?) -> String? { appDisplayName(bundle) }
 }

@@ -9,6 +9,7 @@ func runChecks() throws {
   checkHoldMachine()
   checkReplayQueue()
   checkPasteAndActions()
+  try checkPastePlan()
   checkSearchSyntax()
   checkCapture()
   try checkCaptureParity()
@@ -122,12 +123,6 @@ private func checkHoldMachine() {
 }
 
 private func checkPasteAndActions() {
-  precondition(pasteStyle(for: "com.apple.Terminal", forcePlain: false) == .terminal)
-  precondition(pasteStyle(for: "com.apple.dt.Xcode", forcePlain: false) == .plain)
-  precondition(pasteStyle(for: "com.apple.TextEdit", forcePlain: false) == .asCopied)
-  precondition(pasteStyle(for: "com.apple.TextEdit", forcePlain: true) == .plain)
-  precondition(pasteText("ls -la\n\n", .terminal) == "ls -la")
-  precondition(pasteText("a\n", .plain) == "a\n")
   precondition(hexRGBA("#f80") == [255, 136, 0, 255] && hexRGBA("#ff8800cc")?[3] == 204)
   precondition(hexRGBA("red") == nil)
 

@@ -233,3 +233,8 @@ extension Store {
     text(st, 10).flatMap { try? JSONDecoder().decode(CloudMeta.self, from: Data($0.utf8)) }
   }
 }
+
+/// The picture among an image clip's blobs (a Finder copy also keeps its file URL).
+func pictureData(_ blobs: [Blob]) -> Data? {
+  blobs.first { UTType($0.uti)?.conforms(to: .image) == true }?.data
+}

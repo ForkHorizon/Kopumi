@@ -5,11 +5,6 @@ import UniformTypeIdentifiers
 
 typealias Blob = (uti: String, data: Data)
 
-/// The picture among an image clip's blobs (a Finder copy also keeps its file URL).
-func pictureData(_ blobs: [Blob]) -> Data? {
-  blobs.first { UTType($0.uti)?.conforms(to: .image) == true }?.data
-}
-
 struct Clip {
   let id: String
   let kind: ClipKind
@@ -28,6 +23,9 @@ struct Clip {
   var cloud = false
   var thumb: String?
   var bytes: Int?
+  /// T19: the device that first stored it (a glyph if not this Mac), its blob UTIs (paste label).
+  var deviceId: String?
+  var blobTypes: Set<String> = []
 
   /// One-line title for menus and lists.
   var label: String {
@@ -526,6 +524,8 @@ final class Store: @unchecked Sendable {
     + "CASE WHEN clips.kind='image' AND NOT EXISTS (SELECT 1 FROM blobs WHERE blobs.clipId=clips.id) "
     + "THEN json_object('t', CASE WHEN json_valid(clips.meta) THEN json_extract(clips.meta, '$.thumb') END, "
     + "'b', CASE WHEN json_valid(clips.meta) THEN CAST(json_extract(clips.meta, '$.bytes') AS TEXT) END) END"
+    // T19: 11, 12 last (indexes above unchanged); types ride with the row: no main-thread read
+    + ", clips.deviceId, (SELECT group_concat(uti, ' ') FROM blobs WHERE blobs.clipId=clips.id)"
 
   func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
@@ -536,7 +536,8 @@ final class Store: @unchecked Sendable {
       lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
       lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false,
       lossy: sqlite3_column_int(st, 9) != 0, cloud: sqlite3_column_type(st, 10) != SQLITE_NULL,
-      thumb: cloud?.t, bytes: cloud?.b.flatMap { Int($0) })
+      thumb: cloud?.t, bytes: cloud?.b.flatMap { Int($0) }, deviceId: text(st, 11),
+      blobTypes: Set((text(st, 12) ?? "").split(separator: " ").map(String.init)))
   }
 
   /// Rows the last statement changed.

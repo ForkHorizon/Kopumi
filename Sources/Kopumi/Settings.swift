@@ -86,8 +86,11 @@ enum Windows {
 func appDisplayName(_ bundle: String?) -> String? {
   guard let bundle, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
   else { return nil }
-  return FileManager.default.displayName(atPath: url.path).replacingOccurrences(
-    of: ".app", with: "")
+  return appDisplayName(url: url)
+}
+
+func appDisplayName(url: URL) -> String {
+  FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
 }
 
 /// Settings state that isn't a stored preference. ObservableObject, not @State: SwiftUI's @State is

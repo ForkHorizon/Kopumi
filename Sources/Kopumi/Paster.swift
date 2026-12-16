@@ -48,23 +48,11 @@ enum Paster {
   static func paste(
     _ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false, post: Bool = true
   ) {
-    let style = pasteStyle(for: target, forcePlain: forcePlain)
+    // T19: the same plan the panel's "↩ Paste to …" label shows
+    let plan = pastePlan(
+      for: clip, blobTypes: Set(blobs.map(\.uti)), target: target, forcePlain: forcePlain)
     let pb = pasteboard
-    pb.clearContents()
-    if clip.sensitive, let t = clip.text {
-      copySecret(pasteText(t, style), to: pb)  // concealed + transient: other managers skip it
-    } else if clip.kind == .files, style == .asCopied, let paths = clip.text {
-      pb.writeObjects(paths.split(separator: "\n").map { NSURL(fileURLWithPath: String($0)) })
-    } else {
-      let item = NSPasteboardItem()
-      if style == .asCopied || clip.kind == .image {
-        for b in blobs { item.setData(b.data, forType: .init(b.uti)) }
-        if clip.kind == .image { addImageTypes(item, blobs) }
-      }
-      if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
-      item.setString(bundleId, forType: sourceType)
-      pb.writeObjects([item])
-    }
+    write(clip, blobs: blobs, style: plan.style, to: pb)
     remember(
       pb, id: clip.id,
       imageHash: clip.kind == .image && !clip.sensitive
@@ -80,6 +68,25 @@ enum Paster {
     Task {
       try? await Task.sleep(for: .milliseconds(80))  // let the menu close and focus return
       KeyTap.postPaste()
+    }
+  }
+
+  /// What a paste puts on `pb` for `style` (from `pastePlan`).
+  static func write(_ clip: Clip, blobs: [Blob], style: PasteStyle, to pb: NSPasteboard) {
+    pb.clearContents()
+    if clip.sensitive, let t = clip.text {
+      copySecret(pasteText(t, style), to: pb)  // concealed + transient: other managers skip it
+    } else if clip.kind == .files, style == .asCopied, let paths = clip.text {
+      pb.writeObjects(paths.split(separator: "\n").map { NSURL(fileURLWithPath: String($0)) })
+    } else {
+      let item = NSPasteboardItem()
+      if style == .asCopied || clip.kind == .image {
+        for b in blobs { item.setData(b.data, forType: .init(b.uti)) }
+        if clip.kind == .image { addImageTypes(item, blobs) }
+      }
+      if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
+      item.setString(bundleId, forType: sourceType)
+      pb.writeObjects([item])
     }
   }
 
