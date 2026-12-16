@@ -468,7 +468,9 @@ extension Store {
 
   /// Images from other devices whose picture isn't here yet, newest first (the relay keeps them
   /// 7 days), with `meta.bytes` when the sender gave it (T14).
-  func missingBlobs(since: Int64, limit: Int) throws -> [(id: String, lastUsedAt: Int64, bytes: Int?)] {
+  func missingBlobs(since: Int64, limit: Int) throws -> [(
+    id: String, lastUsedAt: Int64, bytes: Int?
+  )] {
     var out: [(String, Int64, Int?)] = []
     try run(
       """
@@ -479,8 +481,10 @@ extension Store {
       """, [deviceId, since, limit]
     ) {
       out.append(
-        (self.text($0, 0)!, sqlite3_column_int64($0, 1),
-         sqlite3_column_type($0, 2) == SQLITE_NULL ? nil : Int(sqlite3_column_int64($0, 2))))
+        (
+          self.text($0, 0)!, sqlite3_column_int64($0, 1),
+          sqlite3_column_type($0, 2) == SQLITE_NULL ? nil : Int(sqlite3_column_int64($0, 2))
+        ))
     }
     return out
   }

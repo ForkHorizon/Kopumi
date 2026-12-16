@@ -34,7 +34,8 @@ func checkBlobFetcher() async throws {
   f.enqueue(["n1", "n4", "n4"])  // in flight / queued: never twice
   precondition(f.inFlight.count == 3, "3 at once: \(f.inFlight.count)")
   var progressSeen = false
-  try await f.fetchNow("n1") { got, of in progressSeen = got == 5 && of == 10 }  // joins the one in flight
+  // joins the one in flight
+  try await f.fetchNow("n1") { got, of in progressSeen = got == 5 && of == 10 }
   try await settle()
   precondition(maxRunning == BlobFetcher.maxConcurrent && f.peak == 3, "cap: \(maxRunning)")
   precondition(
@@ -46,7 +47,8 @@ func checkBlobFetcher() async throws {
   f.enqueue(["a1", "a2", "a3", "a4"])
   async let pasted: Void = f.fetchNow("p1")
   try await pasted
-  let p1 = f.starts.firstIndex(of: "p1")!, a4 = f.starts.firstIndex(of: "a4")!
+  let p1 = f.starts.firstIndex(of: "p1")!
+  let a4 = f.starts.firstIndex(of: "a4")!
   precondition(p1 < a4, "the paste goes before the queue: \(f.starts)")
   try await settle()
 
@@ -80,7 +82,8 @@ private func checkBlobRules() throws {
   precondition(BlobPolicy.eager(bytes: 2 * mb, expensive: true, fresh: false), "small")
   precondition(BlobPolicy.eager(bytes: 8 * mb, expensive: false, fresh: false), "unmetered")
   precondition(BlobPolicy.eager(bytes: 8 * mb, expensive: true, fresh: true), "fresh")
-  precondition(!BlobPolicy.eager(bytes: 8 * mb, expensive: true, fresh: false), "big, metered: waits")
+  precondition(
+    !BlobPolicy.eager(bytes: 8 * mb, expensive: true, fresh: false), "big, metered: waits")
 
   // The auto-apply follow-up (T14 step 3).
   let p = PendingImageApply(id: "img", decidedAt: 1000, lastUsedAt: 900)
@@ -96,8 +99,10 @@ private func checkBlobRules() throws {
 /// T14 step 6: an image clip carries a ≤ 16 KB JPEG thumbnail and its size; a file only its size.
 func checkThumbMeta() throws {
   // A noisy 4K picture: its thumbnail needs the quality loop to fit.
-  let big = Watcher.imageClip(encoded(testImage(3840, 2160, noise: true), .png), uti: "public.png", sourceApp: nil)!
-  let small = Watcher.imageClip(encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: nil)!
+  let big = Watcher.imageClip(
+    encoded(testImage(3840, 2160, noise: true), .png), uti: "public.png", sourceApp: nil)!
+  let small = Watcher.imageClip(
+    encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: nil)!
   for c in [big, small] {
     let raw = Data(base64Encoded: c.meta["thumb"] ?? "")
     precondition(raw != nil && raw!.count <= ImagePipeline.recordThumbBytes, "thumb ≤ 16 KB")
@@ -107,7 +112,8 @@ func checkThumbMeta() throws {
     precondition(c.meta["bytes"] == "\(c.blobs[0].data.count)", "bytes = the stored picture")
   }
   // Transparent: on white, not black.
-  let clear = Watcher.imageClip(encoded(clearImage(64, 64), .png), uti: "public.png", sourceApp: nil)!
+  let clear = Watcher.imageClip(
+    encoded(clearImage(64, 64), .png), uti: "public.png", sourceApp: nil)!
   let px = ImagePipeline.thumbnail(Data(base64Encoded: clear.meta["thumb"]!)!, maxPixel: 64)!
   let ctx = CGContext(
     data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,

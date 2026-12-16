@@ -123,7 +123,9 @@ enum ImagePipeline {
       guard let t = thumbnail(src, maxPixel: side), let flat = onWhite(t) else { return nil }
       for q in [0.7, 0.5, 0.35, 0.2] {
         let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil)
+        guard
+          let dest = CGImageDestinationCreateWithData(
+            out, UTType.jpeg.identifier as CFString, 1, nil)
         else { return nil }
         CGImageDestinationAddImage(
           dest, flat, [kCGImageDestinationLossyCompressionQuality: q] as CFDictionary)

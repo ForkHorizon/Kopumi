@@ -27,9 +27,10 @@ enum BlobError: Error, Equatable {
 @MainActor
 final class BlobFetcher {
   /// One download: GET, open, save. `progress(received, expected)`, expected -1 when unknown.
-  typealias Fetch = @MainActor (
-    _ id: String, _ progress: @escaping @MainActor (Int64, Int64) -> Void
-  ) async throws -> Void
+  typealias Fetch =
+    @MainActor (
+      _ id: String, _ progress: @escaping @MainActor (Int64, Int64) -> Void
+    ) async throws -> Void
 
   nonisolated static let maxConcurrent = 3
   var fetch: Fetch
@@ -88,7 +89,7 @@ final class BlobFetcher {
       inFlight[id] = Task {
         do {
           try await fetch(id) { got, of in
-            self.watchers[id]?.forEach { $0(got, of) }
+            for w in self.watchers[id] ?? [] { w(got, of) }
           }
           finished(id, nil)
         } catch {

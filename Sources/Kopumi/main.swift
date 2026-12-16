@@ -404,7 +404,8 @@ sync.onApplied = { records, live in
   else { return }
   pendingImageApply = nil  // a newer pick replaces one still downloading
   if !applyToPasteboard(pick) {  // picture not downloaded yet: when it lands
-    pendingImageApply = PendingImageApply(id: pick.id, decidedAt: nowMs(), lastUsedAt: pick.lastUsedAt)
+    pendingImageApply = PendingImageApply(
+      id: pick.id, decidedAt: nowMs(), lastUsedAt: pick.lastUsedAt)
   }
 }
 sync.fetcher.onBlob = { id in
