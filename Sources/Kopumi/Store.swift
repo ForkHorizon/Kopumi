@@ -311,7 +311,7 @@ final class Store: @unchecked Sendable {
   }
 
   /// Insert, or bump the existing row if the same content was copied before. Returns the clip id.
-  /// `id` is for tests (shared sync vectors); a new clip gets a fresh UUIDv7 otherwise.
+  /// `id`: tests (shared sync vectors) and merges (T18); a new clip gets a fresh UUIDv7 otherwise.
   @discardableResult
   func upsert(_ c: NewClip, now: Int64 = nowMs(), id: String? = nil) throws -> String {
     let meta =
@@ -365,6 +365,7 @@ final class Store: @unchecked Sendable {
       throw error
     }
     try used(t)
+    Self.kept(id)  // T18
     return id
   }
 
@@ -391,10 +392,6 @@ final class Store: @unchecked Sendable {
   func search(_ query: String, limit: Int) throws -> [Clip] {
     try search(SearchQuery(query), limit: limit)
   }
-
-  /// Live and not an expired secret: expiry holds at read time, before `prune` deletes the row.
-  static let visible =
-    "clips.deleted=0 AND NOT (clips.sensitive=1 AND clips.expiresAt IS NOT NULL AND clips.expiresAt < ?)"
 
   /// Keyword search (word-prefix match over text, title, OCR) + filters, newest first.
   func search(_ q: SearchQuery, limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
@@ -482,7 +479,7 @@ final class Store: @unchecked Sendable {
     try run(
       // An image from another device waits for its picture (QA #25): saveBlob clears enrichedAt.
       """
-      SELECT \(Self.cols) FROM clips WHERE deleted=0 AND enrichedAt IS NULL
+      SELECT \(Self.cols) FROM clips WHERE deleted=0 AND enrichedAt IS NULL\(Self.notHidden)
         AND NOT (kind='image' AND id NOT IN (SELECT clipId FROM blobs)) ORDER BY lastUsedAt DESC LIMIT 1
       """
     ) {
@@ -522,7 +519,7 @@ final class Store: @unchecked Sendable {
 
   // MARK: - SQLite plumbing
 
-  private static let cols =
+  static let cols =
     "clips.id, clips.kind, clips.text, clips.title, clips.sourceApp, clips.sensitive, clips.lastUsedAt, clips.pinned, clips.lastUsedBy, "
     + "coalesce(instr(clips.meta, '\"lossy\":\"1\"'), 0) > 0, "
     // T14: only a picture not here yet pays for its thumbnail; json_valid so odd meta never fails a search.
@@ -530,7 +527,7 @@ final class Store: @unchecked Sendable {
     + "THEN json_object('t', CASE WHEN json_valid(clips.meta) THEN json_extract(clips.meta, '$.thumb') END, "
     + "'b', CASE WHEN json_valid(clips.meta) THEN CAST(json_extract(clips.meta, '$.bytes') AS TEXT) END) END"
 
-  private func clip(_ st: OpaquePointer) -> Clip {
+  func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
     return Clip(
       id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),

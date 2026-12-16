@@ -140,6 +140,16 @@ private func snapshotHook(to dir: String) throws {
   let hud = ToastView(text: SecureInput.explain(name: "Terminal")).frame(width: 320)
   try render(hud, "\(dir)/hud-secure-input-light.png", .aqua)
   try render(hud, "\(dir)/hud-secure-input-dark.png", .darkAqua)
+  // T18: the Undo HUD
+  let undo = UndoHUDView(text: "Cleared 342 clips", subtitle: nil) {}
+  try render(undo, "\(dir)/hud-undo-light.png", .aqua)
+  try render(undo, "\(dir)/hud-undo-dark.png", .darkAqua)
+  let merge = UndoHUDView(text: "Appended to clip from 2 h ago", subtitle: nil) {}
+  try render(merge, "\(dir)/hud-undo-merge-light.png", .aqua)
+  let ai = UndoHUDView(
+    text: "Pasted the AI result", subtitle: "Undo restores the clipboard"
+  ) {}
+  try render(ai, "\(dir)/hud-undo-ai-dark.png", .darkAqua)
   try render(
     ToastView(text: Paster.passthroughNote).frame(width: 320), "\(dir)/hud-passthrough-light.png",
     .aqua)

@@ -15,8 +15,14 @@ extension Store {
 
   /// Deletes everything except pinned clips (tombstones keep ids for future sync), then shreds
   /// what it can in 50 ms; idle maintenance finishes the rest.
-  func clearHistory(now: Int64 = nowMs()) throws {
-    try tombstone(where: "deleted=0 AND pinned=0", [], now: now)
+  /// `upToRowid`/`usedUpTo` (T18): only the rows there were at the clear, minus the ones copied
+  /// (or received) again inside its undo window (`Store.hidden` keep, read here at the last moment).
+  func clearHistory(now: Int64 = nowMs(), upToRowid: Int64 = .max, usedUpTo: Int64 = .max) throws {
+    let keep = Self.hidden.withLock { $0.clear?.keep } ?? []
+    let except = keep.isEmpty ? "" : " AND id NOT IN (\(Self.literals(keep)))"
+    try tombstone(
+      where: "deleted=0 AND pinned=0 AND rowid <= ? AND lastUsedAt <= ?\(except)",
+      [upToRowid, usedUpTo], now: now)
     try shred()
   }
 

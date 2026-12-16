@@ -17,6 +17,21 @@ enum KeyTap {
   static var vKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).v }
   static var cKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).c }
   static var xKeyCode: CGKeyCode { KeyLayout.unpack(codes.load(ordering: .relaxed)).x }
+  /// The key that types "z" with ⌘ (global ⌘⌥Z undo, T18).
+  static let zKeyCode = Atomic<UInt16>(6)
+  /// Until when (`nowNs`) the global ⌘⌥Z is Kopumi's undo; 0 = no undo pending, apps get it.
+  static let undoUntil = Atomic<UInt64>(0)
+  static func nowNs() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+  @MainActor static var onUndo: () -> Void = {}
+
+  /// Tap thread: whether this key-down is the global undo chord inside its window. Pure for checks.
+  static func isGlobalUndo(
+    keyCode: Int64, flags: CGEventFlags, autorepeat: Bool, zKey: UInt16, pending: Bool
+  ) -> Bool {
+    keyCode == Int64(zKey) && !autorepeat && pending
+      && flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
+        == [.maskCommand, .maskAlternate]
+  }
   /// Tag on our synthetic events so the tap lets them through untouched.
   static let marker: Int64 = 0x4B4F_5055  // "KOPU"
   /// Apps that read Cmd+V themselves (VMs, remote desktops): the tap never intercepts there, and a
@@ -266,6 +281,18 @@ enum KeyTap {
       return nil  // goes out after the paste, in order
     }
     if type == .flagsChanged { setCmdDown(event.flags.contains(.maskCommand)) }
+    // ⌘⌥Z is swallowed only while an undo is pending (≤ 8 s); otherwise the app gets it.
+    if type == .keyDown,
+      isGlobalUndo(
+        keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags,
+        autorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+        zKey: zKeyCode.load(ordering: .relaxed),
+        pending: nowNs() <= undoUntil.load(ordering: .relaxed))
+    {
+      undoUntil.store(0, ordering: .relaxed)
+      toMain { onUndo() }
+      return nil
+    }
     guard let e = Self.event(type, event) else { return pass }
     if type == .keyDown, isPlainCmd(cKeyCode, event) || isPlainCmd(xKeyCode, event) {
       let at = ProcessInfo.processInfo.systemUptime

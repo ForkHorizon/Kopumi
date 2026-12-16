@@ -396,7 +396,7 @@ private func checkPrefsAndAppend() {
       lastUsedAt: 0)
   }
   let merged = Watcher.appended(clip("first"), to: clip("second"))
-  precondition(merged?.text == "first\nsecond" && merged?.derivedFrom == "first", "append")
+  precondition(merged?.text == "first second" && merged?.derivedFrom == "first", "append")
   precondition(Watcher.appended(clip("same"), to: clip("same")) == nil, "no self-append")
   precondition(Watcher.appended(clip("a", secret: true), to: clip("b")) == nil, "no secrets")
   precondition(Watcher.appended(clip(nil, .image), to: clip("b")) == nil, "no images")

@@ -305,7 +305,8 @@ extension Store {
   /// that came from another device does (a tombstone holds no content), so it goes there too.
   func pendingSync(limit: Int) throws -> [SyncRecord] {
     try records(
-      "WHERE dirty=1 AND (sensitive=0 OR (deleted=1 AND deviceId<>?)) ORDER BY updatedAt LIMIT ?",
+      // T18: nothing inside an undo window goes out (Store.notPending).
+      "WHERE dirty=1 AND (sensitive=0 OR (deleted=1 AND deviceId<>?))\(Self.notPending) ORDER BY updatedAt LIMIT ?",
       [deviceId, limit])
   }
 
@@ -423,6 +424,13 @@ extension Store {
   /// Writes a merged record (applyRemote's last step); a tombstone is never stored as a secret.
   private func store(_ r: SyncRecord, secret: Bool, kind: String?, push: Bool, now: Int64) throws {
     let secret = secret && !r.deleted
+    // T18: a clip new here while a Clear History is pending is never swept into it (its rowid may
+    // be a reused one at or below the clear's bound).
+    if Self.hidden.withLock({ $0.clear != nil }) {
+      var exists = false
+      try run("SELECT 1 FROM clips WHERE id=? AND localOnly=0", [r.id]) { _ in exists = true }
+      if !exists { Self.updateHidden { $0.clear?.keep.insert(r.id) } }
+    }
     try run(
       """
       INSERT INTO clips(\(Self.syncCols), sensitive, expiresAt, dirty)

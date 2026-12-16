@@ -21,6 +21,112 @@ enum Toast {
   /// A one-line text HUD (non-activating, clicks pass through). T06/T18 extend it.
   static func show(text: String) { present(ToastView(text: text), width: 320, seconds: 2.5) }
 
+  // MARK: - Undo HUD (T18): at the caret, ~5 s, paused while hovered, never takes focus
+
+  private static var undoPanel: HUDPanel?
+  private static var undoHide: DispatchWorkItem?
+  /// Bumped by every show and hide: a late caret read or an old fade never touches a newer HUD.
+  private static var undoGen = 0
+  static let undoSeconds: Double = 5
+  /// A frame the HUD must not cover (the open panel).
+  static var avoid: () -> NSRect? = { nil }
+
+  /// `undo`: a HUD with an Undo button (UndoCenter.shared); otherwise the plain text toast.
+  static func show(text: String, subtitle: String?, undo: Bool) {
+    guard undo else { return show(text: subtitle.map { text + " · " + $0 } ?? text) }
+    undoGen += 1
+    let g = undoGen
+    let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    Task.detached(priority: .userInitiated) {  // AX: up to 150 ms, never on main
+      let caret = pid.flatMap { Caret.rect(pid: $0) }
+      await MainActor.run { if g == undoGen { presentUndo(text, subtitle, caret: caret, gen: g) } }
+    }
+  }
+
+  static func hideUndo() {
+    undoGen += 1
+    undoHide?.cancel()
+    undoPanel?.orderOut(nil)
+  }
+
+  private static func presentUndo(_ text: String, _ subtitle: String?, caret: CGRect?, gen: Int) {
+    let p =
+      undoPanel
+      ?? {
+        let p = HUDPanel(
+          contentRect: NSRect(x: 0, y: 0, width: 300, height: 48),
+          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        p.ignoresMouseEvents = false  // the Undo button; the panel still never becomes key
+        p.hidesOnDeactivate = false
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
+        p.isReleasedWhenClosed = false
+        undoPanel = p
+        return p
+      }()
+    p.sharingType = Prefs.sharingType
+    let host = HUDHost(
+      rootView: UndoHUDView(text: text, subtitle: subtitle) { KeyTap.onUndo() })
+    host.onHover = { inside in
+      guard gen == undoGen else { return }
+      if inside { undoHide?.cancel() } else { scheduleUndoHide(p, after: 2, gen: gen) }
+    }
+    p.contentView = host
+    p.setContentSize(host.fittingSize)
+    p.setFrameOrigin(hudOrigin(size: p.frame.size, caret: caret, avoid: avoid()))
+    p.alphaValue = 1
+    p.orderFrontRegardless()  // never makeKey: the target app keeps focus
+    scheduleUndoHide(p, after: undoSeconds, gen: gen)
+  }
+
+  private static func scheduleUndoHide(_ p: NSPanel, after seconds: Double, gen: Int) {
+    undoHide?.cancel()
+    let work = DispatchWorkItem {
+      MainActor.assumeIsolated {
+        guard gen == undoGen else { return }
+        NSAnimationContext.runAnimationGroup {
+          $0.duration = 0.3
+          p.animator().alphaValue = 0
+        } completionHandler: {
+          MainActor.assumeIsolated { if gen == undoGen { p.orderOut(nil) } }
+        }
+      }
+    }
+    undoHide = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+  }
+
+  /// Just below the caret (above it when there's no room); else bottom-centre of the mouse screen.
+  /// With `avoid` (the open panel): just below it, or above it when there's no room.
+  static func hudOrigin(size: NSSize, caret: CGRect?, avoid: NSRect? = nil) -> NSPoint {
+    if let r = avoid,
+      let vf = (NSScreen.screens.first { $0.frame.intersects(r) } ?? NSScreen.main)?
+        .visibleFrame.insetBy(dx: 8, dy: 8)
+    {
+      var o = NSPoint(x: r.midX - size.width / 2, y: r.minY - size.height - 8)
+      if o.y < vf.minY { o.y = r.maxY + 8 }
+      o.x = min(max(o.x, vf.minX), vf.maxX - size.width)
+      o.y = min(max(o.y, vf.minY), vf.maxY - size.height)
+      return o
+    }
+    // AX rects are top-left based; Cocoa is bottom-left.
+    let anchor = caret.map {
+      NSPoint(x: $0.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - $0.maxY)
+    }
+    let screen =
+      NSScreen.screens.first { $0.frame.contains(anchor ?? NSEvent.mouseLocation) } ?? NSScreen.main
+    guard let vf = screen?.visibleFrame.insetBy(dx: 8, dy: 8) else { return .zero }
+    guard let anchor else { return NSPoint(x: vf.midX - size.width / 2, y: vf.minY + 72) }
+    var o = NSPoint(x: anchor.x, y: anchor.y - size.height - 8)
+    if o.y < vf.minY { o.y = anchor.y + 28 }
+    o.x = min(max(o.x, vf.minX), vf.maxX - size.width)
+    o.y = min(max(o.y, vf.minY), vf.maxY - size.height)
+    return o
+  }
+
   private static func present(_ view: ToastView, width: CGFloat, seconds: Double) {
     let size = NSSize(width: width, height: 170)
     let p =
@@ -81,5 +187,65 @@ struct ToastView: View {
     .foregroundStyle(Theme.ink)
     .background(Theme.surface, in: .rect(cornerRadius: 8))
     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))
+  }
+}
+
+/// Never key or main: a click on Undo leaves the app you type in focused.
+final class HUDPanel: NSPanel {
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}
+
+/// Takes the first click (a non-key panel) and reports hover for pausing the HUD.
+final class HUDHost: NSHostingView<UndoHUDView> {
+  var onHover: (Bool) -> Void = { _ in }
+  private var area: NSTrackingArea?
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let area { removeTrackingArea(area) }
+    let a = NSTrackingArea(
+      rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(a)
+    area = a
+  }
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    onHover(true)
+  }
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    onHover(false)
+  }
+}
+
+struct UndoHUDView: View {
+  let text: String
+  let subtitle: String?
+  let undo: () -> Void
+
+  var body: some View {
+    HStack(spacing: 14) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(text).font(.system(size: 12, weight: .medium))
+        if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.muted) }
+      }
+      Spacer(minLength: 0)
+      Button(action: undo) {
+        HStack(spacing: 5) {
+          Text("Undo").font(.system(size: 12, weight: .semibold))
+          Text("⌘⌥Z").font(.system(size: 11)).foregroundStyle(Theme.muted)
+        }
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Undo")
+    }
+    .padding(.horizontal, 12).padding(.vertical, 9)
+    .frame(minWidth: 220, maxWidth: 360)
+    .foregroundStyle(Theme.ink)
+    .background(Theme.surface, in: .rect(cornerRadius: 8))
+    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))
+    .fixedSize()
   }
 }

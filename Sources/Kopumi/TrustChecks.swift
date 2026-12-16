@@ -23,8 +23,8 @@ func checkReplayQueue() {
   precondition(names(q.flush()).count == 1 + ReplayQueue<String>.limit)
 }
 
-/// T00 H1: a second ⌘C that stores nothing never merges or touches the pasteboard; a pinned clip is
-/// never merged; two fresh copies from the same app still merge.
+/// T00 H1 + T18: a second ⌘C that stores nothing never merges; nor a secret, an ignored app, a copy
+/// whose app is no longer frontmost, or a pasteboard that moved on.
 @MainActor
 func checkDoubleCopyGuard() throws {
   typealias C = Watcher.Captured
@@ -34,30 +34,24 @@ func checkDoubleCopyGuard() throws {
   {
     C(changeCount: n, id: id, storedAt: at, sourceApp: app, sensitive: secret)
   }
+  func new(_ log: [C], _ count: Int, front: String? = "app") -> String? {
+    Watcher.doubleCopyNew(log, pressAt: t, changeCount: count, frontmost: front)?.id
+  }
   let first = cap(1, "a", t - 0.2)
   let second = cap(2, "b", t + 0.1)
-  precondition(
-    Watcher.doubleCopyPair([first, second], pressAt: t, changeCount: 2)! == ("a", "b"), "fresh pair"
-  )
-  precondition(
-    Watcher.doubleCopyPair([cap(1, "x", t - 30), first], pressAt: t, changeCount: 1) == nil,
-    "second press stored nothing")
-  precondition(
-    Watcher.doubleCopyPair([cap(1, "x", t - 30), second], pressAt: t, changeCount: 2) == nil,
-    "first copy is old")
-  precondition(
-    Watcher.doubleCopyPair([first, cap(2, "b", t + 0.1, app: "other")], pressAt: t, changeCount: 2)
-      == nil, "other app")
-  precondition(
-    Watcher.doubleCopyPair([first, cap(2, "b", t + 0.1, secret: true)], pressAt: t, changeCount: 2)
-      == nil, "secret")
-  precondition(
-    Watcher.doubleCopyPair([first, second], pressAt: t, changeCount: 3) == nil,
-    "pasteboard moved on")
-  precondition(Watcher.doubleCopyPair([second], pressAt: t, changeCount: 2) == nil, "one copy")
+  precondition(new([first, second], 2) == "b", "fresh copy")
+  precondition(new([cap(1, "x", t - 30), first], 1) == nil, "second press stored nothing")
+  precondition(new([first, second], 2, front: "other") == nil, "its app isn't frontmost")
+  precondition(new([first, cap(2, "b", t + 0.1, secret: true)], 2) == nil, "secret")
+  precondition(new([first, second], 3) == nil, "pasteboard moved on")
+  precondition(new([], 2) == nil, "no copy")
+  let pm = "com.1password.1password"
+  precondition(new([cap(2, "b", t + 0.1, app: pm)], 2, front: pm) == nil, "ignored app")
+  precondition(new([cap(2, "b", t + 0.1, app: nil)], 2, front: nil) == nil, "unknown app")
 }
 
-/// T00 H1, store side: the merge itself, written through the Capturer (T02).
+/// T00 H1 + T18, store side: the merge (smart joiner), held from sync while undoable; undo removes
+/// it and restores the exact pasteboard items; a failed merge never touches the pasteboard.
 @MainActor
 func checkDoubleCopyMerge() async throws {
   typealias C = Watcher.Captured
@@ -67,32 +61,75 @@ func checkDoubleCopyMerge() async throws {
   }
   try await withTempStores { store, capturer in
     let w = Watcher(store: store, capturer: capturer)
+    let undo = UndoCenter()
+    var timers: [@MainActor () -> Void] = []
+    undo.schedule = { _, work in timers.append(work) }
+    undo.hud = { _, _ in }
+    defer { undo.commitPending() }
     let pb = NSPasteboard(name: .init("kopumi-check-double"))
     defer { pb.releaseGlobally() }
     let pinned = try store.upsert(textClip("pinned note"), now: 1)
     try store.setPinned(id: pinned, true, now: 2)
     let a = try store.upsert(textClip("older copy"), now: 3)
-    pb.clearContents()
-    pb.setString("untouched", forType: .string)
-    let n = pb.changeCount
-    // Second press stored nothing: the newest capture is from before it.
-    w.captures = [cap(n - 1, pinned, t - 5), cap(n, a, t - 0.3)]
-    await w.mergeLatest(pressAt: t, pb: pb)
-    expect(try store.recent(limit: 9).count == 2, "store untouched")
-    precondition(
-      pb.changeCount == n && pb.string(forType: .string) == "untouched", "pasteboard untouched")
-    // Copying the pinned text again: a pinned clip is never merged.
-    w.captures = [cap(n - 1, a, t - 0.3), cap(n, pinned, t + 0.1)]
-    await w.mergeLatest(pressAt: t, pb: pb)
-    expect(try store.recent(limit: 9).count == 2 && pb.changeCount == n, "pinned never merged")
-    // Two fresh copies from the same app, a pinned clip in the store: the two copies merge.
     let b = try store.upsert(textClip("newer copy"), now: 4)
-    w.captures = [cap(n - 1, a, t - 0.3), cap(n, b, t + 0.1)]
-    await w.mergeLatest(pressAt: t, pb: pb)
+    let custom = NSPasteboard.PasteboardType("com.example.rich")
+    @MainActor func setBoard() -> Int {
+      pb.clearContents()
+      let item = NSPasteboardItem()
+      item.setString("newer copy", forType: .string)
+      item.setData(Data([1, 2, 3]), forType: custom)
+      pb.writeObjects([item])
+      return pb.changeCount
+    }
+    var n = setBoard()
+    @MainActor func merge(_ caps: [C], front: String? = "app") async {
+      w.captures = caps
+      await w.mergeLatest(pressAt: t, pb: pb, frontmost: front, undo: undo)
+    }
+    @MainActor func untouched() -> Bool {
+      pb.changeCount == n && pb.data(forType: custom) == Data([1, 2, 3])
+    }
+    await merge([cap(n, a, t - 0.3)])
+    expect(try store.recent(limit: 9).count == 3 && untouched(), "second press stored nothing")
+    await merge([cap(n, pinned, t + 0.1)])
+    expect(try store.recent(limit: 9).count == 3 && untouched(), "pinned never merged")
+    await merge([cap(n, b, t + 0.1)], front: "other")
+    expect(try store.recent(limit: 9).count == 3 && untouched(), "app no longer frontmost")
+    // A fresh copy: appended to the newest other clip, a space between two short phrases.
+    await merge([cap(n, b, t + 0.1)])
     precondition(
-      pb.string(forType: .string) == "older copy\nnewer copy",
+      pb.string(forType: .string) == "older copy newer copy",
       "merged: \(pb.string(forType: .string) ?? "nil")")
-    expect(try store.search("older newer", limit: 9).count == 1, "merged clip stored")
+    guard let m = try store.search("older newer", limit: 9).first else {
+      preconditionFailure("merged clip stored")
+    }
+    expect(try store.pendingSync(limit: 99).allSatisfy { $0.id != m.id }, "merge held from sync")
+    expect(undo.pending != nil, "merge undoable")
+    // Undo: the merged clip goes (never pushed), the exact items come back, marked as ours.
+    expect(undo.undo(), "undo ran")
+    expect(try store.search("older newer", limit: 9).isEmpty, "merged clip removed")
+    expect(try store.pendingSync(limit: 99).allSatisfy { $0.id != m.id }, "removal stays local")
+    precondition(pb.string(forType: .string) == "newer copy", "text restored")
+    precondition(pb.data(forType: custom) == Data([1, 2, 3]), "every type restored")
+    precondition(Paster.lastWrite == pb.changeCount, "restore marked as Kopumi's own write")
+    // Again, and let the window end: the merge is released to sync.
+    n = setBoard()
+    await merge([cap(n, b, t + 0.1)])
+    guard let m2 = try store.search("older newer", limit: 9).first else {
+      preconditionFailure("merged again")
+    }
+    for fire in timers { fire() }
+    expect(undo.pending == nil, "committed on TTL")
+    expect(try store.pendingSync(limit: 99).contains { $0.id == m2.id }, "pushed after commit")
+    // Undo after a newer copy: the merge goes, the newer copy stays on the pasteboard.
+    n = setBoard()
+    try store.upsert(textClip("third one"), now: 5)
+    let c = try store.search("third", limit: 1)[0].id
+    await merge([cap(n, c, t + 0.1)])
+    pb.clearContents()
+    pb.setString("copied since", forType: .string)
+    undo.undo()
+    precondition(pb.string(forType: .string) == "copied since", "a newer copy wins over undo")
   }
 }
 
