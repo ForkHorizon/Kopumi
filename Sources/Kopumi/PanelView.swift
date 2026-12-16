@@ -549,6 +549,10 @@ private struct Preview: View {
       riskPreview(clip.text ?? "", risk)
     } else {
       VStack(alignment: .leading, spacing: 12) {
+        if case let n = model.trackers(clip), n > 0 {  // T21
+          Label("\(trackersLabel(n)) · ⌥↩ original", systemImage: "link")
+            .font(.system(size: 11)).foregroundStyle(Theme.muted)
+        }
         if clip.kind == .color, let swatch = swatchColor(clip.text) {
           Rectangle().fill(swatch)
             .frame(width: 72, height: 72)

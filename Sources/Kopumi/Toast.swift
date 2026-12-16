@@ -19,7 +19,9 @@ enum Toast {
   }
 
   /// A one-line text HUD (non-activating, clicks pass through). T06/T18 extend it.
-  static func show(text: String) { present(ToastView(text: text), width: 320, seconds: 2.5) }
+  static func show(text: String, seconds: Double = 2.5) {
+    present(ToastView(text: text), width: 320, seconds: seconds)
+  }
 
   // MARK: - Undo HUD (T18): at the caret, ~5 s, paused while hovered, never takes focus
 

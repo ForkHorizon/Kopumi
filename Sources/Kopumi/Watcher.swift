@@ -234,6 +234,7 @@ final class Watcher {
     let pb = pasteboard
     guard pb.changeCount != lastCount else { return }
     lastCount = pb.changeCount  // also while paused, so resuming doesn't grab an old copy
+    Paster.cleanPending.withLock { $0 = nil }  // T21: made for a copy that's gone now
     lastSeenAt = now
     let span = copySpan
     copySpan = nil
@@ -310,6 +311,8 @@ final class Watcher {
     slow.cancel()
     if await slow.value { onPending(-1) }
     guard let (id, clip) = saved else { return false }
+    // the stored row decides: a re-copy of a clip marked secret (⌘U) is a secret
+    publishCleanLink(snap.changeCount, clip) { (try? self.store.clip(id: id))?.sensitive ?? true }
     captures =
       (captures + [
         Captured(
@@ -321,6 +324,15 @@ final class Watcher {
       Toast.show(picture: data)  // screenshots to the clipboard get no other feedback
     }
     return true
+  }
+
+  /// T21: a stored copy with link trackers, cleaned now (never in the tap) for the next quick ⌘V.
+  func publishCleanLink(_ changeCount: Int, _ clip: NewClip, storedSecret: () -> Bool) {
+    guard Prefs.cleanLinksOnPaste, !clip.sensitive, !LinkCleaner.skipKinds.contains(clip.kind),
+      pasteboard.changeCount == changeCount, let t = clip.text, let c = LinkCleaner.cleanText(t),
+      !storedSecret()
+    else { return }
+    Paster.cleanPending.withLock { $0 = (changeCount, c.text, c.removed) }
   }
 
   /// A plain Cmd+C/Cmd+X in `app` at `pressAt` (system uptime): store the copy as soon as it lands

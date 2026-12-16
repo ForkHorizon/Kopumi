@@ -67,6 +67,7 @@ func snapshotPanel(to dir: String) throws {
   try render(panel(model), "\(dir)/panel-secret-peek-dark.png", .darkAqua)
   model.peek = false
   try snapshotRemote(store, model, dir)
+  try snapshotLink(store, model, dir)
   try snapshotSettings(dir)
   let storage = Form {
     StorageRow(capturer: Capturer(store: store))
@@ -80,6 +81,18 @@ func snapshotPanel(to dir: String) throws {
     model.runAction(i)  // first use of a cloud action → asks before sending
     try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
   }
+}
+
+/// T21: a link with trackers selected: the caption, ↩ "links cleaned", ⌥↩ "Original".
+@MainActor
+private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  let link = "https://developer.apple.com/documentation/swiftui?utm_source=news&utm_medium=email"
+  try store.upsert(
+    NewClip(kind: .url, text: link, sourceApp: "com.apple.Safari", contentHash: "t21"),
+    now: nowMs())
+  model.reset()
+  model.selection = model.clips.firstIndex { $0.text == link } ?? 0
+  try render(panel(model), "\(dir)/panel-link-light.png", .aqua)
 }
 
 /// Settings and onboarding. Full height for the image; in the app the form scrolls.

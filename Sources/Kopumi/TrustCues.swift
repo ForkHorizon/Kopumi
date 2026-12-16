@@ -19,6 +19,8 @@ final class TrustCues: ObservableObject {
   var warned: Set<String> = []
   var badged: Set<String> = []
   var riskCache: (key: String, value: TerminalRisk?)?
+  /// T21: trackers a paste of each clip removes, by "id sensitive" (the selected clip only).
+  var trackers: [String: Int] = [:]
 
   var loading: Bool { lookups.contains { names[$0] == nil && !missing.contains($0) } }
 
@@ -92,10 +94,28 @@ extension PanelModel {
   var pastePlans: (main: PastePlan, plain: PastePlan?)? {
     guard let c = selected else { return nil }
     let bundle = targetBundle
+    // T21: a cleaned paste is the string alone (the rich copy holds the dirty link); ⌥↩ = original
+    if trackers(c) > 0 {
+      var main = pastePlan(for: c, blobTypes: [], target: bundle, forcePlain: false)
+      main.label += main.label.isEmpty ? "links cleaned" : " · links cleaned"
+      let raw = pastePlan(for: c, blobTypes: [], target: bundle, forcePlain: true)
+      return (main, PastePlan(style: raw.style, label: "original"))
+    }
     return (
       pastePlan(for: c, blobTypes: c.blobTypes, target: bundle, forcePlain: false),
       plainAlternative(for: c, blobTypes: c.blobTypes, target: bundle)
     )
+  }
+
+  /// T21: trackers ↩ would remove from `clip` (0: none, a secret, or the pref is off). Cached by id
+  /// and secret flag (a clip's text never changes; ⌘U does).
+  func trackers(_ clip: Clip) -> Int {
+    guard Prefs.cleanLinksOnPaste else { return 0 }
+    let key = "\(clip.id) \(clip.sensitive)"
+    if let n = trust.trackers[key] { return n }
+    let n = LinkCleaner.forPaste(clip, enabled: true)?.removed ?? 0
+    trust.trackers[key] = n
+    return n
   }
 
   /// A clip first stored on another device (names come with the device registry, T39).

@@ -16,6 +16,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkCaptureOffMain()
       try await checkImagePipeline()
       try await checkCaptureQueue()
+      try await checkLinkCaptureFlow()
       try await checkEchoWatcher()
       try await checkAccessGate()
       try await checkAccessWatchdog()
@@ -396,6 +397,7 @@ NotificationCenter.default.addObserver(
   forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
 ) { _ in MainActor.assumeIsolated { if access.sheetPending { showAccessHelp() } } }
 watcher.onPending = { panelController.model.pendingChanged($0) }
+Paster.onCleanWrite = { watcher.lastCount = $0 }  // T21: the tap's cleaned link
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
 sync.onChange = refreshStatusIcon

@@ -258,7 +258,7 @@ final class PanelController {
     case KeyLayout.uKey where flags.contains(.command): model.toggleSecret()
     default:
       guard flags.contains(.command), let n = Int(chars), (1...9).contains(n) else { return false }
-      model.paste(n - 1)
+      model.paste(n - 1, forcePlain: flags.contains(.option), quick: true)  // ⌥⌘N: original (T21)
     }
     return true
   }
