@@ -179,8 +179,10 @@ struct PanelView: View {
             ForEach(0..<model.pending, id: \.self) { _ in SavingRow() }
             if model.query.isEmpty, let access = model.access { GhostRows(access: access) }
             ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, c in
+              if i == model.relatedStart { relatedDivider() }  // T17: meaning-only hits below
               Row(
                 clip: c, index: i, selected: i == model.selection,
+                related: model.isRelated(i),
                 outlined: model.focus == .actions, hovered: model.hovered == c.id,
                 thumb: model.cloudThumb(c),
                 armedLabel: model.armed && c.id == model.armedId ? armedLabel : nil
@@ -272,11 +274,23 @@ func remoteBadge(_ clip: Clip, now: Int64) -> String? {
   return "New from \(deviceLabel(nil)) · \(what)\(ago)"
 }
 
+/// T17: a hairline and a quiet label above the meaning-only hits.
+func relatedDivider() -> some View {
+  HStack(spacing: 8) {
+    Text("Related ✦").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted)
+      .fixedSize()
+    Theme.hairline.frame(height: 1)
+  }
+  .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+}
+
 /// Selected = solid inverted block; outlined when focus moved to the actions.
 private struct Row: View {
   let clip: Clip
   let index: Int
   let selected: Bool
+  /// A meaning-only hit (T17): a small ✦ after its label.
+  var related = false
   let outlined: Bool
   let hovered: Bool
   /// A picture not here yet (T14): its sealed thumbnail, with a cloud badge.
@@ -305,7 +319,13 @@ private struct Row: View {
           .fontWeight(.light).frame(width: 16)
       }
       VStack(alignment: .leading, spacing: 1) {
-        Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
+        HStack(spacing: 4) {
+          Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
+          if related {
+            Text("✦").font(.system(size: 9)).foregroundStyle(inverted ? Theme.surface : Theme.muted)
+              .accessibilityLabel("related by meaning")
+          }
+        }
         if let badge = remoteBadge(clip, now: nowMs()) {
           Text(badge).font(.system(size: 10)).lineLimit(1)
             .foregroundStyle(inverted ? Theme.surface : Theme.muted)
@@ -398,7 +418,7 @@ private struct Preview: View {
       ? clip.kind.rawValue.uppercased() : clip.kind.rawValue.capitalized
     // A picture that only fit as lossy HEIC says so (T13).
     let lossy = clip.lossy ? "compressed" : nil
-    return ([kind, lossy, model.appName(clip.sourceApp), when] as [String?])
+    return ([kind, lossy, model.appName(clip.sourceApp), when, model.matchReason] as [String?])
       .compactMap { $0 }.joined(separator: "  —  ")
   }
 

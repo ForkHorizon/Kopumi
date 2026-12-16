@@ -28,6 +28,13 @@ actor Embedder {
     return vector(model, text, nil)
   }
 
+  /// Loads a model without running it (T17's panel-open warm-up).
+  func warm(modelID: String) async {
+    if let m = models[modelID] ?? NLContextualEmbedding(modelIdentifier: modelID) {
+      _ = await load(m)
+    }
+  }
+
   private func load(_ m: NLContextualEmbedding) async -> NLContextualEmbedding? {
     if let cached = models[m.modelIdentifier] { return cached }
     if !m.hasAvailableAssets {  // first use of a script downloads its model (once, system-wide)

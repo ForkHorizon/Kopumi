@@ -46,6 +46,7 @@ func snapshotPanel(to dir: String) throws {
   try render(panel(model), "\(dir)/panel-saving-light.png", .aqua)
   model.pendingChanged(-1)
   try snapshotArmed(model, dir)
+  try snapshotRelated(store, model, dir)
   model.selection = model.clips.firstIndex { $0.kind == .text } ?? 0  // text clips have AI actions
   model.toggleActions()
   model.move(1)
@@ -65,11 +66,7 @@ func snapshotPanel(to dir: String) throws {
   try render(panel(model), "\(dir)/panel-secret-peek-dark.png", .darkAqua)
   model.peek = false
   try snapshotRemote(store, model, dir)
-  // Full height for the image; in the app the window is smaller and the form scrolls.
-  let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
-  try render(settings, "\(dir)/settings-light.png", .aqua)
-  try render(settings, "\(dir)/settings-dark.png", .darkAqua)
-  try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
+  try snapshotSettings(dir)
   let storage = Form {
     StorageRow(capturer: Capturer(store: store))
   }.formStyle(.grouped).frame(width: 520).fixedSize(horizontal: false, vertical: true)
@@ -82,6 +79,28 @@ func snapshotPanel(to dir: String) throws {
     model.runAction(i)  // first use of a cloud action → asks before sending
     try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
   }
+}
+
+/// Settings and onboarding. Full height for the image; in the app the form scrolls.
+@MainActor
+private func snapshotSettings(_ dir: String) throws {
+  let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
+  try render(settings, "\(dir)/settings-light.png", .aqua)
+  try render(settings, "\(dir)/settings-dark.png", .darkAqua)
+  try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
+}
+
+/// T17: keyword hits on top, meaning-only hits below the "Related ✦" divider (forced merge).
+@MainActor
+private func snapshotRelated(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  model.query = "team"
+  model.mergeIn(
+    try store.search(SearchQuery("type:email"), limit: 1)
+      + store.search(SearchQuery("type:json"), limit: 1))
+  model.selection = model.clips.count - 1
+  try render(panel(model), "\(dir)/panel-related-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-related-dark.png", .darkAqua)
+  model.query = ""
 }
 
 /// T12: Settings → Sync when this Mac was unpaired, and when the relay was unreachable for 12 min with

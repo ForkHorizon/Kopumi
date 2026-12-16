@@ -6,10 +6,13 @@ import UniformTypeIdentifiers
 final class PanelModel: ObservableObject {
   enum Focus { case clips, actions }
 
-  @Published var query = "" { didSet { if query != oldValue, !resetting { refresh() } } }
+  @Published var query = "" { didSet { if query != oldValue, !resetting { queryChanged(oldValue) } } }
   /// `reset()` clears the query itself: no refresh of its own for that.
   private var resetting = false
   @Published private(set) var clips: [Clip] = []
+  /// T17: where the meaning-only hits start, below the "Related" divider (= the keyword count once
+  /// they merged; nil before). Keyword rows above it never move.
+  @Published private(set) var relatedStart: Int?
   @Published var selection = 0 { didSet { if selection != oldValue { resetAction() } } }
   /// Copies still being stored: one blurred row each, never any text (it may be a secret).
   @Published private(set) var pending = 0
@@ -27,7 +30,7 @@ final class PanelModel: ObservableObject {
   /// is frozen meanwhile: late meaning-based results wait for `disarm()`.
   @Published private(set) var armed = false
   private(set) var armedId: String?
-  private var deferredMerge: (keyword: [Clip], meaning: [Clip])?
+  private var deferredMerge: [Clip]?
   /// A copy was stored while armed: the list refreshes once the arm is gone.
   private var refreshOnDisarm = false
   /// A cloud action waiting for "send this text to the CLI?" confirmation. `escalated` = an
@@ -52,6 +55,8 @@ final class PanelModel: ObservableObject {
   let store: Store
   let embedder: Embedder
   private var semanticTask: Task<Void, Never>?
+  /// Own read-only connection. ponytail: a failed open stays nil (the file predates the panel).
+  private lazy var index = try? VectorIndex(path: store.path, deviceId: store.deviceId)
   private var actionTask: Task<Void, Never>?
   /// Bumps on every action start: only the newest action may set a result.
   private var actionGen = 0
@@ -100,6 +105,14 @@ final class PanelModel: ObservableObject {
     resetting = false
     refresh(prefetched: p?.clips)
     shown += 1
+    warmMeaning()
+  }
+
+  /// Panel opening (or the ⌘V hold): load the vectors and the embedding models off the main thread.
+  func warmMeaning() {
+    guard let index else { return }
+    let embedder = embedder
+    Task.detached(priority: .userInitiated) { await index.warm(embedder) }
   }
 
   /// ⌘⌫: deletes the selected clip here and on other devices.
@@ -135,8 +148,15 @@ final class PanelModel: ObservableObject {
     if armed { refreshOnDisarm = true } else { refresh() }
   }
 
-  /// Keyword hits show instantly; meaning-based hits merge in a moment later. `prefetched`: the
-  /// empty query's keyword hits, already read (T16's prewarm).
+  /// Only whitespace changed: the same list. A trailing space fires a pending meaning search now.
+  private func queryChanged(_ old: String) {
+    let q = SearchQuery(query)
+    guard q == SearchQuery(old) else { return refresh() }
+    if semanticTask != nil { searchMeaning(q) }
+  }
+
+  /// Keyword hits show instantly; meaning-only hits append below them a moment later (T17).
+  /// `prefetched`: the empty query's keyword hits, already read (T16's prewarm).
   func refresh(prefetched: [Clip]? = nil) {
     deferredMerge = nil  // stale: this query's own merge follows
     refreshOnDisarm = false
@@ -146,28 +166,41 @@ final class PanelModel: ObservableObject {
       prefetched
       ?? Latency.measure("keystrokeToResults") { (try? store.search(q, limit: 50)) ?? [] }
     clips = keyword
+    relatedStart = nil
     selection = 0
     focus = .clips
     resetAction()
+    searchMeaning(q)
+  }
+
+  /// Vector scoring runs in the `VectorIndex` actor; only the final live-row read is on main.
+  private func searchMeaning(_ q: SearchQuery) {
     semanticTask?.cancel()
-    guard q.text.count >= 3 else { return }
+    semanticTask = nil
+    guard q.text.count >= 3, let index else { return }
+    let delay = Self.semanticDelay(query)
+    let embedder = embedder
     semanticTask = Task {
-      try? await Task.sleep(for: .milliseconds(150))  // debounce typing
+      if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }  // debounce typing
       guard !Task.isCancelled else { return }
-      let meaning = await semanticSearch(q, store: store, embedder: embedder, limit: 10)
+      let ids = await index.search(q.text, embedder: embedder, limit: 30)
       guard !Task.isCancelled else { return }
-      mergeIn(keyword, meaning)
+      semanticTask = nil
+      mergeIn(Self.liveMeaning(ids: ids, store: store, q))
     }
   }
 
-  /// Late meaning-based hits. ↩ must paste the clip the user sees highlighted: keep it by id across
-  /// the re-sort. While armed, rows never move: the merge waits for `disarm()`.
-  func mergeIn(_ keyword: [Clip], _ meaning: [Clip]) {
+  /// Late meaning-only hits append below the rows on screen; nothing above moves, so ↩ pastes what
+  /// is highlighted. While armed the list is frozen: the merge waits for `disarm()`.
+  func mergeIn(_ meaning: [Clip]) {
     guard !armed else {
-      deferredMerge = (keyword, meaning)
+      deferredMerge = meaning
       return
     }
-    (clips, selection) = Self.merged(keyword, meaning, keep: selected?.id)
+    guard relatedStart == nil else { return }  // one merge per list
+    let keep = selected?.id
+    (clips, relatedStart) = Self.mergeStable(keyword: clips, meaning: meaning)
+    selection = keep.flatMap { id in clips.firstIndex { $0.id == id } } ?? 0
   }
 
   /// ⌘V / ⇧⌘V with ⌘ held: arm and move by `delta` (0 = arm on the current row). Stops at the
@@ -207,15 +240,8 @@ final class PanelModel: ObservableObject {
     }
     if let m = deferredMerge {
       deferredMerge = nil
-      mergeIn(m.keyword, m.meaning)
+      mergeIn(m)
     }
-  }
-
-  /// Keyword + meaning hits by rank fusion, and where the clip `keep` landed (else the top).
-  static func merged(_ keyword: [Clip], _ meaning: [Clip], keep: String?) -> ([Clip], Int) {
-    let byId = Dictionary((keyword + meaning).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-    let clips = fuse([keyword.map(\.id), meaning.map(\.id)]).compactMap { byId[$0] }
-    return (clips, keep.flatMap { id in clips.firstIndex { $0.id == id } } ?? 0)
   }
 
   func move(_ delta: Int) {
