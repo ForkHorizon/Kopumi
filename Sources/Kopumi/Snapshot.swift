@@ -88,7 +88,8 @@ func snapshotPanel(to dir: String) throws {
 private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) throws {
   let link = "https://developer.apple.com/documentation/foundationmodels?utm_source=news&utm_medium=email"
   try store.upsert(
-    NewClip(kind: .url, text: link, sourceApp: "com.apple.Safari", contentHash: "t21"), now: nowMs())
+    NewClip(kind: .url, text: link, sourceApp: "com.apple.Safari", contentHash: "t21"),
+    now: nowMs())
   model.reset()
   model.selection = model.clips.firstIndex { $0.text == link } ?? 0
   try render(panel(model), "\(dir)/panel-link-light.png", .aqua)
