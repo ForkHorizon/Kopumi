@@ -28,6 +28,7 @@ func runChecks() throws {
   try checkSecretHandling()
   try checkMaintenance()
   checkSelectionKept()
+  try checkCycleModel()
   checkResolveSource()
   checkAdaptiveInterval()
   try checkSecretTTLRead()
@@ -94,10 +95,13 @@ private func checkHoldMachine() {
   let cases: [([HoldMachine.Event], [String])] = [
     ([down, .vUp], ["S:startTimer", "S:pasteNative", "idle"]),  // quick tap
     (
-      [down, rep, .timerFired, rep, .vUp],
-      ["S:startTimer", "S:none", "P:openPanel", "S:none", "S:none", "idle"]
+      [down, rep, .timerFired, rep, .vUp],  // T15: ⌘ still down → open, unarmed
+      ["S:startTimer", "S:none", "P:openPanel", "S:none", "S:none", "open(armed: false)"]
     ),
-    ([down, .cmdReleased, .vUp], ["S:startTimer", "P:pasteNative", "P:none", "idle"]),
+    (
+      [down, .cmdReleased(option: false), .vUp],
+      ["S:startTimer", "P:pasteNative", "P:none", "idle"]
+    ),
     // ⌘V then a quick ⏎: the key is held and replayed after the paste (T00 H2).
     ([down, .otherKeyDown], ["S:startTimer", "S:pasteNativeThenReplay", "idle"]),
     // ⌘V, x, V-up: x decided "tap" (paste, then x); the late V-up and timer change nothing, so a
@@ -113,6 +117,7 @@ private func checkHoldMachine() {
     let got = run(events)
     precondition(got == want, "hold machine \(events): \(got), want \(want)")
   }
+  checkHoldToCycle()
 }
 
 private func checkPasteAndActions() {

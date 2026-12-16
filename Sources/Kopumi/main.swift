@@ -494,6 +494,9 @@ KeyTap.onHold = {
   Task(priority: .utility) { await capturer.prune() }  // no prune timer: prune when it opens
   panelController.show()
 }
+KeyTap.onStep = { panelController.model.step($0) }
+KeyTap.onCommit = { panelController.model.commit(forcePlain: $0) }
+KeyTap.onDisarm = { panelController.model.disarm() }
 panelController.model.openSettings = {
   panelController.hide()
   menuController.openSettings()
