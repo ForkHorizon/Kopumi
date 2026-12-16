@@ -24,7 +24,9 @@ final class UndoCenter {
     DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated(work) }
   }
   /// The HUD; checks turn it off.
-  var hud: (_ text: String, _ subtitle: String?) -> Void = { Toast.show(text: $0, subtitle: $1, undo: true) }
+  var hud: (_ text: String, _ subtitle: String?) -> Void = {
+    Toast.show(text: $0, subtitle: $1, undo: true)
+  }
   /// How long the global ⌘⌥Z is ours after a push.
   static let globalUndoSeconds: TimeInterval = 8
 
@@ -221,7 +223,6 @@ extension Store {
     return out
   }
 
-
   static func updateHidden(_ change: (inout HiddenRows) -> Void) {
     hidden.withLock { change(&$0) }
     bumpVersion()  // open lists and the vector index re-read
@@ -293,7 +294,8 @@ extension Watcher {
   /// Double ⌘C joiner: a space between two short phrases, a blank line when either side has
   /// paragraphs, else a newline.
   nonisolated static func joiner(_ a: String, _ b: String) -> String {
-    func paragraphs(_ s: String) -> Bool {  // a blank line between two others ("\r\n" is one Character)
+    // A blank line between two others ("\r\n" is one Character).
+    func paragraphs(_ s: String) -> Bool {
       s.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).dropFirst().dropLast()
         .contains { $0.allSatisfy(\.isWhitespace) }
     }

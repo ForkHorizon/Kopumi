@@ -102,8 +102,9 @@ enum Toast {
   /// Just below the caret (above it when there's no room); else bottom-centre of the mouse screen.
   /// With `avoid` (the open panel): just below it, or above it when there's no room.
   static func hudOrigin(size: NSSize, caret: CGRect?, avoid: NSRect? = nil) -> NSPoint {
-    if let r = avoid, let vf = (NSScreen.screens.first { $0.frame.intersects(r) } ?? NSScreen.main)?
-      .visibleFrame.insetBy(dx: 8, dy: 8)
+    if let r = avoid,
+      let vf = (NSScreen.screens.first { $0.frame.intersects(r) } ?? NSScreen.main)?
+        .visibleFrame.insetBy(dx: 8, dy: 8)
     {
       var o = NSPoint(x: r.midX - size.width / 2, y: r.minY - size.height - 8)
       if o.y < vf.minY { o.y = r.maxY + 8 }
@@ -112,7 +113,9 @@ enum Toast {
       return o
     }
     // AX rects are top-left based; Cocoa is bottom-left.
-    let anchor = caret.map { NSPoint(x: $0.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - $0.maxY) }
+    let anchor = caret.map {
+      NSPoint(x: $0.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - $0.maxY)
+    }
     let screen =
       NSScreen.screens.first { $0.frame.contains(anchor ?? NSEvent.mouseLocation) } ?? NSScreen.main
     guard let vf = screen?.visibleFrame.insetBy(dx: 8, dy: 8) else { return .zero }

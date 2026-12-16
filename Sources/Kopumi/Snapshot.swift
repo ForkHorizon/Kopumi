@@ -147,7 +147,8 @@ private func snapshotHook(to dir: String) throws {
   let merge = UndoHUDView(text: "Appended to clip from 2 h ago", subtitle: nil) {}
   try render(merge, "\(dir)/hud-undo-merge-light.png", .aqua)
   let ai = UndoHUDView(
-    text: "Pasted the AI result", subtitle: "Undo restores the clipboard") {}
+    text: "Pasted the AI result", subtitle: "Undo restores the clipboard"
+  ) {}
   try render(ai, "\(dir)/hud-undo-ai-dark.png", .darkAqua)
   try render(
     ToastView(text: Paster.passthroughNote).frame(width: 320), "\(dir)/hud-passthrough-light.png",

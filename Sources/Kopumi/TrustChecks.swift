@@ -118,7 +118,7 @@ func checkDoubleCopyMerge() async throws {
     guard let m2 = try store.search("older newer", limit: 9).first else {
       preconditionFailure("merged again")
     }
-    timers.forEach { $0() }
+    for fire in timers { fire() }
     expect(undo.pending == nil, "committed on TTL")
     expect(try store.pendingSync(limit: 99).contains { $0.id == m2.id }, "pushed after commit")
     // Undo after a newer copy: the merge goes, the newer copy stays on the pasteboard.

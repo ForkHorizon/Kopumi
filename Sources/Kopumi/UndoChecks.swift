@@ -37,7 +37,9 @@ func checkUndoCenter() {
   u.hud = { text, _ in shown.append(text) }
   var log: [String] = []
   func push(_ name: String) {
-    u.push(label: name, commit: { log.append("commit " + name) }, revert: { log.append("revert " + name) })
+    u.push(
+      label: name, commit: { log.append("commit " + name) },
+      revert: { log.append("revert " + name) })
   }
   defer { KeyTap.undoUntil.store(0, ordering: .relaxed) }
 
@@ -128,7 +130,9 @@ func checkHiddenRows() throws {
 }
 
 private func ids(_ cs: [Clip]) -> Set<String> { Set(cs.map(\.id)) }
-private func pendingIds(_ s: Store) throws -> Set<String> { Set(try s.pendingSync(limit: 99).map(\.id)) }
+private func pendingIds(_ s: Store) throws -> Set<String> {
+  Set(try s.pendingSync(limit: 99).map(\.id))
+}
 private func isTombstone(_ s: Store, _ id: String) throws -> Bool {
   var d = false
   try s.run("SELECT deleted FROM clips WHERE id=?", [id]) { d = sqlite3_column_int($0, 0) == 1 }
@@ -190,13 +194,16 @@ func checkClearCommitOnQuit() async throws {
     let id = try store.upsert(textClip("cleared at quit"), now: 1)
     u.clearHistory(store: store, capturer: capturer)
     u.commitNow()
-    expect(try store.pendingSync(limit: 9).first { $0.id == id }?.deleted == true, "quit commits now")
+    expect(
+      try store.pendingSync(limit: 9).first { $0.id == id }?.deleted == true, "quit commits now")
     let id2 = try store.upsert(textClip("cleared then quit"), now: 2)
     u.clearHistory(store: store, capturer: capturer)
     u.commitPending()  // the window ends: handed to the Capturer
     expect(u.inFlight != nil, "commit in flight")
     u.commitNow()  // quit before it ran
-    expect(try store.pendingSync(limit: 9).first { $0.id == id2 }?.deleted == true, "in-flight commit run at quit")
+    expect(
+      try store.pendingSync(limit: 9).first { $0.id == id2 }?.deleted == true,
+      "in-flight commit run at quit")
     await capturer.prune()  // let the Capturer's own commit finish (a second, empty tombstone pass)
   }
 }
@@ -204,7 +211,10 @@ func checkClearCommitOnQuit() async throws {
 /// Global ⌘⌥Z: only the exact chord, only inside the window.
 func checkGlobalUndoChord() {
   let cmdOpt: CGEventFlags = [.maskCommand, .maskAlternate]
-  func hit(_ code: Int64 = 6, f: CGEventFlags = cmdOpt, rep: Bool = false, now: UInt64 = 5, until: UInt64 = 10) -> Bool {
+  func hit(
+    _ code: Int64 = 6, f: CGEventFlags = cmdOpt, rep: Bool = false, now: UInt64 = 5,
+    until: UInt64 = 10
+  ) -> Bool {
     KeyTap.isGlobalUndo(keyCode: code, flags: f, autorepeat: rep, zKey: 6, pending: now <= until)
   }
   precondition(hit(), "⌘⌥Z inside the window")
@@ -231,7 +241,9 @@ func checkDeferredDelete(_ a: Sync, _ b: Sync) async throws {
   await b.syncNow()
   func deletedOnB() throws -> Bool? {
     var d: Bool?
-    try b.store.run("SELECT deleted FROM clips WHERE id=?", [id]) { d = sqlite3_column_int($0, 0) == 1 }
+    try b.store.run("SELECT deleted FROM clips WHERE id=?", [id]) {
+      d = sqlite3_column_int($0, 0) == 1
+    }
     return d
   }
   expect(try deletedOnB() == false, "B has the clip")

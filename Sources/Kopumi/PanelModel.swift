@@ -492,7 +492,9 @@ final class PanelModel: ObservableObject {
       contentHash: Watcher.hash("text", Data(r.utf8)), derivedFrom: source.id)
     guard let id = try? store.upsert(new), let clip = try? store.clip(id: id) else { return }
     close()
-    undoCenter.pastedAI { Paster.paste(clip, blobs: [], target: target?.bundleIdentifier, forcePlain: forcePlain) }
+    undoCenter.pastedAI {
+      Paster.paste(clip, blobs: [], target: target?.bundleIdentifier, forcePlain: forcePlain)
+    }
   }
 
   private func resetAction() {
