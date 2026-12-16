@@ -13,7 +13,6 @@ final class UndoCenter {
   static let shared = UndoCenter()
 
   struct Item {
-    let label: String
     let commit: () -> Void
     let revert: () -> Void
     let gen: Int
@@ -37,7 +36,7 @@ final class UndoCenter {
     commitPending()
     gen += 1
     let g = gen
-    pending = Item(label: label, commit: commit, revert: revert, gen: g)
+    pending = Item(commit: commit, revert: revert, gen: g)
     KeyTap.undoUntil.store(
       KeyTap.nowNs() + UInt64(min(ttl, Self.globalUndoSeconds) * 1e9), ordering: .relaxed)
     hud(label, subtitle)
