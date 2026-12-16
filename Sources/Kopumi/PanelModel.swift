@@ -6,7 +6,9 @@ import UniformTypeIdentifiers
 final class PanelModel: ObservableObject {
   enum Focus { case clips, actions }
 
-  @Published var query = "" { didSet { if query != oldValue { refresh() } } }
+  @Published var query = "" { didSet { if query != oldValue, !resetting { refresh() } } }
+  /// `reset()` clears the query itself: no refresh of its own for that.
+  private var resetting = false
   @Published private(set) var clips: [Clip] = []
   @Published var selection = 0 { didSet { if selection != oldValue { resetAction() } } }
   /// Copies still being stored: one blurred row each, never any text (it may be a secret).
@@ -75,17 +77,28 @@ final class PanelModel: ObservableObject {
   var selected: Clip? { clips.indices.contains(selection) ? clips[selection] : nil }
   var actions: [ClipAction] { selected.map(ClipAction.available) ?? [] }
 
-  func reset() {
+  /// Reopens with an empty search. With a fresh `prewarmed` (T16) it only applies what the hold
+  /// computed off the main thread: no database read here.
+  func reset(prewarmed p: Prewarmed? = nil) {
     disarm()
     hovered = nil
     noPicture = []  // a picture still downloading then may be here at the next open
     cloudThumbs = [:]
     landed = []
     cancelDownload()  // reopened: the old paste is off (its download goes on in the background)
-    let missing = (try? store.missingBlobs(since: nowMs() - 7 * 86_400_000, limit: 100)) ?? []
-    unread = missing.map(\.id)
+    if let p {
+      unread = p.unread
+      for (id, img) in p.thumbs where thumbs.object(forKey: id as NSString) == nil {
+        thumbs.setObject(NSImage(cgImage: img, size: .zero), forKey: id as NSString)  // on main
+      }
+    } else {
+      let missing = (try? store.missingBlobs(since: nowMs() - 7 * 86_400_000, limit: 100)) ?? []
+      unread = missing.map(\.id)
+    }
+    resetting = true
     query = ""
-    refresh()
+    resetting = false
+    refresh(prefetched: p?.clips)
     shown += 1
   }
 
@@ -122,13 +135,16 @@ final class PanelModel: ObservableObject {
     if armed { refreshOnDisarm = true } else { refresh() }
   }
 
-  /// Keyword hits show instantly; meaning-based hits merge in a moment later.
-  func refresh() {
+  /// Keyword hits show instantly; meaning-based hits merge in a moment later. `prefetched`: the
+  /// empty query's keyword hits, already read (T16's prewarm).
+  func refresh(prefetched: [Clip]? = nil) {
     deferredMerge = nil  // stale: this query's own merge follows
     refreshOnDisarm = false
     disarm()  // a new list (typing, delete, pin): the armed row may be gone
     let q = SearchQuery(query)
-    let keyword = (try? store.search(q, limit: 50)) ?? []
+    let keyword =
+      prefetched
+      ?? Latency.measure("keystrokeToResults") { (try? store.search(q, limit: 50)) ?? [] }
     clips = keyword
     selection = 0
     focus = .clips

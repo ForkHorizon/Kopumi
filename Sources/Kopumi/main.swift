@@ -24,13 +24,14 @@ if CommandLine.arguments.contains("--check") {
       try await checkCloud()
       try await checkBlobFetcher()
       try checkThumbMeta()
+      try await checkPrewarm()
       exit(0)
     } catch {
       print("check failed:", error)
       exit(1)
     }
   }
-  dispatchMain()
+  RunLoop.main.run()  // not dispatchMain(): checkPrewarm makes a panel, on the real main thread
 }
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
   do {
@@ -81,6 +82,17 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-sync-pair"),
     }
   }
   dispatchMain()
+}
+if CommandLine.arguments.contains("--bench") {  // T16 latency budgets on a temp store; no UI
+  Task {
+    do {
+      exit(try await runBench() ? 0 : 1)
+    } catch {
+      print("bench failed:", error)
+      exit(1)
+    }
+  }
+  RunLoop.main.run()  // not dispatchMain(): the panel must be made on the real main thread
 }
 if CommandLine.arguments.contains("--diagnostics") {  // the on-disk DB, read-only; no UI
   do {
@@ -494,6 +506,8 @@ KeyTap.onHold = {
   Task(priority: .utility) { await capturer.prune() }  // no prune timer: prune when it opens
   panelController.show()
 }
+KeyTap.onPrewarm = { pid, at in panelController.prewarm(pid: pid, vDownNs: at) }
+KeyTap.onCancelPrewarm = { panelController.cancelPrewarm() }
 KeyTap.onStep = { panelController.model.step($0) }
 KeyTap.onCommit = { panelController.model.commit(forcePlain: $0) }
 KeyTap.onDisarm = { panelController.model.disarm() }

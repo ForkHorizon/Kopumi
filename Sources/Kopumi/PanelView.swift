@@ -53,9 +53,23 @@ struct PanelView: View {
     .foregroundStyle(Theme.ink)
     .background(Theme.surface, in: .rect(cornerRadius: 8))
     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))
+    #if DEBUG
+      .overlay(alignment: .bottomTrailing) { latencyOverlay }
+    #endif
     .onAppear { searchFocused = true }
     .onChange(of: model.shown) { searchFocused = true }
   }
+
+  #if DEBUG
+    /// T16, debug builds only: the last measured intervals in ms. Only after a real show (never in
+    /// `--snapshot`), redrawn with the panel.
+    @ViewBuilder private var latencyOverlay: some View {
+      if Latency.last["show"] != nil {
+        Text(Latency.summary).font(.system(size: 9, design: .monospaced))
+          .foregroundStyle(Theme.muted).padding(4)
+      }
+    }
+  #endif
 
   private var search: some View {
     VStack(spacing: 10) {

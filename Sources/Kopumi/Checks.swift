@@ -38,6 +38,7 @@ func runChecks() throws {
   checkReadOutcomes()
   checkSecureInput()
   checkNativeCmdV()
+  checkPrewarmRules()
   // the installed app's numbers (its own defaults domain), else this binary's
   let csv =
     UserDefaults(suiteName: "com.daliys.kopumi")?.string(forKey: Prefs.tapLatencyKey)

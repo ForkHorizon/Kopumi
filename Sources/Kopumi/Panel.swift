@@ -73,6 +73,19 @@ final class PanelController {
   private var monitor: Any?
   private var flagsMonitor: Any?
   private var peekArmed = false
+  /// T16: the app frontmost at ⌘V-down (pid, and its V-down time), and what the hold prewarmed.
+  private var holdTarget: (pid: pid_t, vDownNs: UInt64)?
+  private(set) var prewarmed: Prewarmed?
+  private var prewarmTask: Task<Void, Never>?
+  private var prewarmGen = 0
+  /// Opened at the first prewarm; a failed open is tried again at the next one.
+  private var openedReader: PrewarmReader?
+  private var reader: PrewarmReader? {
+    if openedReader == nil {
+      openedReader = try? PrewarmReader(path: model.store.path, deviceId: model.store.deviceId)
+    }
+    return openedReader
+  }
 
   init(store: Store, embedder: Embedder) {
     model = PanelModel(store: store, embedder: embedder)
@@ -101,17 +114,66 @@ final class PanelController {
     }
   }
 
+  /// ⌘V went down (T16): read the caret, the list and the top thumbnails off the main thread, for
+  /// the app frontmost then. Replaces an earlier prewarm. No AX call or DB read on main.
+  @discardableResult
+  func prewarm(pid: pid_t, vDownNs: UInt64 = 0) -> Task<Void, Never>? {
+    cancelPrewarm()
+    holdTarget = (pid, vDownNs)
+    guard monitor == nil, let reader else { return nil }  // open: ⌘V cycles, nothing to prewarm
+    let gen = prewarmGen
+    let version = Store.version.load(ordering: .acquiring)  // before the read: see Store.version
+    let px = PanelModel.thumbPixels
+    let task = Task.detached(priority: .userInitiated) { [weak self] in
+      let span = Latency.signposter.beginInterval("prewarm")
+      defer { Latency.signposter.endInterval("prewarm", span) }
+      async let caret = Caret.rect(pid: pid)
+      let top = await reader.top(px: px)
+      let rect = await caret
+      guard let top, !Task.isCancelled else { return }
+      let p = Prewarmed(
+        pid: pid, caret: rect, clips: top.clips, unread: top.unread, thumbs: top.thumbs,
+        storeVersion: version, at: Latency.now())
+      await MainActor.run {
+        guard let self, self.prewarmGen == gen else { return }  // cancelled or replaced meanwhile
+        self.prewarmed = p
+      }
+    }
+    prewarmTask = task
+    return task
+  }
+
+  /// A tap (or anything else that ends the hold without the panel): drop the prewarm.
+  func cancelPrewarm() {
+    prewarmTask?.cancel()
+    prewarmTask = nil
+    prewarmed = nil
+    prewarmGen += 1
+    holdTarget = nil
+  }
+
   func show() {
     guard monitor == nil else { return }
+    let span = Latency.signposter.beginInterval("show")
+    let t0 = Latency.now()
+    let vDownNs = holdTarget?.vDownNs ?? 0
     Enricher.paused = true
     KeyTap.panelOpen = true
     KeyTap.setPanelVisible(true)
     Maintenance.panelOpen.store(true, ordering: .relaxed)
-    model.target = NSWorkspace.shared.frontmostApplication
-    model.reset()
+    let frame = prepare()
     panel.sharingType = Prefs.sharingType
-    panel.setFrame(placement(), display: false)
+    panel.setFrame(frame, display: false)
     panel.makeKeyAndOrderFront(nil)
+    Latency.signposter.endInterval("show", span)
+    Latency.record("show", Latency.ms(since: t0))
+    if vDownNs > 0 {  // the next main-loop turn: the first frame is committed
+      DispatchQueue.main.async {
+        let ms = Latency.ms(since: vDownNs)
+        Latency.signposter.emitEvent("vDownToFirstFrame", "\(Int(ms)) ms")
+        MainActor.assumeIsolated { Latency.record("vDownToFirstFrame", ms) }
+      }
+    }
     // Peek = ⌥ alone, pressed after the panel opened (not ⌥ left over from hold ⌥⌘V), and over
     // as soon as a key is typed with it (⌥↩, ⌥-composed characters).
     peekArmed = !NSEvent.modifierFlags.contains(.option)
@@ -159,10 +221,10 @@ final class PanelController {
   /// Returns true when the key was ours (not typed into the search field).
   private func handleKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String) -> Bool {
     switch code {
-    case 125: model.move(1)  // ↓
-    case 126: model.move(-1)  // ↑
+    case 125: Latency.measure("arrowToPreview") { model.move(1) }  // ↓
+    case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
     case 48: model.toggleActions()  // ⇥
-    case 36, 76: model.enter(forcePlain: flags.contains(.option))  // ↩ / enter
+    case 36, 76: Latency.measure("enterToPost") { model.enter(forcePlain: flags.contains(.option)) }
     case 53: if !model.back() { hide() }  // esc
     // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()
@@ -176,11 +238,36 @@ final class PanelController {
     return true
   }
 
+  /// Everything `show()` does before the panel is ordered front; returns its frame. Uses the
+  /// app frontmost at ⌘V-down, and a fresh prewarm as is; otherwise reads the list (and the caret,
+  /// 50 ms at most) now. `--bench` times this.
+  func prepare(now: UInt64 = Latency.now()) -> NSRect {
+    let target =
+      holdTarget.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
+      ?? NSWorkspace.shared.frontmostApplication
+    let pid = target?.processIdentifier
+    let p = prewarmed
+    cancelPrewarm()
+    model.target = target
+    let fresh = p.map {
+      Prewarmed.isFresh($0, pid: pid, version: Store.version.load(ordering: .acquiring), now: now)
+    }
+    model.reset(prewarmed: fresh == true ? p : nil)
+    return placement(
+      caret: Prewarmed.caret(p, pid: pid, now: now) { pid.flatMap { Caret.rect(pid: $0) } })
+  }
+
+  /// `--bench`: the frame applied and the view laid out, as at show time, but never on screen.
+  func layoutOffscreen(_ frame: NSRect? = nil) {
+    if let frame { panel.setFrame(frame, display: false) }
+    panel.contentView?.layoutSubtreeIfNeeded()
+  }
+
   /// Below the text caret if the app exposes it, else at the mouse; kept on screen.
-  private func placement() -> NSRect {
+  private func placement(caret: CGRect?) -> NSRect {
     // AX rects are top-left based; Cocoa is bottom-left.
     let anchor =
-      caretRect().map { r in
+      caret.map { r in
         NSPoint(x: r.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - r.maxY)
       } ?? NSEvent.mouseLocation
     let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main
@@ -193,32 +280,6 @@ final class PanelController {
     o.x = min(max(o.x, vf.minX), vf.maxX - size.width)
     o.y = min(max(o.y, vf.minY), vf.maxY - size.height)
     return NSRect(origin: o, size: size)
-  }
-
-  private func caretRect() -> CGRect? {
-    let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, 0.1)  // never hang on a frozen app
-    var focused: CFTypeRef?
-    var range: CFTypeRef?
-    var bounds: CFTypeRef?
-    guard
-      AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused)
-        == .success,
-      let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
-    else { return nil }
-    let element = unsafeDowncast(focused, to: AXUIElement.self)  // type id checked above
-    guard
-      AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &range)
-        == .success,
-      let range,
-      AXUIElementCopyParameterizedAttributeValue(
-        element, kAXBoundsForRangeParameterizedAttribute as CFString, range, &bounds) == .success,
-      let bounds, CFGetTypeID(bounds) == AXValueGetTypeID()
-    else { return nil }
-    var rect = CGRect.zero
-    let value = unsafeDowncast(bounds, to: AXValue.self)  // type id checked above
-    guard AXValueGetValue(value, .cgRect, &rect), rect != .zero else { return nil }
-    return rect
   }
 }
 

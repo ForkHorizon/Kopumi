@@ -559,6 +559,7 @@ final class Store: @unchecked Sendable {
   }
 
   private func exec(_ sql: String) throws {
+    defer { Self.bumpVersion() }
     guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
       let e = error()
       sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
@@ -589,7 +590,9 @@ final class Store: @unchecked Sendable {
     while true {
       switch sqlite3_step(st) {
       case SQLITE_ROW: row?(st)
-      case SQLITE_DONE: return
+      case SQLITE_DONE:  // COMMIT is read-only to SQLite, but it makes the writes visible
+        if sqlite3_stmt_readonly(st) == 0 || sql.hasPrefix("COMMIT") { Self.bumpVersion() }
+        return
       default: throw error()
       }
     }
