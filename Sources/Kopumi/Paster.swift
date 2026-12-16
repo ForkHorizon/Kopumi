@@ -12,6 +12,8 @@ enum Paster {
   /// Kopumi's last pasteboard writes (T11): one rewritten by another process (new changeCount, same
   /// content) is still recognised as ours and never captured, restamped or pushed again.
   static var recentWrites = EchoRing()
+  /// Where `paste` writes: `--bench` swaps in a private one, never the user's clipboard.
+  static var pasteboard = NSPasteboard.general
 
   /// nspasteboard.org: who wrote the pasteboard. Never `com.apple.is-remote-clipboard` (that's Apple's).
   static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
@@ -47,7 +49,7 @@ enum Paster {
     _ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false, post: Bool = true
   ) {
     let style = pasteStyle(for: target, forcePlain: forcePlain)
-    let pb = NSPasteboard.general
+    let pb = pasteboard
     pb.clearContents()
     if clip.sensitive, let t = clip.text {
       copySecret(pasteText(t, style), to: pb)  // concealed + transient: other managers skip it

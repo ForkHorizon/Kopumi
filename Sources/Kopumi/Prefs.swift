@@ -24,8 +24,10 @@ enum Prefs {
   static var manualHoldDelayMs: Int { max(minHoldMs, int(holdDelayKey, 300)) }
   /// Not below the key-repeat delay (`max(200, keyRepeatDelay)`), but capped at the 300 ms
   /// default: macOS's own 500 ms repeat delay would otherwise make the default invalid.
-  static var minHoldMs: Int {
-    min(300, max(200, Int((NSEvent.keyRepeatDelay * 1000 / 50).rounded(.up)) * 50))
+  static var minHoldMs: Int { holdFloor(keyRepeatMs: NSEvent.keyRepeatDelay * 1000) }
+  /// The slider's minimum: `max(200, keyRepeatDelay)` on the slider's 50 ms grid, capped at 300.
+  static func holdFloor(keyRepeatMs: Double) -> Int {
+    min(300, max(200, Int((keyRepeatMs / 50).rounded(.up)) * 50))
   }
   static var holdAuto: Bool { UserDefaults.standard.bool(forKey: holdAutoKey) }
   /// The hold delay in force: Auto (once learned) or the slider.

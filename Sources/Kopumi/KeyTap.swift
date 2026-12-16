@@ -42,6 +42,10 @@ enum KeyTap {
   static let holdDelayMs = Atomic<Int>(300)
 
   @MainActor static var onHold: () -> Void = {}
+  /// T16: ⌘V went down in app `pid` (frontmost at that moment) at `vDownNs` (CLOCK_UPTIME_RAW):
+  /// prewarm the panel. A tap (or another key) ending the hold cancels it.
+  @MainActor static var onPrewarm: (_ pid: pid_t, _ vDownNs: UInt64) -> Void = { _, _ in }
+  @MainActor static var onCancelPrewarm: () -> Void = {}
   /// Hold-to-cycle (T15): move the highlight by n (0 = arm on the current row), paste it
   /// (`true` = plain), or forget the arm. Sent in order (main queue FIFO), never awaited.
   @MainActor static var onStep: (Int) -> Void = { _ in }
@@ -72,8 +76,9 @@ enum KeyTap {
   nonisolated(unsafe) private static var tapDurations = SampleRing()
   nonisolated(unsafe) private static var lastPersist: UInt64 = 0
   nonisolated(unsafe) private static var persistTimer: CFRunLoopTimer?
-  /// Frontmost app, written on the main thread by a workspace notification, read on the tap thread.
-  private static let frontmost = Mutex<String?>(nil)
+  /// Frontmost app (bundle id, pid), written on the main thread by a workspace notification, read
+  /// on the tap thread.
+  private static let frontmost = Mutex<(bundle: String?, pid: pid_t)>((nil, 0))
   nonisolated(unsafe) private static var fuse = TapFuse()
   /// Set once macOS keeps timing the tap out: Kopumi stops intercepting so input stays native.
   static let gaveUp = Atomic<Bool>(false)
@@ -233,6 +238,7 @@ enum KeyTap {
       // Key events were missed while disabled (maybe the V key-up), so forget any half-seen
       // ⌘V: otherwise the hold timer could open the panel unasked and keep swallowing V.
       if case .open = machine.state { toMain { onDisarm() } }
+      toMain { onCancelPrewarm() }  // a half-seen hold won't open the panel
       machine.reset(lostEvents: true)
       cancelHoldTimer()
       endTapSpan("reset")
@@ -263,7 +269,7 @@ enum KeyTap {
     guard let e = Self.event(type, event) else { return pass }
     if type == .keyDown, isPlainCmd(cKeyCode, event) || isPlainCmd(xKeyCode, event) {
       let at = ProcessInfo.processInfo.systemUptime
-      let app = frontmost.withLock { $0 }
+      let app = frontmost.withLock { $0.bundle }
       let double = isPlainCmd(cKeyCode, event) && copyTap.press(at: at)
       // observe only: the copy itself always goes through, and nothing here waits on main
       Task { @MainActor in onCopy(app, at, double) }
@@ -291,7 +297,7 @@ enum KeyTap {
     let isV = event.getIntegerValueField(.keyboardEventKeycode) == Int64(vKeyCode)
     switch type {
     case .keyDown where isV:
-      let app = frontmost.withLock { $0 }
+      let app = frontmost.withLock { $0.bundle }
       let mods = modifiers(event)
       return .vDown(
         trigger: shouldIntercept(
@@ -320,7 +326,10 @@ enum KeyTap {
       endTapSpan("replaced")
       tapSpan = signposter.beginInterval("tapPaste")
       startHoldTimer()
+      let (pid, at) = (frontmost.withLock { $0.pid }, vDownAt)  // the one extra tap-thread read
+      toMain { onPrewarm(pid, at) }
     case .pasteNative:
+      toMain { onCancelPrewarm() }
       // a V-up ended it: that's a tap's own duration, for Auto
       if e == .vUp, let up = event.map({ uptimeNs($0.timestamp) }), vDownAt > 0, up > vDownAt {
         let ms = Int((up - vDownAt) / 1_000_000)
@@ -329,6 +338,7 @@ enum KeyTap {
       }
       afterCallback { postTapPaste() }  // never post while macOS waits on us
     case .pasteNativeThenReplay:
+      toMain { onCancelPrewarm() }
       if let copy = event?.copy() { replay.arm(copy) }
       afterCallback { replay.armed ? flushReplay() : postTapPaste() }
     case .openPanel:
@@ -455,7 +465,8 @@ enum KeyTap {
 
   @MainActor private static func trackFrontmostApp() {
     let update: @Sendable () -> Void = {
-      frontmost.withLock { $0 = NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+      let app = NSWorkspace.shared.frontmostApplication
+      frontmost.withLock { $0 = (app?.bundleIdentifier, app?.processIdentifier ?? 0) }
     }
     update()
     NSWorkspace.shared.notificationCenter.addObserver(
