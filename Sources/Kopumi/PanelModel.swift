@@ -74,7 +74,8 @@ final class PanelModel: ObservableObject {
     cloudThumbs = [:]
     landed = []
     cancelDownload()  // reopened: the old paste is off (its download goes on in the background)
-    unread = ((try? store.missingBlobs(since: nowMs() - 7 * 86_400_000, limit: 100)) ?? []).map(\.id)
+    let missing = (try? store.missingBlobs(since: nowMs() - 7 * 86_400_000, limit: 100)) ?? []
+    unread = missing.map(\.id)
     query = ""
     refresh()
     shown += 1
@@ -231,8 +232,11 @@ final class PanelModel: ObservableObject {
         let why =
           (error as? BlobError) == .notFound
           ? "The other device hasn't uploaded it yet (or it expired)." : "Check the connection."
-        if isOpen() { self.error = "Couldn't download this picture. " + why }
-        else { Toast.show(text: "Couldn't download the picture") }
+        if isOpen() {
+          self.error = "Couldn't download this picture. " + why
+        } else {
+          Toast.show(text: "Couldn't download the picture")
+        }
         return
       }
       guard !Task.isCancelled, download?.id == id else { return }
