@@ -136,11 +136,19 @@ struct ReplayQueue<E> {
   }
   static var limit: Int { 8 }
   private(set) var events: [E] = []
+  private var due = false
   /// A paste is due, and keys wait behind it.
-  var armed: Bool { !events.isEmpty }
+  var armed: Bool { due || !events.isEmpty }
 
   /// The key that ended the ⌘V decision.
   mutating func arm(_ first: E) { events = [first] }
+
+  /// T21: a paste is due with no key yet (the cleaned link is being written on main): keys typed
+  /// meanwhile wait behind it.
+  mutating func armEmpty() {
+    events = []
+    due = true
+  }
 
   /// A key arriving before the replay ran. True = full: replay now.
   mutating func hold(_ e: E) -> Bool {
@@ -150,7 +158,7 @@ struct ReplayQueue<E> {
 
   /// Paste first, then every waiting key in arrival order; empties the queue.
   mutating func flush() -> [Step] {
-    defer { events = [] }
-    return events.isEmpty ? [] : [.paste] + events.map { .replay($0) }
+    defer { (events, due) = ([], false) }
+    return armed ? [.paste] + events.map { .replay($0) } : []
   }
 }

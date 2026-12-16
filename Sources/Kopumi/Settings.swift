@@ -141,6 +141,7 @@ struct SettingsView: View {
   @AppStorage(Prefs.hideFromShareKey) private var hideFromShare = true
   @AppStorage(Prefs.terminalCleanKey) private var terminalClean = true
   @AppStorage(Prefs.terminalRiskBadgeKey) private var terminalRiskBadge = true
+  @AppStorage(Prefs.cleanLinksKey) private var cleanLinks = true
   @AppStorage(Prefs.ignoredAppsKey) private var ignoredApps = ""
   @AppStorage(Prefs.passthroughAppsKey) private var passthroughApps = ""
   @AppStorage(Prefs.screenshotsKey) private var screenshots = true
@@ -205,6 +206,8 @@ struct SettingsView: View {
         note(
           "⌘U in the panel marks a clip as a secret or not. Marking deletes it on your other "
             + "devices, but can't recall a copy they already pulled.")
+        Toggle("Remove tracking from links when pasting", isOn: $cleanLinks)
+        note("⌥↩ in the panel pastes the original. History always keeps the link as copied.")
         Toggle("Remove hidden characters when pasting into terminals", isOn: $terminalClean)
         Toggle("Flag risky commands from the web", isOn: $terminalRiskBadge)
         note(

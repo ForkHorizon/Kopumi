@@ -1,4 +1,4 @@
-// Regenerates vectors/*.json except sync-fuzz.json (gen-fuzz.mjs). Node ≥ 20, no deps:
+// Regenerates vectors/*.json except sync-fuzz.json (gen-fuzz.mjs) and links.json (hand-written, T21). Node ≥ 20, no deps:
 // `node protocol/gen-vectors.mjs`. The sync scenarios' expectations below are hand-written (they
 // state the intended rules); the reference model (model.mjs) must agree with every one of them.
 import { createHash, hkdfSync, createCipheriv } from "node:crypto";

@@ -11,6 +11,7 @@ func runChecks() throws {
   checkPasteAndActions()
   try checkPastePlan()
   try checkTerminalSafety()
+  try checkLinkCleaner()
   checkSearchSyntax()
   checkCapture()
   try checkCaptureParity()
@@ -130,8 +131,10 @@ private func checkPasteAndActions() {
   precondition(formatJSON(#"{"b":1,"a":[1, 2]}"#, pretty: false) == #"{"a":[1,2],"b":1}"#)
   precondition(formatJSON(#"{"a":1}"#, pretty: true)?.contains("\n") == true)
   precondition(formatJSON("nope", pretty: true) == nil)
-  precondition(cleanURL("https://x.com/p?utm_source=a&id=3&fbclid=z") == "https://x.com/p?id=3")
-  precondition(cleanURL("https://x.com/p?utm_source=a") == "https://x.com/p")
+  let clean = ClipAction.all.first { $0.id == "url.clean" }!
+  guard case .local(let run) = clean.engine else { preconditionFailure("url.clean is local") }
+  precondition(run(" https://x.com/p?utm_source=a&id=3&fbclid=z\n") == "https://x.com/p?id=3")
+  precondition(run("https://example.com/p?si=1") == nil, "si only on its sites")
   precondition(hexToRGB("#ff8800") == "rgb(255, 136, 0)")
   precondition(hexToRGB("#ff880080") == "rgba(255, 136, 0, 0.50)")
   precondition(needsTitle(.code, "a\nb\nc\nd") && !needsTitle(.text, "short"))

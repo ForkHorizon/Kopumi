@@ -1,5 +1,6 @@
 // Paster: put a clip back on the pasteboard and paste it.
 import AppKit
+import Synchronization
 import UniformTypeIdentifiers
 
 /// Puts a clip back on the pasteboard and pastes it into the frontmost app.
@@ -45,9 +46,23 @@ enum Paster {
 
   /// `target` = bundle id of the app receiving the paste; drives context-aware formatting.
   /// `post`: false only puts it on the pasteboard (a late download whose app is no longer in front, T14).
+  /// `forcePlain` (⌥↩, ⌥⌘N) is the raw paste: plain text and links as copied (T21).
+  /// Returns how many link trackers were removed.
+  @discardableResult
   static func paste(
     _ clip: Clip, blobs: [Blob], target: String? = nil, forcePlain: Bool = false, post: Bool = true
-  ) {
+  ) -> Int {
+    // T21: links pasted without trackers; the rich blobs carry the dirty href, so they're dropped
+    let link = forcePlain ? nil : LinkCleaner.forPaste(clip)
+    let (clip, blobs) =
+      link.map {
+        (
+          Clip(
+            id: clip.id, kind: clip.kind, text: $0.text, title: nil, sourceApp: clip.sourceApp,
+            sensitive: false, lastUsedAt: clip.lastUsedAt), [Blob]()
+        )
+      } ?? (clip, blobs)
+    defer { if let link { cleanedHUD(link.removed) } }
     // T19: the same plan the panel's "↩ Paste to …" label shows
     let plan = pastePlan(
       for: clip, blobTypes: Set(blobs.map(\.uti)), target: target, forcePlain: forcePlain)
@@ -62,18 +77,64 @@ enum Paster {
     if plan.cleaned > 0 {
       Toast.show(text: "Removed \(plan.cleaned) hidden character\(plan.cleaned == 1 ? "" : "s")")
     }
-    guard post else { return }
+    let removed = link?.removed ?? 0
+    guard post else { return removed }
     // the menu-bar paste has no target: the frontmost app is where ⌘V would land
     let app = target ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     guard shouldPostPaste(target: app, passthrough: KeyTap.isPassthrough) else {
       Toast.show(text: passthroughNote)  // the VM reads ⌘V itself
-      return
+      return removed
     }
     Task {
       try? await Task.sleep(for: .milliseconds(80))  // let the menu close and focus return
       KeyTap.postPaste()
     }
+    return removed
   }
+
+  /// T21's quick-⌘V half: the cleaned string of the copy at `changeCount` (set by the Watcher once
+  /// it's stored), so a tap pastes it. Written on main, read by the tap thread.
+  nonisolated static let cleanPending = Mutex<(changeCount: Int, text: String, removed: Int)?>(nil)
+
+  /// Main: called by the tap before it posts ⌘V. Writes the cleaned link (string only) if the
+  /// pasteboard still holds the copy it was made from, marked as ours so it's never captured.
+  static func writeCleanPending(to pb: NSPasteboard = .general) {
+    guard let p = cleanPending.withLock({ $0 }) else { return }
+    cleanPending.withLock { $0 = nil }  // used once; also when the pref went off meanwhile
+    guard Prefs.cleanLinksOnPaste, pb.changeCount == p.changeCount else { return }
+    pb.clearContents()
+    pb.setString(p.text, forType: .string)
+    pb.setString(bundleId, forType: sourceType)
+    remember(pb, id: nil)
+    lastUseMs = nowMs()
+    onCleanWrite(pb.changeCount)
+    cleanedHUD(p.removed)
+  }
+  /// Tells the Watcher our write's changeCount, so it isn't seen as a new copy.
+  static var onCleanWrite: (Int) -> Void = { _ in }
+
+  /// Where the HUD count lives; checks swap in their own.
+  static var hudDefaults = UserDefaults.standard
+
+  /// "2 trackers removed · ⌥↩ …", 1 s, only the first 3 times ever.
+  static func cleanedHUD(_ removed: Int) {
+    guard removed > 0, takeHUD(hudDefaults) else { return }
+    Toast.show(text: "\(trackersLabel(removed)) · ⌥↩ in the panel pastes the original", seconds: 1)
+  }
+}
+
+/// Counts one of the first 3 cleaned-link HUDs; false once 3 were shown.
+func takeHUD(_ d: UserDefaults) -> Bool {
+  let shown = d.integer(forKey: "cleanedLinkHUDs")
+  guard shown < 3 else { return false }
+  d.set(shown + 1, forKey: "cleanedLinkHUDs")
+  return true
+}
+
+/// "1 tracker removed", "3 trackers removed".
+func trackersLabel(_ n: Int) -> String { "\(n) tracker\(n == 1 ? "" : "s") removed" }
+
+extension Paster {
 
   /// What a paste puts on `pb` for `style` (from `pastePlan`).
   static func write(_ clip: Clip, blobs: [Blob], style: PasteStyle, to pb: NSPasteboard) {

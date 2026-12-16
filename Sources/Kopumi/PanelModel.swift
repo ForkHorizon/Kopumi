@@ -287,10 +287,11 @@ final class PanelModel: ObservableObject {
     return false
   }
 
-  func paste(_ index: Int? = nil, forcePlain: Bool = false) {
+  /// `quick`: ⌘1–9 / ⌥⌘1–9, never commented out (⌥⌘N is the original, T21).
+  func paste(_ index: Int? = nil, forcePlain: Bool = false, quick: Bool = false) {
     let i = index ?? selection
     guard clips.indices.contains(i) else { return }
-    let clip = commented(i, forcePlain: forcePlain) ?? clips[i]  // T20: ⌥↩ on a badged clip
+    let clip = (quick ? nil : commented(i, forcePlain: forcePlain)) ?? clips[i]  // T20: ⌥↩ badged
     cancelDownload()
     let blobs = (try? store.blobs(id: clip.id)) ?? []
     if clip.kind == .image, pictureData(blobs) == nil {

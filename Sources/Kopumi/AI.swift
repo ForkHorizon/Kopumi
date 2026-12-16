@@ -87,7 +87,7 @@ struct ClipAction: Identifiable {
       engine: .local { formatJSON($0, pretty: false) }),
     .init(
       id: "url.clean", title: "Remove tracking parameters", symbol: "link", kinds: [.url],
-      engine: .local(cleanURL)),
+      engine: .local { LinkCleaner.clean($0.trimmingCharacters(in: .whitespacesAndNewlines))?.url }),
     .init(
       id: "color.rgb", title: "Convert to rgb()", symbol: "paintpalette", kinds: [.color],
       engine: .local(hexToRGB)),
@@ -171,21 +171,6 @@ func formatJSON(_ s: String, pretty: Bool) -> String? {
       ])
   else { return nil }
   return String(data: out, encoding: .utf8)
-}
-
-private let trackingParams: Set<String> = [
-  "fbclid", "gclid", "dclid", "msclkid", "mc_eid", "igshid", "si", "ref_src",
-]
-
-func cleanURL(_ s: String) -> String? {
-  guard var c = URLComponents(string: s.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-    return nil
-  }
-  let kept = c.queryItems?.filter {
-    !$0.name.lowercased().hasPrefix("utm_") && !trackingParams.contains($0.name)
-  }
-  c.queryItems = kept?.isEmpty == false ? kept : nil
-  return c.string
 }
 
 func hexToRGB(_ s: String) -> String? {
