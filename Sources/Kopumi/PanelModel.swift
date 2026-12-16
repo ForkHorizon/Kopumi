@@ -21,6 +21,13 @@ final class PanelModel: ObservableObject {
   @Published private(set) var error: String?
   /// ⌥ held while the panel is open: the preview shows a secret's value (never the list or menu).
   @Published var peek = false
+  /// Hold-to-cycle (T15): a step was taken with ⌘ held, so releasing ⌘ pastes `armedId`. The list
+  /// is frozen meanwhile: late meaning-based results wait for `disarm()`.
+  @Published private(set) var armed = false
+  private(set) var armedId: String?
+  private var deferredMerge: (keyword: [Clip], meaning: [Clip])?
+  /// A copy was stored while armed: the list refreshes once the arm is gone.
+  private var refreshOnDisarm = false
   /// A cloud action waiting for "send this text to the CLI?" confirmation. `escalated` = an
   /// on-device action too long for the on-device model: always asked, never remembered.
   @Published private(set) var consent: (action: ClipAction, prompt: String, escalated: String?)?
@@ -69,6 +76,7 @@ final class PanelModel: ObservableObject {
   var actions: [ClipAction] { selected.map(ClipAction.available) ?? [] }
 
   func reset() {
+    disarm()
     hovered = nil
     noPicture = []  // a picture still downloading then may be here at the next open
     cloudThumbs = [:]
@@ -110,11 +118,15 @@ final class PanelModel: ObservableObject {
   /// the user is in the middle of an action.
   func pendingChanged(_ delta: Int) {
     pending = max(0, pending + delta)
-    if delta < 0, focus == .clips, running == nil, result == nil, consent == nil { refresh() }
+    guard delta < 0, focus == .clips, running == nil, result == nil, consent == nil else { return }
+    if armed { refreshOnDisarm = true } else { refresh() }
   }
 
   /// Keyword hits show instantly; meaning-based hits merge in a moment later.
   func refresh() {
+    deferredMerge = nil  // stale: this query's own merge follows
+    refreshOnDisarm = false
+    disarm()  // a new list (typing, delete, pin): the armed row may be gone
     let q = SearchQuery(query)
     let keyword = (try? store.search(q, limit: 50)) ?? []
     clips = keyword
@@ -128,8 +140,58 @@ final class PanelModel: ObservableObject {
       guard !Task.isCancelled else { return }
       let meaning = await semanticSearch(q, store: store, embedder: embedder, limit: 10)
       guard !Task.isCancelled else { return }
-      // ↩ must paste the clip the user sees highlighted: keep it by id across the re-sort.
-      (clips, selection) = Self.merged(keyword, meaning, keep: selected?.id)
+      mergeIn(keyword, meaning)
+    }
+  }
+
+  /// Late meaning-based hits. ↩ must paste the clip the user sees highlighted: keep it by id across
+  /// the re-sort. While armed, rows never move: the merge waits for `disarm()`.
+  func mergeIn(_ keyword: [Clip], _ meaning: [Clip]) {
+    guard !armed else {
+      deferredMerge = (keyword, meaning)
+      return
+    }
+    (clips, selection) = Self.merged(keyword, meaning, keep: selected?.id)
+  }
+
+  /// ⌘V / ⇧⌘V with ⌘ held: arm and move by `delta` (0 = arm on the current row). Stops at the
+  /// ends with a haptic bump.
+  func step(_ delta: Int) {
+    guard !clips.isEmpty else { return }
+    resetAction()  // ⌘ up pastes the clip, so no AI result or prompt may stay on screen
+    focus = .clips
+    let to = max(0, min(clips.count - 1, selection + delta))
+    if delta != 0, to == selection {
+      NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+    selection = to
+    armedId = selected?.id
+    armed = true
+  }
+
+  /// ⌘ released after a step: paste the armed clip by id, through the same path as ↩.
+  func commit(forcePlain: Bool) {
+    let id = armedId
+    let wasArmed = armed && isOpen()
+    // the panel closes: no refresh or merge may rebuild the list before the lookup
+    (refreshOnDisarm, deferredMerge) = (false, nil)
+    disarm()
+    guard wasArmed, let i = clips.firstIndex(where: { $0.id == id }) else { return }
+    paste(i, forcePlain: forcePlain)
+  }
+
+  /// Esc or any other key: releasing ⌘ no longer pastes. A merge that waited lands now.
+  func disarm() {
+    armed = false
+    armedId = nil
+    if refreshOnDisarm {
+      refreshOnDisarm = false
+      refresh()  // newer than any deferred merge
+      return
+    }
+    if let m = deferredMerge {
+      deferredMerge = nil
+      mergeIn(m.keyword, m.meaning)
     }
   }
 

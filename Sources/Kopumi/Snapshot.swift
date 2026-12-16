@@ -45,6 +45,7 @@ func snapshotPanel(to dir: String) throws {
   model.pendingChanged(1)  // a big copy still being stored: a blurred row, no text
   try render(panel(model), "\(dir)/panel-saving-light.png", .aqua)
   model.pendingChanged(-1)
+  try snapshotArmed(model, dir)
   model.selection = model.clips.firstIndex { $0.kind == .text } ?? 0  // text clips have AI actions
   model.toggleActions()
   model.move(1)
@@ -325,4 +326,17 @@ func snapshotCloudImage(to dir: String) throws {
   try render(panel(model), "\(dir)/panel-cloud-dark.png", .darkAqua)
   model.download = (model.clips[0].id, 0.63, true)
   try render(panel(model), "\(dir)/panel-cloud-slow-light.png", .aqua)
+}
+
+/// T15: hold ⌘V, tap V once: the armed row says what releasing ⌘ does.
+@MainActor
+private func snapshotArmed(_ model: PanelModel, _ dir: String) throws {
+  model.target = NSWorkspace.shared.runningApplications.first {
+    $0.bundleIdentifier == "com.apple.finder"
+  }
+  model.step(1)
+  try render(panel(model), "\(dir)/panel-armed-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-armed-dark.png", .darkAqua)
+  model.disarm()
+  model.target = nil
 }

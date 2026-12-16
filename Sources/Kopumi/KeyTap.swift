@@ -1,85 +1,7 @@
-// Global keyboard tap and the Cmd+V tap-vs-hold state machine.
+// Global keyboard tap (its Cmd+V state machine is in HoldMachine.swift).
 import AppKit
 import Synchronization
 import os
-
-/// Cmd+V: quick tap = native paste, hold = open the panel. Pure state machine so it can be checked.
-/// The trigger is ⌘V, or ⌥⌘V in native mode (`KeyTap.shouldIntercept` decides `trigger`).
-struct HoldMachine {
-  enum Event: Equatable {
-    /// `trigger`: V with exactly the trigger modifiers, in an app where Kopumi intercepts.
-    case vDown(trigger: Bool, isRepeat: Bool)
-    /// `cmdReleased`: the trigger modifiers are no longer all down.
-    case vUp, cmdReleased, otherKeyDown, timerFired
-  }
-  enum Effect: Equatable { case none, startTimer, pasteNative, pasteNativeThenReplay, openPanel }
-  enum State { case idle, pending, holding }
-
-  private(set) var state = State.idle
-
-  mutating func reset() { state = .idle }
-
-  /// Whether to swallow the event, and what to do about it.
-  mutating func handle(_ e: Event) -> (swallow: Bool, effect: Effect) {
-    switch (state, e) {
-    case (.idle, .vDown(trigger: true, isRepeat: false)):
-      state = .pending
-      return (true, .startTimer)
-    case (.idle, _):
-      return (false, .none)
-    case (.pending, .vDown):  // autorepeat while deciding
-      return (true, .none)
-    case (.pending, .vUp):
-      state = .idle
-      return (true, .pasteNative)
-    case (.pending, .cmdReleased):
-      state = .idle
-      return (false, .pasteNative)
-    // ⌘V then a quick ⏎: the key waits and goes out after the paste, so Slack never sends first.
-    case (.pending, .otherKeyDown):
-      state = .idle
-      return (true, .pasteNativeThenReplay)
-    case (.pending, .timerFired):
-      state = .holding
-      return (false, .openPanel)
-    case (.holding, .vDown):
-      return (true, .none)
-    case (.holding, .vUp):
-      state = .idle
-      return (true, .none)
-    case (.holding, _):
-      return (false, .none)
-    }
-  }
-}
-
-/// Keys typed while a ⌘V was being decided: they go out after the paste, in the order typed.
-/// Pure (generic) so the order is checked; the tap keeps one of CGEvents on its own thread.
-struct ReplayQueue<E> {
-  enum Step {
-    case paste
-    case replay(E)
-  }
-  static var limit: Int { 8 }
-  private(set) var events: [E] = []
-  /// A paste is due, and keys wait behind it.
-  var armed: Bool { !events.isEmpty }
-
-  /// The key that ended the ⌘V decision.
-  mutating func arm(_ first: E) { events = [first] }
-
-  /// A key arriving before the replay ran. True = full: replay now.
-  mutating func hold(_ e: E) -> Bool {
-    events.append(e)
-    return events.count >= Self.limit
-  }
-
-  /// Paste first, then every waiting key in arrival order; empties the queue.
-  mutating func flush() -> [Step] {
-    defer { events = [] }
-    return events.isEmpty ? [] : [.paste] + events.map { .replay($0) }
-  }
-}
 
 /// Global keyboard tap. Needs Accessibility permission.
 ///
@@ -120,6 +42,11 @@ enum KeyTap {
   static let holdDelayMs = Atomic<Int>(300)
 
   @MainActor static var onHold: () -> Void = {}
+  /// Hold-to-cycle (T15): move the highlight by n (0 = arm on the current row), paste it
+  /// (`true` = plain), or forget the arm. Sent in order (main queue FIFO), never awaited.
+  @MainActor static var onStep: (Int) -> Void = { _ in }
+  @MainActor static var onCommit: (Bool) -> Void = { _ in }
+  @MainActor static var onDisarm: () -> Void = {}
   /// A plain Cmd+C or Cmd+X at system uptime `at` in `app` (frontmost at the key press, not when
   /// the pasteboard is read); `double` on the second Cmd+C of a quick pair.
   @MainActor static var onCopy: (_ app: String?, _ at: TimeInterval, _ double: Bool) -> Void = {
@@ -305,7 +232,8 @@ enum KeyTap {
       // and while it's blocked every keystroke in the system waits.
       // Key events were missed while disabled (maybe the V key-up), so forget any half-seen
       // ⌘V: otherwise the hold timer could open the panel unasked and keep swallowing V.
-      machine.reset()
+      if case .open = machine.state { toMain { onDisarm() } }
+      machine.reset(lostEvents: true)
       cancelHoldTimer()
       endTapSpan("reset")
       setCmdDown(false)  // the ⌘ key-up may have been missed too
@@ -364,22 +292,26 @@ enum KeyTap {
     switch type {
     case .keyDown where isV:
       let app = frontmost.withLock { $0 }
+      let mods = modifiers(event)
       return .vDown(
         trigger: shouldIntercept(
           frontmost: app, nativeSet: nativeApps.withLock { $0 },
-          nativeMode: nativeMode.load(ordering: .relaxed), modifiers: modifiers(event)),
-        isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
+          nativeMode: nativeMode.load(ordering: .relaxed), modifiers: mods.subtracting(.maskShift)),
+        isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+        shift: mods.contains(.maskShift))
     case .keyUp where isV: return .vUp
     case .keyDown: return .otherKeyDown
     case .flagsChanged where triggerReleased(event.flags, trigger: pendingTrigger):
-      return .cmdReleased
+      // ⌥ left down = plain text (unless ⌥ is part of the trigger: native mode's ⌥⌘V)
+      return .cmdReleased(
+        option: event.flags.contains(.maskAlternate) && !pendingTrigger.contains(.maskAlternate))
     default: return nil
     }
   }
 
   /// Tap thread only. Returns whether to swallow the event.
   private static func feed(_ e: HoldMachine.Event, _ event: CGEvent? = nil) -> Bool {
-    let (swallow, effect) = machine.handle(e)
+    let (swallow, effect) = machine.handle(e, at: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
     switch effect {
     case .none: break
     case .startTimer:
@@ -403,6 +335,11 @@ enum KeyTap {
       endTapSpan("hold")
       vDownAt = 0
       Task { @MainActor in onHold() }
+    case .step(let n):
+      if n == 0, let event { pendingTrigger = modifiers(event) }  // armed in the open panel
+      toMain { onStep(n) }
+    case .commit(let plain): toMain { onCommit(plain) }
+    case .disarm: toMain { onDisarm() }
     }
     return swallow
   }
@@ -497,6 +434,16 @@ enum KeyTap {
 
   /// Called when the panel closes, so a lost V key-up can never leave Cmd+V stuck.
   @MainActor static func reset() { onTapThread { machine.reset() } }
+
+  /// The panel opened or closed: ⌘V in the open panel arms cycling instead of pasting.
+  @MainActor static func setPanelVisible(_ visible: Bool) {
+    onTapThread { machine.panelVisible = visible }
+  }
+
+  /// Tap thread → main, FIFO, so a step always lands before the commit that follows it.
+  private static func toMain(_ work: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+  }
 
   /// `@Sendable` keeps the block nonisolated even when the caller is on the main actor.
   /// A no-op until the tap thread has started (that thread enables the tap itself).

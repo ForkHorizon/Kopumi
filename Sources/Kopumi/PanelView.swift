@@ -73,6 +73,12 @@ struct PanelView: View {
     }
   }
 
+  /// The armed row's promise (T15): what releasing ⌘ does, and where.
+  private var armedLabel: String {
+    model.appName(model.target?.bundleIdentifier).map { "release ⌘ to paste → \($0)" }
+      ?? "release ⌘ to paste"
+  }
+
   private var hints: some View {
     let pairs: [(String, String)] =
       if model.download != nil {
@@ -85,14 +91,16 @@ struct PanelView: View {
         [("↑↓", "Choose"), ("↩", "Run"), ("⇥", "Clips")]
       } else {
         [
-          ("↩", "Paste"), ("⌥↩", "Plain text"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
+          ("↩", "Paste"), ("⌥↩", "Plain text"), (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"),
+          ("⇥", "Actions"),
+          ("⌘1–9", "Quick"),
           ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("esc", "Close"),
         ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
       }
-    return HStack(spacing: 18) {
+    return HStack(spacing: 14) {
       ForEach(pairs, id: \.1) { key, label in
         HStack(spacing: 5) {
-          Text(key).fontWeight(.medium)
+          Text(key).fontWeight(.medium).lineLimit(1)
           Text(label).foregroundStyle(Theme.muted)
         }
       }
@@ -160,12 +168,15 @@ struct PanelView: View {
               Row(
                 clip: c, index: i, selected: i == model.selection,
                 outlined: model.focus == .actions, hovered: model.hovered == c.id,
-                thumb: model.cloudThumb(c)
+                thumb: model.cloudThumb(c),
+                armedLabel: model.armed && c.id == model.armedId ? armedLabel : nil
               )
               .hoverTracked(c.id, model)
               .onTapGesture(count: 2) { model.paste(i) }
               .onTapGesture {
-                model.selection = i
+                model.disarm()  // ⌘ up must paste what's highlighted, never an older step
+                // by id: disarm may have re-sorted the list
+                model.selection = model.clips.firstIndex { $0.id == c.id } ?? i
                 model.focus = .clips
               }
             }
@@ -256,6 +267,8 @@ private struct Row: View {
   let hovered: Bool
   /// A picture not here yet (T14): its sealed thumbnail, with a cloud badge.
   var thumb: NSImage?
+  /// Hold-to-cycle armed on this row: shown instead of its ⌘N badge.
+  var armedLabel: String?
 
   var body: some View {
     let inverted = selected && !outlined
@@ -285,7 +298,11 @@ private struct Row: View {
         }
       }
       Spacer(minLength: 4)
-      if index < 9 {
+      if let armedLabel {
+        Text(armedLabel).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+          .fixedSize()  // the clip's label truncates, never the promise
+          .foregroundStyle(inverted ? Theme.surface : Theme.ink)
+      } else if index < 9 {
         Text("⌘\(index + 1)").font(.system(size: 10)).monospacedDigit()
           .foregroundStyle(inverted ? Theme.surface : Theme.muted)
       }

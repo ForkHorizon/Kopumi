@@ -105,6 +105,7 @@ final class PanelController {
     guard monitor == nil else { return }
     Enricher.paused = true
     KeyTap.panelOpen = true
+    KeyTap.setPanelVisible(true)
     Maintenance.panelOpen.store(true, ordering: .relaxed)
     model.target = NSWorkspace.shared.frontmostApplication
     model.reset()
@@ -120,7 +121,8 @@ final class PanelController {
       MainActor.assumeIsolated {
         guard let self else { return }
         if !flags.contains(.option) { self.peekArmed = true }
-        self.model.peek = self.peekArmed && flags == .option
+        // never while cycling: ⌘ up with ⌥ held means "paste plain", not "show the secret"
+        self.model.peek = self.peekArmed && flags == .option && !self.model.armed
       }
       return e
     }
@@ -150,6 +152,7 @@ final class PanelController {
     KeyTap.panelOpen = false
     Maintenance.panelOpen.store(false, ordering: .relaxed)
     panel.orderOut(nil)
+    KeyTap.setPanelVisible(false)
     KeyTap.reset()
   }
 
