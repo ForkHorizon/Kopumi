@@ -34,7 +34,7 @@ final class Watcher {
   /// Injectable for checks: the pasteboard and the one function that reads its contents.
   var pasteboard = NSPasteboard.general
   var read: @MainActor (NSPasteboard, String?) -> SnapResult = Watcher.read
-  private lazy var lastCount = pasteboard.changeCount
+  lazy var lastCount = pasteboard.changeCount
   /// When something was last copied on this Mac (not by Kopumi itself).
   private(set) var lastChangeMs: Int64 = 0
   /// The newest queued capture: each one waits for the one before, so copies land in order.
@@ -213,7 +213,7 @@ final class Watcher {
 
   /// Runs `work` after every capture queued before it.
   @discardableResult
-  private func enqueue(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+  func enqueue(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
     let previous = queue
     let task = Task(priority: .userInitiated) {
       await previous?.value
@@ -336,7 +336,8 @@ final class Watcher {
     let hop = Int((ProcessInfo.processInfo.systemUptime - pressAt) * 1000)
     copySpan = (id, Self.signposter.beginInterval("copy", id: id, "tap→main \(hop) ms"))
     Task {
-      for offset in [0.04, 0.15, 0.4] {
+      // Every 25 ms up to 400 ms (slow Electron apps write late), done as soon as it lands.
+      for offset in stride(from: 0.025, through: 0.4, by: 0.025) {
         let wait = pressAt + offset - ProcessInfo.processInfo.systemUptime
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         tick()
@@ -352,58 +353,6 @@ final class Watcher {
   }
 
   static let signposter = KeyTap.signposter
-
-  /// The two copies a double Cmd+C at `pressAt` made, or nil when unsure: the second press stored
-  /// nothing (no selection, password manager, ignored app, pause), the first copy isn't from just
-  /// before it, they come from different apps, either is a secret, or the pasteboard moved on.
-  static func doubleCopyPair(_ log: [Captured], pressAt: TimeInterval, changeCount: Int)
-    -> (previous: String, new: String)?
-  {
-    guard log.count >= 2 else { return nil }
-    let new = log[log.count - 1]
-    let prev = log[log.count - 2]
-    guard new.storedAt >= pressAt, prev.storedAt >= pressAt - DoubleTap().window - 0.5,
-      new.sourceApp == prev.sourceApp, !new.sensitive, !prev.sensitive,
-      new.changeCount == changeCount
-    else { return nil }
-    return (prev.id, new.id)
-  }
-
-  /// Double Cmd+C: append the text just copied to the clip copied right before it, and put the
-  /// result on the pasteboard so the next paste gives both. Does nothing at all when unsure.
-  /// Queued behind every capture before it, so it sees both copies stored.
-  func mergeLatest(pressAt: TimeInterval, pb: NSPasteboard = .general) async {
-    await enqueue {
-      let count = pb.changeCount
-      guard let pair = Self.doubleCopyPair(self.captures, pressAt: pressAt, changeCount: count),
-        let clips = try? self.store.clips(ids: [pair.previous, pair.new]), clips.count == 2,
-        let text = await self.capturer.merge(clips[0], into: clips[1]),
-        // Something copied during the save wins: the merge then stays in history only.
-        pb.changeCount == count
-      else { return }
-      pb.clearContents()
-      pb.setString(text, forType: .string)
-      pb.setString(Paster.bundleId, forType: Paster.sourceType)
-      Paster.remember(pb, id: nil)
-      Paster.lastUseMs = nowMs()
-      self.lastCount = pb.changeCount
-      self.onChange()
-    }.value
-  }
-
-  /// `previous` + newline + `new`; nil for secrets, pinned clips, images, files, or a repeat of
-  /// the same text.
-  nonisolated static func appended(_ previous: Clip, to new: Clip) -> NewClip? {
-    let nonText: Set<ClipKind> = [.image, .files]
-    guard !previous.sensitive, !new.sensitive, !previous.pinned, !new.pinned,
-      !nonText.contains(previous.kind),
-      !nonText.contains(new.kind), let a = previous.text, let b = new.text, a != b
-    else { return nil }
-    let text = a + "\n" + b
-    return NewClip(
-      kind: classify(text).kind, text: text, sourceApp: new.sourceApp,
-      contentHash: hash("text", Data(text.utf8)), derivedFrom: previous.id)
-  }
 
   /// Pasteboard → NewClip, or nil if it must not be stored. Same as the app's two-step capture.
   static func capture(_ pb: NSPasteboard, sourceApp: String?) -> NewClip? {

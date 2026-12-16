@@ -203,6 +203,9 @@ final class PanelController {
     }
   }
 
+  /// The panel's frame while it's on screen (the Undo HUD keeps clear of it).
+  var visibleFrame: NSRect? { panel.isVisible ? panel.frame : nil }
+
   func hide() {
     guard let m = monitor else { return }
     NSEvent.removeMonitor(m)
@@ -229,6 +232,8 @@ final class PanelController {
     // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()
     case 51 where flags.contains(.command): model.deleteSelected()  // ⌘⌫
+    // ⌘Z: Kopumi's undo while one is pending, else the search field's own
+    case KeyLayout.zKey where flags.contains(.command) && !flags.contains(.shift): return model.undo()
     case KeyLayout.pKey where flags.contains(.command): model.togglePin()
     case KeyLayout.uKey where flags.contains(.command): model.toggleSecret()
     default:

@@ -487,6 +487,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   let ok154 = try a.store.recent(limit: 9).map(\.id) == [huge]
   precondition(ok154, "A saw the delete")
 
+  try await checkDeferredDelete(a, b)
   try await checkLiveRelay(a, b)
 
   var req = URLRequest(url: account.base)

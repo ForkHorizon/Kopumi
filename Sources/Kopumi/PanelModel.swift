@@ -55,6 +55,8 @@ final class PanelModel: ObservableObject {
   /// Pasteboard access: a banner and ghost rows while macOS blocks reading.
   var access: AccessGuard?
   let store: Store
+  /// Deletes and AI pastes go through it (T18); checks swap in their own.
+  var undoCenter = UndoCenter.shared
   let embedder: Embedder
   private var semanticTask: Task<Void, Never>?
   /// Own read-only connection. ponytail: a failed open stays nil (the file predates the panel).
@@ -112,11 +114,10 @@ final class PanelModel: ObservableObject {
     }
   }
 
-  /// ⌘⌫: deletes the selected clip here and on other devices.
+  /// ⌘⌫: deletes the selected clip here and, after the undo window, on other devices (T18).
   func deleteSelected() {
     guard let c = selected else { return }
-    try? store.delete(id: c.id)
-    Sync.shared?.kick()
+    undoCenter.delete(id: c.id, store: store)
     refresh()
   }
 
@@ -491,7 +492,7 @@ final class PanelModel: ObservableObject {
       contentHash: Watcher.hash("text", Data(r.utf8)), derivedFrom: source.id)
     guard let id = try? store.upsert(new), let clip = try? store.clip(id: id) else { return }
     close()
-    Paster.paste(clip, blobs: [], target: target?.bundleIdentifier, forcePlain: forcePlain)
+    undoCenter.pastedAI { Paster.paste(clip, blobs: [], target: target?.bundleIdentifier, forcePlain: forcePlain) }
   }
 
   private func resetAction() {

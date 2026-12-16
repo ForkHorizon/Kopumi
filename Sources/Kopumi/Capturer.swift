@@ -30,8 +30,8 @@ actor Capturer {
   }
 
   /// Stores a clip (a merge, a screenshot); prunes only when well over the limit.
-  func save(_ clip: NewClip) throws -> String {
-    let id = try store.upsert(clip)
+  func save(_ clip: NewClip, id: String? = nil) throws -> String {
+    let id = try store.upsert(clip, id: id)
     // ponytail: the full prune runs only past +50 and when the panel or menu opens; a copy only
     // pays a count. Secret expiry is enforced at read time meanwhile.
     if try store.liveCount() > Prefs.maxItems + 50 { try store.prune(maxItems: Prefs.maxItems) }
@@ -60,6 +60,11 @@ actor Capturer {
   /// An image clip's picture, read on this connection, not the main one (panel previews, T13).
   func picture(id: String) -> Data? { pictureData((try? store.blobs(id: id)) ?? []) }
 
+  /// Clear History's commit (T18), off the main thread.
+  func clearHistory(upToRowid: Int64, usedUpTo: Int64) {
+    try? store.clearHistory(upToRowid: upToRowid, usedUpTo: usedUpTo)
+  }
+
   func prune() {
     try? store.prune(maxItems: Prefs.maxItems)
     do {
@@ -67,9 +72,6 @@ actor Capturer {
         maxBytes: Prefs.maxBytes, onFull: Prefs.onFull, archiveDir: Prefs.archiveDir)
     } catch { print("size limit:", error) }
   }
-
-  /// Clear History: tombstones and shreds off the main thread.
-  func clearHistory() { try? store.clearHistory() }
 
   /// Idle maintenance or "Compact now" (T09), on this actor's connection, never the main one.
   func maintain(budgetMs: Int, full: Bool = false, stop: @Sendable () -> Bool = { false }) {
@@ -103,16 +105,21 @@ actor Capturer {
 }
 
 extension Capturer {
-  /// Double ⌘C: stores `previous` + newline + `new` and returns its text; nil when they can't be
-  /// merged or the result is a secret.
-  func merge(_ previous: Clip, into new: Clip) -> String? {
+  /// Double ⌘C: stores `previous` + joiner + `new`; nil when they can't be merged or the result is
+  /// a secret. A new row is held from sync (T18) until its undo window ends; `fresh` is false when
+  /// the merged text was already in history (that row was only bumped).
+  func merge(_ previous: Clip, into new: Clip) -> (id: String, text: String, fresh: Bool)? {
     guard let merged = Watcher.appended(previous, to: new), let text = merged.text,
       !isSensitive(text)
     else { return nil }
+    let want = uuidv7()
+    Store.updateHidden { $0.held.insert(want) }  // before the write: a sync poll may run any time
     do {
-      _ = try save(merged)
-      return text
+      let id = try save(merged, id: want)
+      if id != want { Store.updateHidden { $0.held.remove(want) } }
+      return (id, text, id == want)
     } catch {
+      Store.updateHidden { $0.held.remove(want) }
       print("append:", error)
       return nil
     }

@@ -11,6 +11,8 @@ if CommandLine.arguments.contains("--check") {
     do {
       try runChecks()
       try await checkDoubleCopyMerge()
+      try checkUndo()
+      try await checkClearCommitOnQuit()
       try await checkCaptureOffMain()
       try await checkImagePipeline()
       try await checkCaptureQueue()
@@ -280,7 +282,8 @@ final class MenuController: NSObject, NSMenuDelegate {
     Paster.paste(clip, blobs: blobs)
   }
 
-  @objc func clearHistory() { Task { await capturer.clearHistory() } }
+  /// No confirm: hidden at once, committed after 10 s unless undone (T18).
+  @objc func clearHistory() { UndoCenter.shared.clearHistory(store: store, capturer: capturer) }
   @objc func openSettings() {
     Windows.show(
       "settings", title: "Kopumi Settings", size: NSSize(width: 520, height: 640), SettingsView())
@@ -517,6 +520,12 @@ panelController.model.openSettings = {
   menuController.openSettings()
 }
 KeyTap.onCopy = { app, at, double in watcher.copied(app: app, at: at, double: double) }
+KeyTap.onUndo = {
+  UndoCenter.shared.undo()
+  panelController.model.refresh()
+}
+UndoCenter.shared.commitOnQuitAndSleep()
+Toast.avoid = { panelController.visibleFrame }  // a HUD shown from the panel goes beside it
 
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.
