@@ -128,7 +128,8 @@ func checkCycleModel() throws {
   expect(model.armedId == ids[1], "the commit target is the armed id")
   model.disarm()
   // the deferred merge landed on disarm, and the highlight followed the clip by id
-  expect(model.clips.map(\.id) == ids + ["late"] && model.selected?.id == ids[1], "merge after disarm")
+  expect(
+    model.clips.map(\.id) == ids + ["late"] && model.selected?.id == ids[1], "merge after disarm")
   model.step(1)
   let (rows, target) = (model.clips.map(\.id), model.armedId)
   model.mergeIn([late])  // a late merge waiting at ⌘ up…

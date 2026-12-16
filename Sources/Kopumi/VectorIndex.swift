@@ -79,7 +79,8 @@ actor VectorIndex {
 
   private func reloadIfStale() {
     scheduleDrop()
-    let version = Store.version.load(ordering: .acquiring)  // before the read: a write meanwhile reloads
+    // read before the load: a write meanwhile reloads at the next query
+    let version = Store.version.load(ordering: .acquiring)
     guard version != loadedVersion else { return }
     // ponytail: any write in the process reloads (~5 ms at 5k, off main); a per-table counter if
     // enrichment backfills ever make that matter.

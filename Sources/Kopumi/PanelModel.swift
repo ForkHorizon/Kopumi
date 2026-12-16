@@ -6,7 +6,9 @@ import UniformTypeIdentifiers
 final class PanelModel: ObservableObject {
   enum Focus { case clips, actions }
 
-  @Published var query = "" { didSet { if query != oldValue, !resetting { queryChanged(oldValue) } } }
+  @Published var query = "" {
+    didSet { if query != oldValue, !resetting { queryChanged(oldValue) } }
+  }
   /// `reset()` clears the query itself: no refresh of its own for that.
   private var resetting = false
   @Published private(set) var clips: [Clip] = []
@@ -105,14 +107,9 @@ final class PanelModel: ObservableObject {
     resetting = false
     refresh(prefetched: p?.clips)
     shown += 1
-    warmMeaning()
-  }
-
-  /// Panel opening (or the ⌘V hold): load the vectors and the embedding models off the main thread.
-  func warmMeaning() {
-    guard let index else { return }
-    let embedder = embedder
-    Task.detached(priority: .userInitiated) { await index.warm(embedder) }
+    if let index {  // T17: load the vectors and the embedding models off the main thread
+      Task.detached(priority: .userInitiated) { [embedder] in await index.warm(embedder) }
+    }
   }
 
   /// ⌘⌫: deletes the selected clip here and on other devices.

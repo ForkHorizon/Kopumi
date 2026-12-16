@@ -136,7 +136,9 @@ private struct BenchRun {
       return v.map { $0 / n }
     }
     try store.run("BEGIN")
-    for id in ids { try store.saveEnrichment(id: id, title: nil, ocr: nil, embedding: ("bench", unit())) }
+    for id in ids {
+      try store.saveEnrichment(id: id, title: nil, ocr: nil, embedding: ("bench", unit()))
+    }
     try store.run("COMMIT")
     let index = try VectorIndex(path: path, deviceId: "bench")
     for _ in 0..<runs {

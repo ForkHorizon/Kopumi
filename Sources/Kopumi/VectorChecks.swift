@@ -30,9 +30,11 @@ func checkSemanticMerge() throws {
   expect(lru.get("b") == nil && lru.get("a") == 1 && lru.get("c") == 3, "LRU evicts the oldest")
   expect(lru.keys.count == 2, "LRU capacity")
   expect(
-    VectorIndex.cacheKey(model: "m", text: " Pet Rest ") == VectorIndex.cacheKey(
-      model: "m", text: "pet rest"), "whitespace/case: same cache key")
-  expect(VectorIndex.cacheKey(model: "m", text: "x") != VectorIndex.cacheKey(model: "n", text: "x"),
+    VectorIndex.cacheKey(model: "m", text: " Pet Rest ")
+      == VectorIndex.cacheKey(
+        model: "m", text: "pet rest"), "whitespace/case: same cache key")
+  expect(
+    VectorIndex.cacheKey(model: "m", text: "x") != VectorIndex.cacheKey(model: "n", text: "x"),
     "keyed by model")
   expect(
     PanelModel.semanticDelay("foo ") == 0 && PanelModel.semanticDelay("foo,") == 0
