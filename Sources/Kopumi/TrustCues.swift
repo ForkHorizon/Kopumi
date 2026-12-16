@@ -14,12 +14,18 @@ final class TrustCues: ObservableObject {
   private var names: [String: String] = [:]
   private var lookups: Set<String> = []
   private var missing: Set<String> = []
+  /// T20 badge state (TerminalSafety.swift): clips badged in an earlier opening (never again this
+  /// app session), those badged in this one, and the selected clip's risk for the current target.
+  var warned: Set<String> = []
+  var badged: Set<String> = []
+  var riskCache: (key: String, value: TerminalRisk?)?
 
   var loading: Bool { lookups.contains { names[$0] == nil && !missing.contains($0) } }
 
   /// Panel closed: no held modifier; an app installed since may be found at the next open.
   func reset() {
     heldModifier = nil
+    riskOpeningEnded()
     lookups.subtract(missing)
     missing = []
   }

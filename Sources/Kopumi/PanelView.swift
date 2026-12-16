@@ -9,6 +9,10 @@ enum Theme {
   static let ink = dynamic(NSColor(white: 0.07, alpha: 1), NSColor(white: 0.94, alpha: 1))
   static let muted = dynamic(NSColor(white: 0.46, alpha: 1), NSColor(white: 0.58, alpha: 1))
   static let hairline = dynamic(NSColor(white: 0, alpha: 0.13), NSColor(white: 1, alpha: 0.14))
+  /// T20: amber, the one colour outside the monochrome palette (the terminal risk badge only).
+  static let warn = dynamic(
+    NSColor(srgbRed: 0.96, green: 0.65, blue: 0.14, alpha: 1),
+    NSColor(srgbRed: 0.98, green: 0.72, blue: 0.25, alpha: 1))
 
   private static func dynamic(_ light: NSColor, _ dark: NSColor) -> Color {
     Color(
@@ -150,7 +154,9 @@ struct PanelView: View {
   /// T19: ↩ says where and how it pastes; ⌥↩ only when it changes that; a held ⌘ or ⌥ filters.
   private var clipHints: [(String, String)] {
     let plans = model.pastePlans
-    let plain = plans?.plain
+    // T20: on a badged clip ⌥↩ pastes it commented out
+    let plain =
+      model.risk != nil ? PastePlan(style: .terminal, label: "paste as comment") : plans?.plain
     if !model.armed, let held = heldHints(model.trust.heldModifier, plain: plain) { return held }
     return [("↩", plans.map { pasteHint(app: model.targetName, $0.main) } ?? "Paste")]
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
@@ -224,6 +230,7 @@ struct PanelView: View {
                 appIcon: c.kind == .text && !c.sensitive && !c.cloud
                   ? model.appIcon(c.sourceApp) : nil,
                 elsewhere: model.fromElsewhere(c),
+                risky: i == model.selection && model.risk != nil,
                 outlined: model.focus == .actions, hovered: model.hovered == c.id,
                 thumb: model.cloudThumb(c),
                 armedLabel: model.armed && c.id == model.armedId ? armedLabel : nil
@@ -355,6 +362,8 @@ private struct Row: View {
   /// another device.
   var appIcon: NSImage?
   var elsewhere = false
+  /// T20: the selected clip carries a terminal risk badge (shown in full in the preview).
+  var risky = false
   let outlined: Bool
   let hovered: Bool
   /// A picture not here yet (T14): its sealed thumbnail, with a cloud badge.
@@ -389,6 +398,10 @@ private struct Row: View {
           if clip.kind == .color, !clip.sensitive, let swatch = swatchColor(clip.text) {
             Circle().fill(swatch).frame(width: 10, height: 10)
               .overlay(Circle().strokeBorder(Theme.hairline))
+          }
+          if risky {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
+              .foregroundStyle(Theme.warn).accessibilityLabel("risky command")
           }
           Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
           if related {
@@ -532,6 +545,8 @@ private struct Preview: View {
             .truncationMode(.middle)
         }
       }
+    } else if let risk = model.risk {
+      riskPreview(clip.text ?? "", risk)
     } else {
       VStack(alignment: .leading, spacing: 12) {
         if clip.kind == .color, let swatch = swatchColor(clip.text) {

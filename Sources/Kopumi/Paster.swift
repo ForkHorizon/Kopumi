@@ -58,6 +58,10 @@ enum Paster {
       imageHash: clip.kind == .image && !clip.sensitive
         ? pictureData(blobs).map { Watcher.hash("image", $0) } : nil)
     lastUseMs = nowMs()
+    // T20: a quiet receipt, only when the terminal filter dropped something
+    if plan.cleaned > 0 {
+      Toast.show(text: "Removed \(plan.cleaned) hidden character\(plan.cleaned == 1 ? "" : "s")")
+    }
     guard post else { return }
     // the menu-bar paste has no target: the frontmost app is where ⌘V would land
     let app = target ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier

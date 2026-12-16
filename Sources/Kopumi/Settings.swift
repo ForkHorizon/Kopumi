@@ -139,6 +139,8 @@ struct SettingsView: View {
   @AppStorage(Prefs.holdDelayKey) private var holdDelay = 300
   @AppStorage(Prefs.secretMinutesKey) private var secretMinutes = 10
   @AppStorage(Prefs.hideFromShareKey) private var hideFromShare = true
+  @AppStorage(Prefs.terminalCleanKey) private var terminalClean = true
+  @AppStorage(Prefs.terminalRiskBadgeKey) private var terminalRiskBadge = true
   @AppStorage(Prefs.ignoredAppsKey) private var ignoredApps = ""
   @AppStorage(Prefs.passthroughAppsKey) private var passthroughApps = ""
   @AppStorage(Prefs.screenshotsKey) private var screenshots = true
@@ -203,6 +205,12 @@ struct SettingsView: View {
         note(
           "⌘U in the panel marks a clip as a secret or not. Marking deletes it on your other "
             + "devices, but can't recall a copy they already pulled.")
+        Toggle("Remove hidden characters when pasting into terminals", isOn: $terminalClean)
+        Toggle("Flag risky commands from the web", isOn: $terminalRiskBadge)
+        note(
+          "Pasting from Kopumi into a terminal drops control, zero-width and direction-override "
+            + "characters. A risky command copied from a browser or chat gets an amber badge; ⌥↩ "
+            + "pastes it commented out. Nothing is ever blocked.")
         if let access = AccessGuard.shared { AccessRow(access: access) }
         if let capturer = Capturer.shared { StorageRow(capturer: capturer) }
       }
