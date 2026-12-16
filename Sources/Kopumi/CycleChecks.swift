@@ -119,17 +119,20 @@ func checkCycleModel() throws {
   model.step(1)
   expect(model.selection == 2, "step clamps at the bottom")
   model.step(-1)
-  // late meaning-based results reverse the list: frozen while armed
-  let keyword = model.clips
-  model.mergeIn(keyword, keyword.reversed())
+  // late meaning-based results: frozen while armed
+  let late = Clip(
+    id: "late", kind: .text, text: "late", title: nil, sourceApp: nil, sensitive: false,
+    lastUsedAt: 0)
+  model.mergeIn([late])
   expect(model.clips.map(\.id) == ids && model.selection == 1, "rows frozen while armed")
   expect(model.armedId == ids[1], "the commit target is the armed id")
   model.disarm()
   // the deferred merge landed on disarm, and the highlight followed the clip by id
-  expect(model.clips.map(\.id) != ids && model.selected?.id == ids[1], "merge after disarm")
+  expect(
+    model.clips.map(\.id) == ids + ["late"] && model.selected?.id == ids[1], "merge after disarm")
   model.step(1)
   let (rows, target) = (model.clips.map(\.id), model.armedId)
-  model.mergeIn(keyword, keyword.reversed())  // a late merge waiting at ⌘ up…
+  model.mergeIn([late])  // a late merge waiting at ⌘ up…
   model.commit(forcePlain: false)  // panel not open: no paste, just disarmed…
   expect(!model.armed && model.armedId == nil, "commit with the panel closed only disarms")
   expect(

@@ -33,6 +33,7 @@ private func bench(_ path: String, runs: Int) async throws -> Bool {
   b.timeResults()
   b.timeArrow()
   b.timeEnter(store)
+  try await b.timeSemantic(store, path: path)
   return b.report()
 }
 
@@ -47,6 +48,10 @@ private struct BenchRun {
   var results: [Double] = []
   var arrow: [Double] = []
   var enter: [Double] = []
+  var oldScoring: [Double] = []
+  var indexLoad: [Double] = []
+  var indexTopK: [Double] = []
+  var mergeMain: [Double] = []
   var previewReady = true
   var model: PanelModel { controller.model }
 
@@ -118,6 +123,49 @@ private struct BenchRun {
     }
   }
 
+  /// T17: search by meaning over 5k random 512-d vectors. The old main-thread path (decode every
+  /// blob + Swift dot loop) against the index (load once, then one vDSP_mmul), and the main-thread
+  /// part that's left: live rows for the hits + the stable merge. No embedder (its cost is in
+  /// `--check-ai`).
+  mutating func timeSemantic(_ store: Store, path: String) async throws {
+    var ids: [String] = []
+    try store.run("SELECT id FROM clips WHERE deleted=0") { ids.append(store.text($0, 0)!) }
+    func unit() -> [Float] {
+      let v = (0..<512).map { _ in Float.random(in: -1...1) }
+      let n = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
+      return v.map { $0 / n }
+    }
+    try store.run("BEGIN")
+    for id in ids {
+      try store.saveEnrichment(id: id, title: nil, ocr: nil, embedding: ("bench", unit()))
+    }
+    try store.run("COMMIT")
+    let index = try VectorIndex(path: path, deviceId: "bench")
+    for _ in 0..<runs {
+      let q = unit()
+      oldScoring.append(
+        time {
+          let rows = (try? store.embeddings(model: "bench")) ?? []
+          _ = rows.map { ($0.id, zip(q, $0.vector).reduce(0) { $0 + $1.0 * $1.1 }) }
+            .filter { $0.1 >= 0.3 }
+        })
+      Store.bumpVersion()  // the next query reloads
+      var t = Latency.now()
+      _ = await index.topK(query: q, model: "bench", k: 30, minScore: -1)
+      indexLoad.append(Latency.ms(since: t))
+      t = Latency.now()
+      let hits = await index.topK(query: q, model: "bench", k: 30, minScore: -1).map(\.id)
+      indexTopK.append(Latency.ms(since: t))
+      model.query = "lorem"
+      let sq = SearchQuery("lorem")
+      mergeMain.append(
+        time {
+          model.mergeIn(PanelModel.liveMeaning(ids: hits, store: store, sq))
+        })
+    }
+    model.query = ""
+  }
+
   /// Prints the table; false when a budget (on the median) or the ready preview failed.
   func report() -> Bool {
     func median(_ xs: [Double]) -> Double { xs.sorted()[xs.count / 2] }
@@ -126,6 +174,10 @@ private struct BenchRun {
       ("keystroke → FTS results, 5k clips", results, 16),
       ("arrow → preview", arrow, 16),
       ("⏎ → synthetic post (prep)", enter, 30),
+      ("meaning hits → list (main, live rows + merge)", mergeMain, 16),
+      ("  info: old meaning scoring on main, 5k × 512", oldScoring, nil),
+      ("  info: index reload, off main, 5k × 512", indexLoad, nil),
+      ("  info: index topK, off main, 5k × 512", indexTopK, nil),
       ("  info: show without prewarm (main)", showCold, nil),
       ("  info: prewarm, off main (hold = \(Prefs.holdDelayMs) ms)", prewarm, nil),
     ]

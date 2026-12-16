@@ -218,19 +218,6 @@ func checkPairingLinkSecret() throws {
   expect(try migrated.search("kopumi", limit: 9).isEmpty, "not searchable")
 }
 
-/// T00 H7: when meaning-based hits merge in, the highlighted clip stays highlighted.
-@MainActor
-func checkSelectionKept() {
-  func c(_ id: String) -> Clip {
-    Clip(id: id, kind: .text, text: id, title: nil, sourceApp: nil, sensitive: false, lastUsedAt: 0)
-  }
-  let keyword = [c("a"), c("b"), c("c")]
-  let (clips, sel) = PanelModel.merged(keyword, [c("c"), c("d")], keep: "a")
-  precondition(clips.first?.id == "c", "fusion re-sorts")
-  precondition(clips[sel].id == "a", "highlight follows the clip, not the row")
-  precondition(PanelModel.merged(keyword, [], keep: nil).1 == 0, "nothing highlighted: top")
-}
-
 /// T00 H5: a second action cancels the first, and the first's result never shows.
 @MainActor
 func checkActionCancel() async throws {

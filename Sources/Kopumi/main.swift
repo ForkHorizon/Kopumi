@@ -25,6 +25,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkBlobFetcher()
       try checkThumbMeta()
       try await checkPrewarm()
+      try await checkVectorIndex()
       exit(0)
     } catch {
       print("check failed:", error)

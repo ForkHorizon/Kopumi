@@ -27,7 +27,7 @@ func runChecks() throws {
   try checkPairingLinkSecret()
   try checkSecretHandling()
   try checkMaintenance()
-  checkSelectionKept()
+  try checkSemanticMerge()
   try checkCycleModel()
   checkResolveSource()
   checkAdaptiveInterval()
@@ -146,7 +146,6 @@ private func checkSearchSyntax() {
   let q = SearchQuery("type:url  App:Xcode is:today  foo bar")
   precondition(q.kind == .url && q.app == "xcode" && q.today && q.text == "foo bar", "\(q)")
   precondition(SearchQuery("type:bogus").text == "type:bogus", "unknown type stays text")
-  precondition(fuse([["a", "b", "c"], ["b"]]) == ["b", "a", "c"], "rank fusion")
 }
 
 @MainActor
@@ -273,6 +272,7 @@ private func checkEmbeddings() async {
     print("query 'pet resting': cat \(dot(q, cat.vector)), revenue \(dot(q, revenue.vector))")
   }
   if let ru = await e.embed("Кошка спит на диване") { print("russian → model \(ru.model)") }
+  await timeEmbedVsScoring(e, model: cat.model, dim: cat.vector.count)
 }
 
 @MainActor
