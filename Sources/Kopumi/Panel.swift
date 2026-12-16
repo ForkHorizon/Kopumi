@@ -73,6 +73,7 @@ final class PanelController {
   private var monitor: Any?
   private var flagsMonitor: Any?
   private var peekArmed = false
+  private var modifierGen = 0
   /// T16: the app frontmost at ⌘V-down (pid, and its V-down time), and what the hold prewarmed.
   private var holdTarget: (pid: pid_t, vDownNs: UInt64)?
   private(set) var prewarmed: Prewarmed?
@@ -185,6 +186,7 @@ final class PanelController {
         if !flags.contains(.option) { self.peekArmed = true }
         // never while cycling: ⌘ up with ⌥ held means "paste plain", not "show the secret"
         self.model.peek = self.peekArmed && flags == .option && !self.model.armed
+        self.modifierHeld(flags)
       }
       return e
     }
@@ -203,6 +205,21 @@ final class PanelController {
     }
   }
 
+  /// T19: ⌘ or ⌥ alone for 500 ms filters the hint bar to its chords; any other change undoes it.
+  private func modifierHeld(_ flags: NSEvent.ModifierFlags) {
+    modifierGen += 1
+    // no redraw on every flag change
+    if model.trust.heldModifier != nil { model.trust.heldModifier = nil }
+    guard flags == .command || flags == .option else { return }
+    let gen = modifierGen
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.modifierGen == gen, self.monitor != nil else { return }
+        self.model.trust.heldModifier = flags
+      }
+    }
+  }
+
   /// The panel's frame while it's on screen (the Undo HUD keeps clear of it).
   var visibleFrame: NSRect? { panel.isVisible ? panel.frame : nil }
 
@@ -213,6 +230,8 @@ final class PanelController {
     if let f = flagsMonitor { NSEvent.removeMonitor(f) }
     flagsMonitor = nil
     model.peek = false
+    modifierGen += 1
+    model.trust.reset()
     Enricher.paused = false
     KeyTap.panelOpen = false
     Maintenance.panelOpen.store(false, ordering: .relaxed)

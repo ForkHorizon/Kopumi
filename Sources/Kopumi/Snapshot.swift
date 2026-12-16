@@ -46,6 +46,7 @@ func snapshotPanel(to dir: String) throws {
   try render(panel(model), "\(dir)/panel-saving-light.png", .aqua)
   model.pendingChanged(-1)
   try snapshotArmed(model, dir)
+  try snapshotTrust(store, model, dir)
   try snapshotRelated(store, model, dir)
   model.selection = model.clips.firstIndex { $0.kind == .text } ?? 0  // text clips have AI actions
   model.toggleActions()
@@ -355,6 +356,44 @@ func snapshotCloudImage(to dir: String) throws {
   try render(panel(model), "\(dir)/panel-cloud-dark.png", .darkAqua)
   model.download = (model.clips[0].id, 0.63, true)
   try render(panel(model), "\(dir)/panel-cloud-slow-light.png", .aqua)
+}
+
+/// T19: "↩ Paste to TextEdit · formatted" with ⌥↩, "Paste to Terminal · plain, 5 lines", the
+/// target icon, a held ⌘ filtering the bar, and the bar at the narrowest panel.
+@MainActor
+private func snapshotTrust(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  // T19: rich text from Notes (its icon in the row, "formatted" on ↩)
+  try store.upsert(
+    NewClip(
+      kind: .text, text: "Groceries: oat milk, lemons, basil", sourceApp: "com.apple.Notes",
+      contentHash: "notes", blobs: [("public.rtf", Data("{\\rtf1 Groceries}".utf8))]),
+    now: nowMs() - 7 * 600_000)
+  model.reset()
+  defer { model.trust.snapshotTarget = nil }
+  func settle() {
+    let end = Date() + 3
+    while model.appsLoading, Date() < end { RunLoop.main.run(until: Date() + 0.02) }
+  }
+  for c in model.clips { _ = model.appIcon(c.sourceApp) }
+  model.trust.snapshotTarget = "com.apple.TextEdit"
+  model.selection = model.clips.firstIndex { $0.sourceApp == "com.apple.Notes" } ?? 0
+  _ = model.appIcon(model.targetBundle)
+  settle()
+  try render(panel(model), "\(dir)/panel-target-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-target-dark.png", .darkAqua)
+  try render(
+    PanelView(model: model).frame(width: 560, height: 300), "\(dir)/panel-narrow-light.png", .aqua)
+  model.trust.heldModifier = .command
+  try render(panel(model), "\(dir)/panel-held-cmd-light.png", .aqua)
+  model.trust.heldModifier = .option
+  try render(panel(model), "\(dir)/panel-held-opt-dark.png", .darkAqua)
+  model.trust.heldModifier = nil
+  model.trust.snapshotTarget = "com.apple.Terminal"
+  model.selection = model.clips.firstIndex { $0.kind == .code } ?? 0
+  _ = model.appIcon(model.targetBundle)
+  settle()
+  try render(panel(model), "\(dir)/panel-terminal-dark.png", .darkAqua)
+  model.selection = 0
 }
 
 /// T15: hold ⌘V, tap V once: the armed row says what releasing ⌘ does.

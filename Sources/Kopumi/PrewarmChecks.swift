@@ -88,6 +88,8 @@ private func prewarmScenario(_ path: String) async throws {
 
   store.forbidMain = true  // any query on the main store now traps
   _ = controller.prepare()
+  // T19: the ↩ label at the first frame comes from the prewarmed row (rich text), no read
+  precondition(controller.model.pastePlans?.main.label == "formatted", "label from the prewarm")
   store.forbidMain = false
   precondition(controller.prewarmed == nil, "used once")
   precondition(controller.model.clips.map(\.id) == p.clips.map(\.id), "applied the prewarmed list")

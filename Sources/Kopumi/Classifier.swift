@@ -53,6 +53,50 @@ func pasteStyle(for bundle: String?, forcePlain: Bool) -> PasteStyle {
   return forcePlain || isCodeApp(bundle) ? .plain : .asCopied
 }
 
+/// T19: the one paste decision. `Paster.paste` writes `style`; the panel shows `label` (what lands).
+struct PastePlan: Equatable {
+  var style: PasteStyle
+  var label: String
+}
+
+let richTypes: Set<String> = ["public.rtf", "public.html"]
+
+func pastePlan(for clip: Clip, blobTypes: Set<String>, target: String?, forcePlain: Bool)
+  -> PastePlan
+{
+  let style = pasteStyle(for: target, forcePlain: forcePlain)
+  // Mirrors Paster.write's branches: pictures always go as pictures, secrets as their string.
+  if clip.kind == .image { return .init(style: style, label: "image") }
+  if style == .terminal {
+    let n = pasteText(clip.text ?? "", .terminal).split(
+      omittingEmptySubsequences: false, whereSeparator: \.isNewline
+    ).count
+    return .init(style: style, label: n == 1 ? "plain, 1 line" : "plain, \(n) lines")
+  }
+  if style == .plain { return .init(style: style, label: "plain text") }
+  if clip.sensitive { return .init(style: style, label: "") }
+  if clip.kind == .files, let paths = clip.text {
+    let n = paths.split(separator: "\n").count
+    return .init(style: style, label: n == 0 ? "" : n == 1 ? "file" : "\(n) files")
+  }
+  // TODO(T32): say "Markdown" here once rich→Markdown conversion produces it.
+  return .init(style: style, label: blobTypes.isDisjoint(with: richTypes) ? "" : "formatted")
+}
+
+/// ⌥↩'s plan, only when it changes what lands: an empty label means only the string is written,
+/// the same as plain.
+func plainAlternative(for clip: Clip, blobTypes: Set<String>, target: String?) -> PastePlan? {
+  let main = pastePlan(for: clip, blobTypes: blobTypes, target: target, forcePlain: false)
+  let plain = pastePlan(for: clip, blobTypes: blobTypes, target: target, forcePlain: true)
+  return main.label.isEmpty || main.label == plain.label ? nil : plain
+}
+
+/// "Paste to Slack · formatted"; just "Paste" when the target is unknown (no promise we can't keep).
+func pasteHint(app: String?, _ plan: PastePlan) -> String {
+  guard let app else { return "Paste" }
+  return "Paste to \(app)" + (plan.label.isEmpty ? "" : " · \(plan.label)")
+}
+
 func pasteText(_ text: String, _ style: PasteStyle) -> String {
   guard style == .terminal else { return text }
   var t = Substring(text)

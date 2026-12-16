@@ -1,0 +1,97 @@
+// T19 trust cues: where ↩ pastes and how, app names and icons looked up off the render path.
+import AppKit
+
+/// App names and icons by bundle id, and the held-modifier hint filter. The panel observes it.
+@MainActor
+final class TrustCues: ObservableObject {
+  /// ⌘ or ⌥ held alone for 500 ms: the hint bar shows only that modifier's chords.
+  @Published var heldModifier: NSEvent.ModifierFlags?
+  /// Bumped when a lookup lands, so rows and the header redraw.
+  @Published private(set) var loaded = 0
+  /// `--snapshot` only: a target that needn't be running (Terminal).
+  var snapshotTarget: String?
+  private var icons: [String: NSImage] = [:]  // ponytail: a few dozen apps, never evicted
+  private var names: [String: String] = [:]
+  private var lookups: Set<String> = []
+  private var missing: Set<String> = []
+
+  var loading: Bool { lookups.contains { names[$0] == nil && !missing.contains($0) } }
+
+  /// Panel closed: no held modifier; an app installed since may be found at the next open.
+  func reset() {
+    heldModifier = nil
+    lookups.subtract(missing)
+    missing = []
+  }
+
+  /// Cached display name; nil until the background lookup lands (or if the app isn't installed).
+  func name(_ bundle: String?) -> String? {
+    guard let bundle else { return nil }
+    lookUp(bundle)
+    return names[bundle]
+  }
+
+  func icon(_ bundle: String?) -> NSImage? {
+    guard let bundle else { return nil }
+    lookUp(bundle)
+    return icons[bundle]
+  }
+
+  /// LaunchServices can block: resolved in a detached task, published when it lands.
+  private func lookUp(_ bundle: String) {
+    guard !lookups.contains(bundle) else { return }
+    lookups.insert(bundle)
+    Task {
+      let found = await Task.detached(priority: .userInitiated) { () -> (String, NSImage)? in
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
+          return nil
+        }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icon.size = NSSize(width: 16, height: 16)
+        return (appDisplayName(url: url), icon)
+      }.value
+      if let (name, icon) = found {
+        names[bundle] = name
+        icons[bundle] = icon
+      } else {
+        missing.insert(bundle)
+      }
+      loaded += 1
+    }
+  }
+}
+
+extension PanelModel {
+  func appName(_ bundle: String?) -> String? { trust.name(bundle) }
+  func appIcon(_ bundle: String?) -> NSImage? { trust.icon(bundle) }
+  var appsLoading: Bool { trust.loading }
+
+  var targetBundle: String? { trust.snapshotTarget ?? target?.bundleIdentifier }
+
+  /// The app ↩ pastes into, by name (nil = unknown, so the hint promises nothing).
+  var targetName: String? {
+    guard target != nil || trust.snapshotTarget != nil else { return nil }
+    return appName(targetBundle) ?? target?.localizedName
+  }
+
+  /// Why the target icon is greyed out, or nil when the paste should arrive.
+  var targetProblem: String? {
+    guard let t = target else { return nil }
+    if t.isTerminated { return "\(targetName ?? "The app") quit — the paste has nowhere to go" }
+    if SecureInput.isOn() { return "Secure Input is on — paste may not arrive" }
+    return nil
+  }
+
+  /// ↩ and ⌥↩ for the selected clip, from the same `pastePlan` Paster uses.
+  var pastePlans: (main: PastePlan, plain: PastePlan?)? {
+    guard let c = selected else { return nil }
+    let bundle = targetBundle
+    return (
+      pastePlan(for: c, blobTypes: c.blobTypes, target: bundle, forcePlain: false),
+      plainAlternative(for: c, blobTypes: c.blobTypes, target: bundle)
+    )
+  }
+
+  /// A clip first stored on another device (names come with the device registry, T39).
+  func fromElsewhere(_ clip: Clip) -> Bool { clip.deviceId.map { $0 != store.deviceId } ?? false }
+}
