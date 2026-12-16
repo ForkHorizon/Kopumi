@@ -11,7 +11,9 @@ enum LinkCleaner {
     "mkt_tok", "igshid", "yclid", "ysclid", "twclid", "ttclid", "li_fat_id",
   ]
   /// Any of these (or `expires` with `key-pair-id`) marks a signed link: it's never touched.
-  static let signed: Set<String> = ["x-amz-signature", "x-amz-credential", "signature", "sig", "token"]
+  static let signed: Set<String> = [
+    "x-amz-signature", "x-amz-credential", "signature", "sig", "token",
+  ]
   /// Links in a text are looked for in its first 20k UTF-16 units only.
   static let scanLimit = 20_000
   /// The link finder, character for character the same as LinkCleaner.kt's (ICU on both): http(s)
@@ -61,7 +63,9 @@ enum LinkCleaner {
   /// Sentence punctuation after a link isn't part of it, nor an unbalanced `)` or `]`.
   static func trimEnd(_ s: NSString, _ r: NSRange) -> Int {
     func count(_ c: String, _ end: Int) -> Int {
-      s.substring(with: NSRange(location: r.location, length: end - r.location)).count { String($0) == c }
+      s.substring(with: NSRange(location: r.location, length: end - r.location)).count {
+        String($0) == c
+      }
     }
     var e = NSMaxRange(r)
     while e > r.location {
@@ -130,9 +134,10 @@ enum LinkCleaner {
     while host.hasSuffix(".") { host.removeLast() }
     if host.hasPrefix("[") {
       let ip = host.dropFirst().hasSuffix("]") ? host.dropFirst().dropLast() : host.dropFirst()
-      return ip == "::1" || ["fc", "fd", "fe8", "fe9", "fea", "feb", "::ffff:"].contains {
-        ip.hasPrefix($0)
-      }
+      return ip == "::1"
+        || ["fc", "fd", "fe8", "fe9", "fea", "feb", "::ffff:"].contains {
+          ip.hasPrefix($0)
+        }
     }
     if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local")
       || !host.contains(".")
@@ -218,7 +223,8 @@ enum LinkCleaner {
   private static func strip(_ p: Parts) -> (String, [String])? {
     let all = pairs(p)
     let keys = all.map(key)
-    if keys.contains(where: signed.contains) || (keys.contains("expires") && keys.contains("key-pair-id"))
+    if keys.contains(where: signed.contains)
+      || (keys.contains("expires") && keys.contains("key-pair-id"))
     {
       return nil
     }
@@ -226,7 +232,8 @@ enum LinkCleaner {
     var removed: [String] = []
     var path = String(p.path)
     if isBrand(p.host, "amazon"), let r = path.range(of: "/ref=") {
-      path.removeSubrange(r.lowerBound..<(path[r.upperBound...].firstIndex(of: "/") ?? path.endIndex))
+      path.removeSubrange(
+        r.lowerBound..<(path[r.upperBound...].firstIndex(of: "/") ?? path.endIndex))
       removed.append("ref")
     }
     var kept: [Substring] = []

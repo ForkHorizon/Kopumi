@@ -86,7 +86,7 @@ func snapshotPanel(to dir: String) throws {
 /// T21: a link with trackers selected: the caption, ↩ "links cleaned", ⌥↩ "Original".
 @MainActor
 private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) throws {
-  let link = "https://developer.apple.com/documentation/foundationmodels?utm_source=news&utm_medium=email"
+  let link = "https://developer.apple.com/documentation/swiftui?utm_source=news&utm_medium=email"
   try store.upsert(
     NewClip(kind: .url, text: link, sourceApp: "com.apple.Safari", contentHash: "t21"),
     now: nowMs())

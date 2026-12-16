@@ -17,7 +17,8 @@ func checkLinkCleaner() throws {
     precondition((text?.removed ?? 0) == v.removed, "removed \(v.in): \(text?.removed ?? 0)")
     // a lone link also goes through `clean` directly (what the url.clean action uses)
     let ns = v.in as NSString
-    let found = LinkCleaner.finder!.matches(in: v.in, range: NSRange(location: 0, length: ns.length))
+    let found = LinkCleaner.finder!.matches(
+      in: v.in, range: NSRange(location: 0, length: ns.length))
     guard found.count == 1, found[0].range.length == ns.length,
       LinkCleaner.trimEnd(ns, found[0].range) == ns.length
     else { continue }
@@ -34,10 +35,13 @@ func checkLinkCleaner() throws {
   // up to 3 redirect rounds: a 4th wrapper is left (its own params still cleaned)
   var url = "https://example.com/?utm_source=x"
   for _ in 0..<4 {
-    url = "https://slack-redir.net/link?url=" + url.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    url =
+      "https://slack-redir.net/link?url=" + url.addingPercentEncoding(
+        withAllowedCharacters: .alphanumerics)!
   }
   let r = LinkCleaner.clean(url)
-  precondition(r?.url.hasPrefix("https://slack-redir.net/link?url=") == true && r?.removed.count == 3)
+  precondition(
+    r?.url.hasPrefix("https://slack-redir.net/link?url=") == true && r?.removed.count == 3)
 
   // forPaste: never a secret, a picture or files; off with the pref
   func clip(_ text: String, kind: ClipKind = .url, sensitive: Bool = false) -> Clip {
@@ -128,7 +132,8 @@ private func checkLinkPastes() throws {
 
   // The HUD: the first 3 times only
   hud.set(0, forKey: "cleanedLinkHUDs")
-  precondition([takeHUD(hud), takeHUD(hud), takeHUD(hud), takeHUD(hud)] == [true, true, true, false])
+  precondition(
+    [takeHUD(hud), takeHUD(hud), takeHUD(hud), takeHUD(hud)] == [true, true, true, false])
 
   try checkLinkCapture(pb, dirty: dirty, clean: clean)
 }
@@ -137,7 +142,8 @@ private func checkLinkPastes() throws {
 @MainActor
 private func checkLinkCapture(_ pb: NSPasteboard, dirty: String, clean: String) throws {
   try withTempStore { store in
-    let w = Watcher(store: store, capturer: Capturer(store: try Store(path: ":memory:", deviceId: "c")))
+    let w = Watcher(
+      store: store, capturer: Capturer(store: try Store(path: ":memory:", deviceId: "c")))
     w.pasteboard = pb
     Paster.cleanPending.withLock { $0 = nil }
     let no = { false }
@@ -167,7 +173,8 @@ private func checkLinkCapture(_ pb: NSPasteboard, dirty: String, clean: String) 
     let model = PanelModel(store: store, embedder: Embedder())
     model.reset()
     model.selection = model.clips.firstIndex { $0.id == id } ?? 0
-    precondition(model.trackers(model.clips[model.selection]) == 2 && model.trust.trackers["\(id) false"] == 2)
+    precondition(
+      model.trackers(model.clips[model.selection]) == 2 && model.trust.trackers["\(id) false"] == 2)
     precondition(
       model.pastePlans?.main.label == "links cleaned"
         && model.pastePlans?.plain?.label == "original", "panel hints: \(model.pastePlans!)")
@@ -200,7 +207,9 @@ func checkLinkCaptureFlow() async throws {
     let dirty = "https://youtu.be/x?si=1"
     await copy(dirty)
     precondition(
-      Paster.cleanPending.withLock { $0?.changeCount == pb.changeCount && $0?.text == "https://youtu.be/x" },
+      Paster.cleanPending.withLock {
+        $0?.changeCount == pb.changeCount && $0?.text == "https://youtu.be/x"
+      },
       "a stored copy publishes its cleaned link")
     pb.clearContents()
     pb.setString("other", forType: .string)
