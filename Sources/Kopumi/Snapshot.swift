@@ -293,6 +293,12 @@ func snapshotLivePanel(to dir: String) throws {
   model.toggleActions()
   model.hovered = model.actions.dropFirst(2).first?.id  // mouse over the third action
   try capture(window, "\(dir)/live-5-hover-actions.png")
+  // T22: a message with a link, a phone and an email: three chips over the selected preview
+  try copy(
+    "Notes from the call with Dana:\nMeeting link: https://zoom.us/j/8812345?utm_source=slack"
+      + " — call +1 415 555 0100 or mail bob@example.com if the link fails.", 4)
+  model.reset()
+  try capture(window, "\(dir)/live-6-chips.png")
 }
 
 /// The panel at its default size: the layout fills whatever frame the window gives it.

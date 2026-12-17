@@ -135,10 +135,13 @@ func classify(_ raw: String, sourceApp: String? = nil) -> Classification {
   return .init(kind: .text)
 }
 
+/// Created once (slow to make); immutable, so safe from any thread.
+private let wholeDetector = try? NSDataDetector(
+  types: NSTextCheckingResult.CheckingType([.link, .phoneNumber, .address, .date]).rawValue)
+
 /// URL / email / phone / address / date — only when the match covers the whole clip.
 private func wholeDataMatch(_ s: String) -> Classification? {
-  let types: NSTextCheckingResult.CheckingType = [.link, .phoneNumber, .address, .date]
-  guard let d = try? NSDataDetector(types: types.rawValue) else { return nil }
+  guard let d = wholeDetector else { return nil }
   let full = NSRange(s.startIndex..., in: s)
   guard let m = d.firstMatch(in: s, range: full), m.range == full else { return nil }
   switch m.resultType {

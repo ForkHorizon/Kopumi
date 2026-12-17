@@ -21,6 +21,9 @@ final class TrustCues: ObservableObject {
   var riskCache: (key: String, value: TerminalRisk?)?
   /// T21: trackers a paste of each clip removes, by "id sensitive" (the selected clip only).
   var trackers: [String: Int] = [:]
+  /// T22: the selected clip's sub-item chips (SubItems.swift), one entry by id, secret flag and
+  /// link-cleaning pref (⌘U "Not a secret" keeps the id).
+  var chips: (key: String, items: [SubItem])?
 
   var loading: Bool { lookups.contains { names[$0] == nil && !missing.contains($0) } }
 

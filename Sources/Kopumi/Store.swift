@@ -404,8 +404,9 @@ final class Store: @unchecked Sendable {
         words.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"*" }.joined(
           separator: " "))
     }
+    let linkInside = q.kind == .url && words.isEmpty  // T22: type:url alone (SubItems.swift)
     if let k = q.kind {
-      conds.append("clips.kind=?")
+      conds.append(linkInside ? Self.kindOrLink : "clips.kind=?")
       args.append(k.rawValue)
     }
     if let a = q.app {
@@ -420,7 +421,7 @@ final class Store: @unchecked Sendable {
     try run(
       """
       SELECT \(Self.cols) FROM \(from) WHERE \(conds.joined(separator: " AND "))
-      ORDER BY clips.pinned DESC, clips.lastUsedAt DESC LIMIT ?
+      ORDER BY clips.pinned DESC, \(linkInside ? Self.linksFirst : "")clips.lastUsedAt DESC LIMIT ?
       """, args + [limit]
     ) { out.append(self.clip($0)) }
     return out
