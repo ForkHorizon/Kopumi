@@ -12,6 +12,7 @@ func runChecks() throws {
   try checkPastePlan()
   try checkTerminalSafety()
   try checkLinkCleaner()
+  try checkSubItems()
   checkSearchSyntax()
   checkCapture()
   try checkCaptureParity()

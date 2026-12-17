@@ -157,9 +157,14 @@ struct PanelView: View {
     // T20: on a badged clip ⌥↩ pastes it commented out
     let plain =
       model.risk != nil ? PastePlan(style: .terminal, label: "paste as comment") : plans?.plain
-    if !model.armed, let held = heldHints(model.trust.heldModifier, plain: plain) { return held }
+    if !model.armed,
+      let held = heldHints(model.trust.heldModifier, plain: plain, chips: !model.chips.isEmpty)
+    {
+      return held
+    }
     return [("↩", plans.map { pasteHint(app: model.targetName, $0.main) } ?? "Paste")]
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
+      + (model.chips.isEmpty ? [] : [("⌥1–3", "Paste part")])
       + [
         (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
         ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("esc", "Close"),
@@ -323,14 +328,18 @@ func remoteBadge(_ clip: Clip, now: Int64) -> String? {
 }
 
 /// T19: while ⌘ or ⌥ is held alone, only its chords (nil: the full bar, also when ⌥ has none).
-func heldHints(_ held: NSEvent.ModifierFlags?, plain: PastePlan?) -> [(String, String)]? {
+func heldHints(_ held: NSEvent.ModifierFlags?, plain: PastePlan?, chips: Bool = false) -> [(
+  String, String
+)]? {
   if held == .command {
     return [
       ("⌘1–9", "Quick"), ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌘,", "Settings"),
     ]
   }
-  if held == .option, let plain { return [("⌥↩", plain.label.capitalizedFirst)] }
-  return nil
+  guard held == .option else { return nil }
+  let parts = chips ? [("⌥1–3", "Paste part")] : []
+  if let plain { return [("⌥↩", plain.label.capitalizedFirst)] + parts }
+  return parts.isEmpty ? nil : parts
 }
 
 /// A colour clip's swatch colour (hex only, like the preview's).
@@ -549,6 +558,9 @@ private struct Preview: View {
       riskPreview(clip.text ?? "", risk)
     } else {
       VStack(alignment: .leading, spacing: 12) {
+        if case let chips = model.chips, !chips.isEmpty {  // T22
+          ChipRow(chips: chips) { model.pasteSub($0) }
+        }
         if case let n = model.trackers(clip), n > 0 {  // T21
           Label("\(trackersLabel(n)) · ⌥↩ original", systemImage: "link")
             .font(.system(size: 11)).foregroundStyle(Theme.muted)
