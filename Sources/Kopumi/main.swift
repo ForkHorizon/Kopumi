@@ -10,6 +10,7 @@ if CommandLine.arguments.contains("--check") {
   Task {
     do {
       try runChecks()
+      try checkOTP()  // T23
       try await checkDoubleCopyMerge()
       try checkUndo()
       try await checkClearCommitOnQuit()
@@ -280,6 +281,7 @@ final class MenuController: NSObject, NSMenuDelegate {
       return
     }
     try? store.touch(id: id)
+    if clip.kind == .otp { try? store.expireSoon(id: id) }  // T23: a pasted code goes within 60 s
     Paster.paste(clip, blobs: blobs)
   }
 
@@ -398,6 +400,7 @@ NotificationCenter.default.addObserver(
 ) { _ in MainActor.assumeIsolated { if access.sheetPending { showAccessHelp() } } }
 watcher.onPending = { panelController.model.pendingChanged($0) }
 Paster.onCleanWrite = { watcher.lastCount = $0 }  // T21: the tap's cleaned link
+Paster.onCodePaste = { try? store.expireSoon(id: $0) }  // T23: the tap's code from a message
 let sync = Sync(store: store, account: SyncKeychain.load())
 Sync.shared = sync
 sync.onChange = refreshStatusIcon

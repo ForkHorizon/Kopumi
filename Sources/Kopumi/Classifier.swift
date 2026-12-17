@@ -3,6 +3,7 @@ import Foundation
 
 enum ClipKind: String, CaseIterable {
   case text, url, email, phone, address, date, color, json, code, table, image, files
+  case otp  // T23: a one-time code (Otp.swift); never synced, so older devices never see it
 
   var symbol: String {
     switch self {
@@ -18,6 +19,7 @@ enum ClipKind: String, CaseIterable {
     case .table: "tablecells"
     case .image: "photo"
     case .files: "doc"
+    case .otp: "number"
     }
   }
 }

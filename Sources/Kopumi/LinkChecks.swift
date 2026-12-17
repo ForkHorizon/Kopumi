@@ -114,10 +114,12 @@ private func checkLinkPastes() throws {
   Paster.onCleanWrite = { wrote = $0 }
   pb.clearContents()
   pb.setString(dirty, forType: .string)
-  Paster.cleanPending.withLock { $0 = (pb.changeCount - 1, clean, 2) }
+  Paster.cleanPending.withLock {
+    $0 = .init(changeCount: pb.changeCount - 1, text: clean, removed: 2)
+  }
   Paster.writeCleanPending(to: pb)
   precondition(pb.string(forType: .string) == dirty && wrote == nil, "stale: native paste")
-  Paster.cleanPending.withLock { $0 = (pb.changeCount, clean, 2) }
+  Paster.cleanPending.withLock { $0 = .init(changeCount: pb.changeCount, text: clean, removed: 2) }
   Paster.writeCleanPending(to: pb)
   precondition(pb.string(forType: .string) == clean && wrote == pb.changeCount, "tap write")
   precondition(Paster.lastWrite == pb.changeCount && Paster.cleanPending.withLock { $0 == nil })
@@ -125,7 +127,7 @@ private func checkLinkPastes() throws {
   UserDefaults.standard.set(false, forKey: Prefs.cleanLinksKey)
   pb.clearContents()
   pb.setString(dirty, forType: .string)
-  Paster.cleanPending.withLock { $0 = (pb.changeCount, clean, 2) }
+  Paster.cleanPending.withLock { $0 = .init(changeCount: pb.changeCount, text: clean, removed: 2) }
   Paster.writeCleanPending(to: pb)
   precondition(pb.string(forType: .string) == dirty && Paster.cleanPending.withLock { $0 == nil })
   UserDefaults.standard.set(true, forKey: Prefs.cleanLinksKey)

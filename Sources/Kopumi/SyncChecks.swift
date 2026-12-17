@@ -47,6 +47,9 @@ private struct ClassifyVector: Decodable {
   }
   let kinds: [Kind]
   let sensitive, notSensitive: [Item]
+  /// T23: `code` null = not a one-time code.
+  struct Otp: Decodable { let text: String, sourceApp, code: String? }
+  let otp: [Otp]
 }
 
 private func hex(_ s: String) -> Data {
@@ -187,6 +190,10 @@ private func checkSyncVectors() throws {
   for s in c.notSensitive {
     precondition(
       secretKind(s.text, sourceApp: s.sourceApp) == nil, "not-sensitive vector \(s.text)")
+  }
+  for o in c.otp {
+    let got = otpCode(o.text, sourceApp: o.sourceApp)
+    precondition(got == o.code, "otp vector \(o.text.prefix(60)): \(got ?? "nil")")
   }
 
   let v = try vector("crypto.json", CryptoVector.self)
@@ -455,6 +462,7 @@ func checkSyncRelay(_ relay: URL) async throws {
     "B got the picture: \(b.state)")
 
   try await checkTextBeforePictures(a, b)
+  try await checkCodeNeverSyncs(a, b)  // T23
 
   try await checkRelayHousekeeping(a, b, account)
 

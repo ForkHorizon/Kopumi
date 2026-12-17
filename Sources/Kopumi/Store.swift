@@ -5,55 +5,6 @@ import UniformTypeIdentifiers
 
 typealias Blob = (uti: String, data: Data)
 
-struct Clip {
-  let id: String
-  let kind: ClipKind
-  let text: String?
-  let title: String?
-  let sourceApp: String?
-  let sensitive: Bool
-  let lastUsedAt: Int64
-  var pinned = false
-  /// Last copied or pasted on another device (`lastUsedBy`, T10), for the panel's badge (T11).
-  var lastUsedElsewhere = false
-  /// A picture stored lossy to fit (`meta.lossy`, T13): "compressed" in the preview header.
-  var lossy = false
-  /// An image from another device whose picture isn't here yet (T14), with the sealed thumbnail
-  /// (`meta.thumb`, base64; nil when the sender gave none) and its size (`meta.bytes`).
-  var cloud = false
-  var thumb: String?
-  var bytes: Int?
-  /// T19: the device that first stored it (a glyph if not this Mac), its blob UTIs (paste label).
-  var deviceId: String?
-  var blobTypes: Set<String> = []
-
-  /// One-line title for menus and lists.
-  var label: String {
-    // Never the value, pinned or not.
-    if sensitive { return maskedLabel(text, sourceApp: sourceApp) }
-    if pinned {
-      return "📌 "
-        + Clip(
-          id: id, kind: kind, text: text, title: title, sourceApp: sourceApp, sensitive: false,
-          lastUsedAt: lastUsedAt
-        ).label
-    }
-    if let title, !title.isEmpty { return title }
-    let line: String
-    switch kind {
-    case .image: line = "Image"
-    case .files:
-      line = (text ?? "").split(separator: "\n").map { ($0 as NSString).lastPathComponent }.joined(
-        separator: ", ")
-    default:
-      line =
-        (text ?? "").split(whereSeparator: \.isNewline).first
-        .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-    }
-    return line.count > 60 ? line.prefix(60) + "…" : line
-  }
-}
-
 struct NewClip {
   var kind: ClipKind
   var text: String?
@@ -332,6 +283,10 @@ final class Store: @unchecked Sendable {
           lastUsedAt=max(excluded.updatedAt, clips.lastUsedAt + 1),
           updatedAt=max(excluded.updatedAt, clips.updatedAt + 1),
           lastUsedBy=excluded.lastUsedBy, sourceApp=excluded.sourceApp,
+          -- T23: plain text stored before codes counted becomes a code when copied as one (a pinned
+          -- twin stays plain, see notSecretApplied; a secret stays masked)
+          kind=CASE WHEN excluded.kind='otp' AND clips.sensitive=0 THEN 'otp' ELSE clips.kind END,
+          meta=CASE WHEN excluded.kind='otp' AND clips.sensitive=0 THEN NULL ELSE clips.meta END,
           -- once a secret, always a secret (pendingSync skips it), and a secret keeps a TTL
           sensitive=MAX(clips.sensitive, excluded.sensitive),
           expiresAt=CASE WHEN excluded.sensitive=1 THEN excluded.expiresAt
@@ -343,7 +298,8 @@ final class Store: @unchecked Sendable {
         """,
         [
           id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
-          c.sensitive, c.sensitive ? now + Self.sensitiveTTL : nil, c.derivedFrom,
+          c.sensitive, c.sensitive ? now + (c.kind == .otp ? Self.otpTTL : Self.sensitiveTTL) : nil,
+          c.derivedFrom,
           c.sensitive ? c.title : nil, deviceId, c.pixelKey,
         ]
       ) { id = self.text($0, 0)! }
@@ -527,6 +483,8 @@ final class Store: @unchecked Sendable {
     + "'b', CASE WHEN json_valid(clips.meta) THEN CAST(json_extract(clips.meta, '$.bytes') AS TEXT) END) END"
     // T19: 11, 12 last (indexes above unchanged); types ride with the row: no main-thread read
     + ", clips.deviceId, (SELECT group_concat(uti, ' ') FROM blobs WHERE blobs.clipId=clips.id)"
+    // T23: 13, 14
+    + ", clips.expiresAt, coalesce(instr(clips.meta, '\"pasted\":\"1\"'), 0) > 0"
 
   func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
@@ -538,7 +496,9 @@ final class Store: @unchecked Sendable {
       lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false,
       lossy: sqlite3_column_int(st, 9) != 0, cloud: sqlite3_column_type(st, 10) != SQLITE_NULL,
       thumb: cloud?.t, bytes: cloud?.b.flatMap { Int($0) }, deviceId: text(st, 11),
-      blobTypes: Set((text(st, 12) ?? "").split(separator: " ").map(String.init)))
+      blobTypes: Set((text(st, 12) ?? "").split(separator: " ").map(String.init)),
+      expiresAt: sqlite3_column_type(st, 13) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 13),
+      pasted: sqlite3_column_int(st, 14) != 0)
   }
 
   /// Rows the last statement changed.

@@ -4,15 +4,16 @@ import AppKit
 import SwiftUI
 
 struct SubItem: Equatable {
-  /// In chip order. T23 adds `.code` (S15's one-time codes) after `.phone`.
+  /// In chip order. `.code`: S15's one-time code in a recent message (T23), blurred until hovered.
   enum Kind: CaseIterable {
-    case link, email, phone
+    case link, email, phone, code
 
     var symbol: String {
       switch self {
       case .link: "link"
       case .email: "envelope"
       case .phone: "phone"
+      case .code: ClipKind.otp.symbol
       }
     }
   }
@@ -82,11 +83,19 @@ private func isPhone(_ s: String) -> Bool {
 
 /// Chips only for a clip shown as text: never a secret, a picture or files, nor a part that is a
 /// secret on its own (a clip marked "Not a secret" may still hold `user:pass@` in a link).
-func subItems(of clip: Clip, clean: Bool = Prefs.cleanLinksOnPaste) -> [SubItem] {
+/// T23: plus the one-time code in a message used in the last 10 minutes (never the whole clip).
+func subItems(
+  of clip: Clip, clean: Bool = Prefs.cleanLinksOnPaste, now: Int64 = nowMs()
+) -> [SubItem] {
   guard !clip.sensitive, clip.kind != .image, clip.kind != .files, let t = clip.text else {
     return []
   }
-  return subItems(t, clean: clean, sourceApp: clip.sourceApp)
+  let items = subItems(t, clean: clean, sourceApp: clip.sourceApp)
+  guard now - clip.lastUsedAt < 10 * 60_000, items.count < 3,
+    let code = otpCode(t, sourceApp: nil, maxLength: LinkCleaner.scanLimit),
+    code != t.trimmingCharacters(in: .whitespacesAndNewlines)
+  else { return items }
+  return items + [SubItem(kind: .code, value: code)]
 }
 
 /// ⌥1–3 → chip 0–2, ⇧⌥1–3 → copy it; by the top-row key, so on any layout. Nil for any other
@@ -111,11 +120,13 @@ extension PanelModel {
   }
 
   /// Chip `n` as a transient plain-text clip under its source's id: never stored.
+  /// A code chip is pasted as a secret (Concealed + Transient, T23).
   func subClip(_ n: Int) -> Clip? {
     guard let c = selected, chips.indices.contains(n) else { return nil }
+    let code = chips[n].kind == .code
     return Clip(
-      id: c.id, kind: .text, text: chips[n].value, title: nil, sourceApp: c.sourceApp,
-      sensitive: false, lastUsedAt: c.lastUsedAt)
+      id: c.id, kind: code ? .otp : .text, text: chips[n].value, title: nil, sourceApp: c.sourceApp,
+      sensitive: code, lastUsedAt: c.lastUsedAt)
   }
 
   /// ⌥1–3: pastes chip `n` alone, as plain text. Nothing new is stored: the source clip moves to the
@@ -142,7 +153,8 @@ extension PanelModel {
 
   /// Stores chip `n` as a new clip and puts it on the pasteboard (as Kopumi's own write). Its id.
   func keepSub(_ n: Int) -> String? {
-    guard let v = subClip(n)?.text else { return nil }  // never a secret (subItems(of:))
+    // never a secret (subItems(of:)), and a code chip is never stored (T23)
+    guard let part = subClip(n), !part.sensitive, let v = part.text else { return nil }
     let c = classify(v)
     let new = NewClip(
       kind: c.kind, text: v, sourceApp: selected?.sourceApp, meta: c.meta,
@@ -172,6 +184,8 @@ extension Store {
 struct ChipRow: View {
   let chips: [SubItem]
   let paste: (Int) -> Void
+  /// T23: the code chip shows its digits only while hovered.
+  @State private var revealed = false
 
   var body: some View {
     let links = chips.indices.filter { chips[$0].kind == .link }
@@ -198,6 +212,7 @@ struct ChipRow: View {
         Image(systemName: chip.kind.symbol).foregroundStyle(Theme.muted)
         // the scheme is pasted, not shown: the room goes to the link itself
         Text(chip.value.replacing(/^https?:\/\//, with: "")).lineLimit(1).truncationMode(.middle)
+          .blur(radius: chip.kind == .code && !revealed ? 4 : 0)
         Text("⌥\(i + 1)").fontWeight(.medium).foregroundStyle(Theme.muted).fixedSize()
       }
       .font(.system(size: 11))
@@ -206,6 +221,7 @@ struct ChipRow: View {
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
+    .onHover { if chip.kind == .code { revealed = $0 } }
     .help("Paste just this (⌥\(i + 1)) · ⇧⌥\(i + 1) copies it")
     .accessibilityLabel("Paste \(chip.value)")
   }

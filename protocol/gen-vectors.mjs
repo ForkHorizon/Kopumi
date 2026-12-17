@@ -126,6 +126,43 @@ save("classify.json", {
     "ANDROID_HOME=/Users/x/Library/Android/sdk", "MAIN_CLASS=com.daliys.kopumi.MainActivity",
     "GIT_COMMIT=3f786850e387550fdab836ed7e6dc881de23001b", "author: " + tok(24),
     { text: tok(24), sourceApp: "com.apple.Safari" }],
+  // T23 (S15): one-time codes. otpCode(text, sourceApp) → the code as typed, or null (normal text).
+  // Strong: the whole clip is a code (6–8 digits, or a known code app). Message: ≤ 300 UTF-16 units,
+  // the token closest to a keyword (within 40). A bare 19xx/20xx is a year, never a code.
+  otp: [
+    ["482913", "482913"], ["  48291209 \n", "48291209"], ["482-913", "482-913"], ["482 913", "482 913"],
+    ["48291", "48291", "com.apple.MobileSMS"], ["4829", "4829", "com.google.android.apps.messaging"],
+    ["G-482913", "G-482913"],
+    ["Your Telegram code: 48291. Don't share it.", "48291"],
+    ["G-482913 is your Google verification code.", "G-482913"],
+    ["482913 is your verification code", "482913"],
+    ["Ваш код подтверждения: 4829", "4829"],
+    ["Код: 123-456. Никому не сообщайте", "123-456"],
+    ["Ihr Bestätigungscode lautet 739201", "739201"],
+    ["Tu código es 5521", "5521"],
+    ["Your one-time passcode is 902 114. It expires in 10 minutes.", "902 114"],
+    ["Amazon order 12345678: your verification code is 482913", "482913"],
+    ["Your PIN: 7731", "7731"],
+    ["<#> Your app code is 559102\nFA+9qCX9VSu", "559102"],
+    ["Twój kod: 48291", "48291"],
+    ["OTP 99120 valid 5 min", "99120"],
+    ["Use 482913 to verify your account", "482913"],
+    ["Your code for the 2024 tax form is 482913", "482913"],
+    // same answer on ICU (Mac) and java.util.regex (Android): case, Turkish İ, odd whitespace
+    ["YOUR CODE IS 4829", "4829"], ["КОД: 4829", "4829"], ["PİN: 4821", "4821"],
+    ["482913\u0085", "482913"], ["zip\u000Bcode 48291", "48291"],
+    // never a code
+    ["2024", null], ["2024", null, "com.apple.MobileSMS"], ["$1234", null], ["90210", null, "com.apple.Safari"],
+    ["48291", null], ["G-48291", null], ["123456789", null], ["line 1234", null], ["v1.2.3", null],
+    ["#123456", null], ["1234 5678 9012 3456", null], ["code 4111 1111 1111 1111", null],
+    ["+1 415 555 0100", null], ["+1 415 555 0100 is the number to call about your code", null],
+    ["Call 415 555 0100 for your code", null], ["ID 12345678", null], ["Your zip code is 90210", null],
+    ["Use promo code 5521 at checkout", null], ["let code = 123456", null],
+    ["Your verification code is 1234.56", null], ["Pay 1234€ with code", null],
+    ["Version 2.0.1234 code", null], ["Meeting code at 12:30", null],
+    ["Your code is 4829. " + "x".repeat(300), null],
+    ["482913\u001F", null],
+  ].map(([text, code, sourceApp]) => (sourceApp ? { text, sourceApp, code } : { text, code })),
 });
 
 // QA #2: a record too big for the relay stays local; a batch stays under the body limit.

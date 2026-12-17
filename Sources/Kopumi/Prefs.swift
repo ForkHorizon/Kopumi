@@ -5,6 +5,7 @@ enum Prefs {
   static let maxItemsKey = "maxItems"
   static let holdDelayKey = "holdDelayMs"
   static let secretMinutesKey = "secretMinutes"
+  static let otpMinutesKey = "otpMinutes"  // T23: one-time codes delete after 3, 5 or 10 min
   static let ignoredAppsKey = "ignoredApps"  // bundle ids, one per line
   static let passthroughAppsKey = "passthroughApps"  // bundle ids, one per line
   static let pausedUntilKey = "pausedUntil"  // seconds since 1970; 0 = capturing
@@ -39,6 +40,7 @@ enum Prefs {
   }
   static var nativeMode: Bool { UserDefaults.standard.bool(forKey: nativeModeKey) }
   static var secretTTL: Int64 { Int64(int(secretMinutesKey, 10)) * 60_000 }
+  static var otpTTL: Int64 { Int64(int(otpMinutesKey, 5)) * 60_000 }
   /// "When a clip arrives from another device": Replace clipboard (true) or Only show in Kopumi.
   static var remoteReplaces: Bool {
     UserDefaults.standard.object(forKey: remoteReplacesKey) as? Bool ?? true
