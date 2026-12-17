@@ -138,6 +138,7 @@ struct SettingsView: View {
   @AppStorage(Prefs.appearanceKey) private var appearance = "system"
   @AppStorage(Prefs.holdDelayKey) private var holdDelay = 300
   @AppStorage(Prefs.secretMinutesKey) private var secretMinutes = 10
+  @AppStorage(Prefs.otpMinutesKey) private var otpMinutes = 5
   @AppStorage(Prefs.hideFromShareKey) private var hideFromShare = true
   @AppStorage(Prefs.terminalCleanKey) private var terminalClean = true
   @AppStorage(Prefs.terminalRiskBadgeKey) private var terminalRiskBadge = true
@@ -189,6 +190,9 @@ struct SettingsView: View {
       Section("Privacy") {
         Picker("Delete secrets after", selection: $secretMinutes) {
           ForEach([1, 5, 10, 30, 60], id: \.self) { Text("\($0) min") }
+        }
+        Picker("Delete one-time codes after", selection: $otpMinutes) {
+          ForEach([3, 5, 10], id: \.self) { Text("\($0) min") }
         }
         ForEach(apps, id: \.self) { id in
           LabeledContent(appDisplayName(id) ?? id) {

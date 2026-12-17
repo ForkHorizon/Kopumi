@@ -299,6 +299,28 @@ func snapshotLivePanel(to dir: String) throws {
       + " — call +1 415 555 0100 or mail bob@example.com if the link fails.", 4)
   model.reset()
   try capture(window, "\(dir)/live-6-chips.png")
+  try snapshotCode(store, model, window, dir)
+}
+
+/// T23: a code from a message sits above a newer copy, unmasked, with its ring and the one-time
+/// hint; pasted, it fades. (This binary's own defaults domain, never the installed app's.)
+@MainActor
+private func snapshotCode(_ store: Store, _ model: PanelModel, _ window: NSWindow, _ dir: String)
+  throws
+{
+  UserDefaults.standard.removeObject(forKey: CodeHint.key)
+  CodeHint.showing = nil
+  let sms = PasteSnapshot(
+    changeCount: 0, sourceApp: "com.apple.MobileSMS",
+    payload: .text("Your Telegram code: 482913. Don't share it.", rich: []))
+  let id = try store.upsert(Watcher.build(sms)!)
+  try store.upsert(NewClip(kind: .text, text: "copied after the code", contentHash: "after"))
+  model.reset()
+  try capture(window, "\(dir)/live-7-code.png")
+  try store.expireSoon(id: id)
+  model.reset()
+  model.move(1)
+  try capture(window, "\(dir)/live-8-code-pasted.png")
 }
 
 /// The panel at its default size: the layout fills whatever frame the window gives it.

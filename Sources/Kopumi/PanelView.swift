@@ -165,6 +165,7 @@ struct PanelView: View {
     return [("↩", plans.map { pasteHint(app: model.targetName, $0.main) } ?? "Paste")]
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
       + (model.chips.isEmpty ? [] : [("⌥1–3", "Paste part")])
+      + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
       + [
         (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
         ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("esc", "Close"),
@@ -398,6 +399,8 @@ private struct Row: View {
         .help("Not downloaded yet: ↩ downloads and pastes it")
       } else if let appIcon {
         Image(nsImage: appIcon).resizable().frame(width: 16, height: 16)
+      } else if clip.kind == .otp {
+        CodeRing(clip: clip)  // T23: the only row that ticks
       } else {
         Image(systemName: clip.sensitive ? "lock" : clip.kind.symbol)
           .fontWeight(.light).frame(width: 16)
@@ -442,6 +445,7 @@ private struct Row: View {
     .font(.system(size: 13))
     .foregroundStyle(inverted ? Theme.surface : Theme.ink)
     .padding(.horizontal, 10).padding(.vertical, 7)
+    .opacity(clip.pasted ? 0.5 : 1)  // T23: a pasted code, gone within 60 s
     .background(rowFill(inverted: inverted, hovered: hovered), in: .rect(cornerRadius: 2))
     .overlay {
       if selected && outlined { RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.ink) }
@@ -512,7 +516,7 @@ private struct Preview: View {
     let when = Date(timeIntervalSince1970: Double(clip.lastUsedAt) / 1000)
       .formatted(.relative(presentation: .named))
     let kind =
-      [.url, .json].contains(clip.kind)
+      [.url, .json, .otp].contains(clip.kind)
       ? clip.kind.rawValue.uppercased() : clip.kind.rawValue.capitalized
     // A picture that only fit as lossy HEIC says so (T13).
     let lossy = clip.lossy ? "compressed" : nil
@@ -531,7 +535,9 @@ private struct Preview: View {
   }
 
   @ViewBuilder private var content: some View {
-    if clip.sensitive && !model.peek {
+    if clip.kind == .otp {
+      CodePreview(clip: clip)
+    } else if clip.sensitive && !model.peek {
       Text(
         "\((clip.title ?? "secret").capitalizedFirst), hidden. Hold ⌥ to peek. ⌘U if it isn't a secret. "
           + "It stays on this Mac and deletes itself."

@@ -5,12 +5,24 @@ extension Store {
   static func notSecretKey(_ contentHash: String) -> String { "notSecret:" + contentHash }
 
   /// ⌘U "Not a secret" holds for this content: a new copy isn't flagged (its rich text stays dropped).
+  /// T23: so does a pinned clip with the same text as a new code (a pin is never deleted by a TTL).
   func notSecretApplied(_ c: NewClip) -> NewClip {
-    guard c.sensitive, (try? kv(Self.notSecretKey(c.contentHash))) != nil else { return c }
+    guard c.sensitive,
+      (try? kv(Self.notSecretKey(c.contentHash))) != nil || (c.kind == .otp && pinnedTwin(c))
+    else { return c }
     var c = c
     c.sensitive = false
     c.title = nil
+    if c.kind == .otp { c.kind = .text }  // a code kept with ⌘K (T23) stays a normal clip
     return c
+  }
+
+  private func pinnedTwin(_ c: NewClip) -> Bool {
+    var found = false
+    try? run(
+      "SELECT 1 FROM clips WHERE contentHash=? AND pinned=1 AND deleted=0", [c.contentHash]
+    ) { _ in found = true }
+    return found
   }
 
   /// ⌘U, one transaction; returns the clip's id afterwards (nil: nothing to change). "Not a secret":
@@ -53,7 +65,7 @@ extension Store {
         try stamped(
           """
           UPDATE clips SET sensitive=0, expiresAt=NULL, title=NULL, titleAt=0, titleSrc=NULL,
-            enrichedAt=NULL, updatedAt=max(?1, updatedAt + 1), dirty=1 WHERE id=?2
+            kind=CASE WHEN kind='otp' THEN 'text' ELSE kind END, enrichedAt=NULL, updatedAt=max(?1, updatedAt + 1), dirty=1 WHERE id=?2
           """, [id], now: now)
         try run(
           "INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(row.hash), "1"])

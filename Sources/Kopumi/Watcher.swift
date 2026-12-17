@@ -313,6 +313,7 @@ final class Watcher {
     guard let (id, clip) = saved else { return false }
     // the stored row decides: a re-copy of a clip marked secret (⌘U) is a secret
     publishCleanLink(snap.changeCount, clip) { (try? self.store.clip(id: id))?.sensitive ?? true }
+    publishCode(snap.changeCount, id: id, clip)
     captures =
       (captures + [
         Captured(
@@ -332,7 +333,20 @@ final class Watcher {
       pasteboard.changeCount == changeCount, let t = clip.text, let c = LinkCleaner.cleanText(t),
       !storedSecret()
     else { return }
-    Paster.cleanPending.withLock { $0 = (changeCount, c.text, c.removed) }
+    Paster.cleanPending.withLock {
+      $0 = .init(changeCount: changeCount, text: c.text, removed: c.removed)
+    }
+  }
+
+  /// T23: a copied code (alone or in a message): the next quick ⌘V pastes the code alone, as a
+  /// secret, and the code then goes within 60 s.
+  func publishCode(_ changeCount: Int, id: String, _ clip: NewClip) {
+    guard clip.kind == .otp, let code = clip.text, pasteboard.changeCount == changeCount else {
+      return
+    }
+    Paster.cleanPending.withLock {
+      $0 = .init(changeCount: changeCount, text: code, removed: 0, code: id)
+    }
   }
 
   /// A plain Cmd+C/Cmd+X in `app` at `pressAt` (system uptime): store the copy as soon as it lands
@@ -460,9 +474,16 @@ final class Watcher {
   /// No pasteboard, no main actor: runs on the Capturer. Nil also for Kopumi's own write coming back
   /// (its hash in the echo ring, T11): no upsert, no restamp, no push.
   nonisolated static func build(_ s: PasteSnapshot) -> NewClip? {
-    guard var clip = buildClip(s), !s.echoes.contains(clip.contentHash) else { return nil }
+    guard var clip = buildClip(s), !s.echoes.contains(echoHash(clip, s)) else { return nil }
     if let via = s.via { clip.meta["via"] = via }
     return clip
+  }
+
+  /// T23: a code from a message is our echo only if the message itself is (a pasted code isn't
+  /// the SMS it came from, copied again).
+  nonisolated private static func echoHash(_ clip: NewClip, _ s: PasteSnapshot) -> String {
+    guard clip.kind == .otp, case .text(let raw, _) = s.payload else { return clip.contentHash }
+    return hash("text", Data(raw.utf8))
   }
 
   nonisolated private static func buildClip(_ s: PasteSnapshot) -> NewClip? {
@@ -514,6 +535,13 @@ final class Watcher {
         kind: .files, text: paths, sourceApp: sourceApp, meta: meta,
         contentHash: hash("files", Data((paths + stamp).utf8)), blobs: blobs)
     case .text(let text, let rich):
+      // T23: before the secret and type checks (`123-456` isn't a phone number). The code alone is
+      // stored, never the message around it; no rich text, no title (nothing of it is indexed).
+      if let code = otpCode(text, sourceApp: sourceApp) {
+        return NewClip(
+          kind: .otp, text: code, sourceApp: sourceApp,
+          contentHash: hash("text", Data(code.utf8)), sensitive: true)
+      }
       let kind = secretKind(text, sourceApp: sourceApp)
       let secret = kind != nil
       let c = classify(text, sourceApp: sourceApp)

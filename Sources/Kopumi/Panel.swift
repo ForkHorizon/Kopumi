@@ -256,6 +256,7 @@ final class PanelController {
       return model.undo()
     case KeyLayout.pKey where flags.contains(.command): model.togglePin()
     case KeyLayout.uKey where flags.contains(.command): model.toggleSecret()
+    case KeyLayout.kKey where flags.contains(.command): model.keepCode()  // T23: a code stays
     default:
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed
         return k.copy ? model.copySub(k.n) : model.pasteSub(k.n)

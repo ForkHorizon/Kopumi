@@ -164,7 +164,7 @@ final class PanelModel: ObservableObject {
     let keyword =
       prefetched
       ?? Latency.measure("keystrokeToResults") { (try? store.search(q, limit: 50)) ?? [] }
-    clips = keyword
+    clips = q == SearchQuery("") ? Self.codeFirst(keyword) : keyword  // T23: a live code first
     relatedStart = nil
     selection = 0
     focus = .clips
@@ -299,7 +299,7 @@ final class PanelModel: ObservableObject {
       return
     }
     close()
-    try? store.touch(id: clip.id)
+    used(clip)  // T23: a code also goes within 60 s
     Paster.paste(clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain)
   }
 

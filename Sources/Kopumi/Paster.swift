@@ -94,24 +94,44 @@ enum Paster {
 
   /// T21's quick-⌘V half: the cleaned string of the copy at `changeCount` (set by the Watcher once
   /// it's stored), so a tap pastes it. Written on main, read by the tap thread.
-  nonisolated static let cleanPending = Mutex<(changeCount: Int, text: String, removed: Int)?>(nil)
+  /// T23: or the one-time code found in a copied message (`code` = its clip id): a tap pastes the
+  /// code alone, as a secret (Concealed + Transient), and the code then goes within 60 s.
+  struct CleanPending: Sendable {
+    var changeCount: Int
+    var text: String
+    var removed: Int
+    var code: String? = nil
+  }
+  nonisolated static let cleanPending = Mutex<CleanPending?>(nil)
 
   /// Main: called by the tap before it posts ⌘V. Writes the cleaned link (string only) if the
   /// pasteboard still holds the copy it was made from, marked as ours so it's never captured.
   static func writeCleanPending(to pb: NSPasteboard = .general) {
     guard let p = cleanPending.withLock({ $0 }) else { return }
     cleanPending.withLock { $0 = nil }  // used once; also when the pref went off meanwhile
-    guard Prefs.cleanLinksOnPaste, pb.changeCount == p.changeCount else { return }
-    pb.clearContents()
-    pb.setString(p.text, forType: .string)
+    guard p.code != nil || Prefs.cleanLinksOnPaste, pb.changeCount == p.changeCount else { return }
+    // the code out of a message
+    let message = p.code != nil && pb.string(forType: .string) != p.text
+    if p.code != nil {
+      copySecret(p.text, to: pb)
+    } else {
+      pb.clearContents()
+      pb.setString(p.text, forType: .string)
+    }
     pb.setString(bundleId, forType: sourceType)
     remember(pb, id: nil)
     lastUseMs = nowMs()
     onCleanWrite(pb.changeCount)
-    cleanedHUD(p.removed)
+    if let id = p.code { onCodePaste(id) } else { cleanedHUD(p.removed) }
+    // the message itself is never stored: say so, the first 3 times
+    if message, takeHUD(hudDefaults, key: "codeOnlyHUDs") {
+      Toast.show(text: "Pasted just the code · the message stays where you copied it", seconds: 2)
+    }
   }
   /// Tells the Watcher our write's changeCount, so it isn't seen as a new copy.
   static var onCleanWrite: (Int) -> Void = { _ in }
+  /// T23: a code went out by a quick ⌘V (the app expires it soon).
+  static var onCodePaste: (String) -> Void = { _ in }
 
   /// Where the HUD count lives; checks swap in their own.
   static var hudDefaults = UserDefaults.standard
@@ -124,10 +144,10 @@ enum Paster {
 }
 
 /// Counts one of the first 3 cleaned-link HUDs; false once 3 were shown.
-func takeHUD(_ d: UserDefaults) -> Bool {
-  let shown = d.integer(forKey: "cleanedLinkHUDs")
+func takeHUD(_ d: UserDefaults, key: String = "cleanedLinkHUDs") -> Bool {
+  let shown = d.integer(forKey: key)
   guard shown < 3 else { return false }
-  d.set(shown + 1, forKey: "cleanedLinkHUDs")
+  d.set(shown + 1, forKey: key)
   return true
 }
 
