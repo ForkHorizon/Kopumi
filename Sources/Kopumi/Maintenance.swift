@@ -23,6 +23,7 @@ extension Store {
     try tombstone(
       where: "deleted=0 AND pinned=0 AND rowid <= ? AND lastUsedAt <= ?\(except)",
       [upToRowid, usedUpTo], now: now)
+    try wipeSuggestions(all: false)  // T24: per-clip rows went with their clips (v9 triggers)
     try shred()
   }
 

@@ -146,3 +146,10 @@ struct PendingImageApply: Equatable {
     landed == id && lastLocal <= decidedAt && now - lastUsedAt <= Freshness.freshMs
   }
 }
+
+extension PanelModel {
+  /// The footer's "Download": every missing picture, ahead of the eager queue.
+  func downloadUnread() {
+    Sync.shared?.fetcher.enqueue(unread, priority: .high)
+  }
+}

@@ -300,6 +300,33 @@ func snapshotLivePanel(to dir: String) throws {
   model.reset()
   try capture(window, "\(dir)/live-6-chips.png")
   try snapshotCode(store, model, window, dir)
+  try snapshotSuggested(dir)
+}
+
+/// T24: Terminal, an SSH command pasted there 3×: row 0 is still the latest copy, the command
+/// follows with its caption, then the rest in recency order.
+@MainActor
+private func snapshotSuggested(_ dir: String) throws {
+  try withTempStore { store in
+    let model = PanelModel(store: store, embedder: Embedder())
+    let day: Int64 = 86_400_000
+    let now = nowMs()
+    let ssh = try store.upsert(textClip("ssh deploy@prod.example.com -p 2222"), now: now - 5 * day)
+    for d: Int64 in [4, 3, 2] {
+      try store.recordPaste(id: ssh, target: "com.apple.Terminal", now: now - d * day)
+    }
+    for (i, t) in ["Meeting notes for Thursday", "https://example.com/docs/setup", "latest copy"]
+      .enumerated()
+    {
+      try store.upsert(textClip(t), now: now - 3_000 + Int64(i) * 1000)
+    }
+    model.trust.snapshotTarget = "com.apple.Terminal"
+    model.reset()
+    for look in [NSAppearance.Name.darkAqua, .aqua] {
+      try capture(
+        host(panel(model), look), "\(dir)/live-9-suggested-\(look == .aqua ? "light" : "dark").png")
+    }
+  }
 }
 
 /// T23: a code from a message sits above a newer copy, unmasked, with its ring and the one-time

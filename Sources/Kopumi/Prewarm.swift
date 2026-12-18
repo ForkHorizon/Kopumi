@@ -24,6 +24,9 @@ struct Prewarmed: Sendable {
   let storeVersion: Int
   /// When it was made (ns, CLOCK_UPTIME_RAW).
   let at: UInt64
+  /// T24: the empty query's suggestions for the target, and whether a password field is focused.
+  var suggested: [Suggestion] = []
+  var secure = false
 
   static let maxAgeNs: UInt64 = 1_000_000_000
 
@@ -123,12 +126,16 @@ actor PrewarmReader {
 
   /// The empty-query list, the footer's missing pictures, and thumbnails for the first `images`
   /// image clips. nil when cancelled or the read failed.
-  func top(px: Int, images: Int = 3) -> (
-    clips: [Clip], unread: [String], thumbs: [String: CGImage]
+  func top(px: Int, target: String? = nil, images: Int = 3) -> (
+    clips: [Clip], unread: [String], thumbs: [String: CGImage], suggested: [Suggestion]
   )? {
     guard let clips = try? store.search(SearchQuery(""), limit: 50), !Task.isCancelled else {
       return nil
     }
+    let latest = PanelModel.latestId(clips)
+    let suggested =
+      Prefs.suggestions
+      ? target.flatMap { try? store.suggestions(target: $0, latestId: latest) } : nil
     let since = nowMs() - 7 * 86_400_000  // as PanelModel.reset()
     let unread = ((try? store.missingBlobs(since: since, limit: 100)) ?? []).map(\.id)
     var out: [String: CGImage] = [:]
@@ -144,6 +151,6 @@ actor PrewarmReader {
         out[c.id] = t
       }
     }
-    return (clips, unread, out)
+    return (clips, unread, out, suggested ?? [])
   }
 }

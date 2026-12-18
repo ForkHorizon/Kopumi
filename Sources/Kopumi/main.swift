@@ -11,6 +11,7 @@ if CommandLine.arguments.contains("--check") {
     do {
       try runChecks()
       try checkOTP()  // T23
+      try await checkSuggestions()  // T24
       try await checkDoubleCopyMerge()
       try checkUndo()
       try await checkClearCommitOnQuit()

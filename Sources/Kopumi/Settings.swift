@@ -143,6 +143,7 @@ struct SettingsView: View {
   @AppStorage(Prefs.terminalCleanKey) private var terminalClean = true
   @AppStorage(Prefs.terminalRiskBadgeKey) private var terminalRiskBadge = true
   @AppStorage(Prefs.cleanLinksKey) private var cleanLinks = true
+  @AppStorage(Prefs.suggestionsKey) private var suggestions = true
   @AppStorage(Prefs.ignoredAppsKey) private var ignoredApps = ""
   @AppStorage(Prefs.passthroughAppsKey) private var passthroughApps = ""
   @AppStorage(Prefs.screenshotsKey) private var screenshots = true
@@ -212,6 +213,11 @@ struct SettingsView: View {
             + "devices, but can't recall a copy they already pulled.")
         Toggle("Remove tracking from links when pasting", isOn: $cleanLinks)
         note("⌥↩ in the panel pastes the original. History always keeps the link as copied.")
+        Toggle("Suggest clips you often paste into this app", isOn: $suggestions)
+          .onChange(of: suggestions) { _, on in  // T24: off forgets everything learned
+            if !on, let capturer = Capturer.shared { Task { await capturer.wipeSuggestions() } }
+          }
+        note("Learned on this Mac only, never synced. Secrets are never learned.")
         Toggle("Remove hidden characters when pasting into terminals", isOn: $terminalClean)
         Toggle("Flag risky commands from the web", isOn: $terminalRiskBadge)
         note(

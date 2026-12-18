@@ -239,7 +239,8 @@ struct PanelView: View {
                 risky: i == model.selection && model.risk != nil,
                 outlined: model.focus == .actions, hovered: model.hovered == c.id,
                 thumb: model.cloudThumb(c),
-                armedLabel: model.armed && c.id == model.armedId ? armedLabel : nil
+                armedLabel: model.armed && c.id == model.armedId ? armedLabel : nil,
+                why: model.why(c)
               )
               .hoverTracked(c.id, model)
               .onTapGesture(count: 2) { model.paste(i) }
@@ -380,6 +381,7 @@ private struct Row: View {
   var thumb: NSImage?
   /// Hold-to-cycle armed on this row: shown instead of its ⌘N badge.
   var armedLabel: String?
+  var why: String?  // T24: a suggested row's reason (Suggest.swift)
 
   var body: some View {
     let inverted = selected && !outlined
@@ -426,6 +428,7 @@ private struct Row: View {
               .foregroundStyle(inverted ? Theme.surface : Theme.muted)
               .help("From another device").accessibilityLabel("from another device")
           }
+          if let why { whyCaption(why, inverted: inverted) }
         }
         if let badge = remoteBadge(clip, now: nowMs()) {
           Text(badge).font(.system(size: 10)).lineLimit(1)
@@ -438,7 +441,7 @@ private struct Row: View {
           .fixedSize()  // the clip's label truncates, never the promise
           .foregroundStyle(inverted ? Theme.surface : Theme.ink)
       } else if index < 9 {
-        Text("⌘\(index + 1)").font(.system(size: 10)).monospacedDigit()
+        Text("⌘\(index + 1)").font(.system(size: 10)).monospacedDigit().fixedSize()
           .foregroundStyle(inverted ? Theme.surface : Theme.muted)
       }
     }

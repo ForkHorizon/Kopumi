@@ -1,6 +1,7 @@
 // The floating Cmd+V panel window: show/hide, key handling, caret placement.
 import AppKit
 import SwiftUI
+import Synchronization
 
 /// Borderless panel that takes keyboard focus without activating Kopumi,
 /// so the app you're pasting into stays frontmost.
@@ -125,16 +126,18 @@ final class PanelController {
     let gen = prewarmGen
     let version = Store.version.load(ordering: .acquiring)  // before the read: see Store.version
     let px = PanelModel.thumbPixels
+    let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
     let task = Task.detached(priority: .userInitiated) { [weak self] in
       let span = Latency.signposter.beginInterval("prewarm")
       defer { Latency.signposter.endInterval("prewarm", span) }
       async let caret = Caret.rect(pid: pid)
-      let top = await reader.top(px: px)
-      let rect = await caret
+      async let secure = Caret.isSecure(pid: pid)  // T24: no suggestions in a password field
+      let top = await reader.top(px: px, target: bundle)
+      let (rect, isSecure) = await (caret, secure)
       guard let top, !Task.isCancelled else { return }
       let p = Prewarmed(
         pid: pid, caret: rect, clips: top.clips, unread: top.unread, thumbs: top.thumbs,
-        storeVersion: version, at: Latency.now())
+        storeVersion: version, at: Latency.now(), suggested: top.suggested, secure: isSecure)
       await MainActor.run {
         guard let self, self.prewarmGen == gen else { return }  // cancelled or replaced meanwhile
         self.prewarmed = p
@@ -281,9 +284,20 @@ final class PanelController {
     let fresh = p.map {
       Prewarmed.isFresh($0, pid: pid, version: Store.version.load(ordering: .acquiring), now: now)
     }
+    // T24: no prewarm, the password-field probe runs beside the caret read, not after it.
+    let secure = Mutex(fresh == true && p?.secure == true)
+    let probed = DispatchGroup()
+    if fresh != true, let pid {
+      DispatchQueue.global(qos: .userInteractive).async(group: probed) {
+        let s = Caret.isSecure(pid: pid)
+        secure.withLock { $0 = s }
+      }
+    }
+    let caret = Prewarmed.caret(p, pid: pid, now: now) { pid.flatMap { Caret.rect(pid: $0) } }
+    probed.wait()
+    model.secureField = secure.withLock { $0 }
     model.reset(prewarmed: fresh == true ? p : nil)
-    return placement(
-      caret: Prewarmed.caret(p, pid: pid, now: now) { pid.flatMap { Caret.rect(pid: $0) } })
+    return placement(caret: caret)
   }
 
   /// `--bench`: the frame applied and the view laid out, as at show time, but never on screen.
