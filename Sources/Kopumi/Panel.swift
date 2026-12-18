@@ -1,6 +1,7 @@
 // The floating Cmd+V panel window: show/hide, key handling, caret placement.
 import AppKit
 import SwiftUI
+import Synchronization
 
 /// Borderless panel that takes keyboard focus without activating Kopumi,
 /// so the app you're pasting into stays frontmost.
@@ -125,16 +126,18 @@ final class PanelController {
     let gen = prewarmGen
     let version = Store.version.load(ordering: .acquiring)  // before the read: see Store.version
     let px = PanelModel.thumbPixels
+    let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
     let task = Task.detached(priority: .userInitiated) { [weak self] in
       let span = Latency.signposter.beginInterval("prewarm")
       defer { Latency.signposter.endInterval("prewarm", span) }
       async let caret = Caret.rect(pid: pid)
-      let top = await reader.top(px: px)
-      let rect = await caret
+      async let secure = Caret.isSecure(pid: pid)  // T24: no suggestions in a password field
+      let top = await reader.top(px: px, target: bundle)
+      let (rect, isSecure) = await (caret, secure)
       guard let top, !Task.isCancelled else { return }
       let p = Prewarmed(
         pid: pid, caret: rect, clips: top.clips, unread: top.unread, thumbs: top.thumbs,
-        storeVersion: version, at: Latency.now())
+        storeVersion: version, at: Latency.now(), suggested: top.suggested, secure: isSecure)
       await MainActor.run {
         guard let self, self.prewarmGen == gen else { return }  // cancelled or replaced meanwhile
         self.prewarmed = p
@@ -245,18 +248,21 @@ final class PanelController {
     switch code {
     case 125: Latency.measure("arrowToPreview") { model.move(1) }  // ↓
     case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
-    case 48: model.toggleActions()  // ⇥
+    case 48: if !model.acceptGhost() { model.toggleActions() }  // ⇥: the ghost filter (T25)
     case 36, 76: Latency.measure("enterToPost") { model.enter(forcePlain: flags.contains(.option)) }
     case 53: if !model.back() { hide() }  // esc
     // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()
     case 51 where flags.contains(.command): model.deleteSelected()  // ⌘⌫
+    case 51: return model.backspace()  // T25: drops a pill, else typed
     // ⌘Z: Kopumi's undo while one is pending, else the search field's own
     case KeyLayout.zKey where flags.contains(.command) && !flags.contains(.shift):
       return model.undo()
     case KeyLayout.pKey where flags.contains(.command): model.togglePin()
     case KeyLayout.uKey where flags.contains(.command): model.toggleSecret()
     case KeyLayout.kKey where flags.contains(.command): model.keepCode()  // T23: a code stays
+    case KeyLayout.pKey where flags.contains(.control): model.togglePill("pinned")  // T25
+    case KeyLayout.tKey where flags.contains(.control): model.togglePill("today")
     default:
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed
         return k.copy ? model.copySub(k.n) : model.pasteSub(k.n)
@@ -281,9 +287,20 @@ final class PanelController {
     let fresh = p.map {
       Prewarmed.isFresh($0, pid: pid, version: Store.version.load(ordering: .acquiring), now: now)
     }
+    // T24: no prewarm, the password-field probe runs beside the caret read, not after it.
+    let secure = Mutex(fresh == true && p?.secure == true)
+    let probed = DispatchGroup()
+    if fresh != true, let pid {
+      DispatchQueue.global(qos: .userInteractive).async(group: probed) {
+        let s = Caret.isSecure(pid: pid)
+        secure.withLock { $0 = s }
+      }
+    }
+    let caret = Prewarmed.caret(p, pid: pid, now: now) { pid.flatMap { Caret.rect(pid: $0) } }
+    probed.wait()
+    model.secureField = secure.withLock { $0 }
     model.reset(prewarmed: fresh == true ? p : nil)
-    return placement(
-      caret: Prewarmed.caret(p, pid: pid, now: now) { pid.flatMap { Caret.rect(pid: $0) } })
+    return placement(caret: caret)
   }
 
   /// `--bench`: the frame applied and the view laid out, as at show time, but never on screen.

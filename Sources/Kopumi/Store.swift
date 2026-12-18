@@ -167,6 +167,24 @@ final class Store: @unchecked Sendable {
     ALTER TABLE clips ADD COLUMN pixelKey TEXT;
     CREATE INDEX clips_pixel ON clips(pixelKey) WHERE pixelKey IS NOT NULL;
     """,
+    // v9 (T24): local-only paste learning (Suggest.swift), never dirty, never synced. A clip that
+    // is deleted, tombstoned or becomes a secret takes its rows with it, on every path.
+    """
+    CREATE TABLE usage(clipId TEXT PRIMARY KEY, pastes INTEGER NOT NULL DEFAULT 0, lastPastedAt INTEGER);
+    CREATE TABLE affinity(target TEXT NOT NULL, clipId TEXT NOT NULL, score REAL NOT NULL,
+      at INTEGER NOT NULL, pastes INTEGER NOT NULL DEFAULT 0, skips INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(target, clipId));
+    CREATE INDEX affinity_clip ON affinity(clipId);
+    CREATE TABLE kindAffinity(target TEXT NOT NULL, kind TEXT NOT NULL, score REAL NOT NULL,
+      at INTEGER NOT NULL, PRIMARY KEY(target, kind));
+    CREATE TRIGGER usage_gone AFTER UPDATE OF deleted, sensitive ON clips
+      WHEN new.deleted=1 OR new.sensitive=1 BEGIN
+      DELETE FROM usage WHERE clipId=new.id; DELETE FROM affinity WHERE clipId=new.id;
+    END;
+    CREATE TRIGGER usage_dropped AFTER DELETE ON clips BEGIN
+      DELETE FROM usage WHERE clipId=old.id; DELETE FROM affinity WHERE clipId=old.id;
+    END;
+    """,
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -365,14 +383,9 @@ final class Store: @unchecked Sendable {
       conds.append(linkInside ? Self.kindOrLink : "clips.kind=?")
       args.append(k.rawValue)
     }
-    if let a = q.app {
-      conds.append("clips.sourceApp LIKE ?")
-      args.append("%\(a)%")
-    }
-    if q.today {
-      conds.append("clips.lastUsedAt >= ?")
-      args.append(SearchQuery.startOfToday())
-    }
+    let filters = try filterSQL(q, now: now)  // T25: -type:, app:, days, pinned (Search.swift)
+    conds += filters.conds
+    args += filters.args
     var out: [Clip] = []
     try run(
       """
@@ -539,6 +552,7 @@ final class Store: @unchecked Sendable {
       case let v as Bool: sqlite3_bind_int(st, idx, v ? 1 : 0)
       case let v as Int64: sqlite3_bind_int64(st, idx, v)
       case let v as Int: sqlite3_bind_int64(st, idx, Int64(v))
+      case let v as Double: sqlite3_bind_double(st, idx, v)
       case let v as Data:
         v.withUnsafeBytes {
           _ = sqlite3_bind_blob(st, idx, $0.baseAddress, Int32($0.count), transient)

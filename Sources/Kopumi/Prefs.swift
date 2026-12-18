@@ -22,6 +22,7 @@ enum Prefs {
   static let terminalCleanKey = "terminalClean"  // T20: drop hidden characters; default on
   static let terminalRiskBadgeKey = "terminalRiskBadge"  // T20: flag risky web commands; default on
   static let cleanLinksKey = "cleanLinksOnPaste"  // T21: drop link trackers on paste; default on
+  static let suggestionsKey = "suggestions"  // T24: suggested slots in the panel; default on
 
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The slider value, never below the slider's minimum (a value saved by the old 200 ms slider).
@@ -50,6 +51,9 @@ enum Prefs {
   }
   static var terminalRiskBadge: Bool {
     UserDefaults.standard.object(forKey: terminalRiskBadgeKey) as? Bool ?? true
+  }
+  static var suggestions: Bool {
+    UserDefaults.standard.object(forKey: suggestionsKey) as? Bool ?? true
   }
   static var cleanLinksOnPaste: Bool {
     UserDefaults.standard.object(forKey: cleanLinksKey) as? Bool ?? true

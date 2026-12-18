@@ -39,6 +39,10 @@ final class PanelModel: ObservableObject {
   /// on-device action too long for the on-device model: always asked, never remembered.
   @Published private(set) var consent: (action: ClipAction, prompt: String, escalated: String?)?
   var target: NSRunningApplication?
+  /// T24 (Suggest.swift): the suggested rows' reasons (empty query only); a password field: none.
+  var whyById: [String: Suggestion.Why] = [:]
+  var secureField = false
+  @Published var filter = FilterState()  // T25: pills, implicit kind, facets (PanelFilters.swift)
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
   var isOpen: () -> Bool = { false }
@@ -105,10 +109,11 @@ final class PanelModel: ObservableObject {
       let missing = (try? store.missingBlobs(since: nowMs() - 7 * 86_400_000, limit: 100)) ?? []
       unread = missing.map(\.id)
     }
+    resetFilters()  // T25: no pill survives a reopen
     resetting = true
     query = ""
     resetting = false
-    refresh(prefetched: p?.clips)
+    refresh(prefetched: p?.clips, suggested: p?.suggested)
     shown += 1
     if let index {  // T17: load the vectors and the embedding models off the main thread
       Task.detached(priority: .userInitiated) { [embedder] in await index.warm(embedder) }
@@ -149,22 +154,18 @@ final class PanelModel: ObservableObject {
 
   /// Only whitespace changed: the same list. A trailing space fires a pending meaning search now.
   private func queryChanged(_ old: String) {
-    let q = SearchQuery(query)
-    guard q == SearchQuery(old) else { return refresh() }
-    if semanticTask != nil { searchMeaning(q) }
+    guard SearchQuery(query) == SearchQuery(old) else { return refresh() }
+    if semanticTask != nil { searchMeaning(typedQuery) }
   }
 
   /// Keyword hits show instantly; meaning-only hits append below them a moment later (T17).
-  /// `prefetched`: the empty query's keyword hits, already read (T16's prewarm).
-  func refresh(prefetched: [Clip]? = nil) {
+  /// `prefetched`/`suggested`: the empty query's list and suggestions, already read (T16's prewarm).
+  func refresh(prefetched: [Clip]? = nil, suggested: [Suggestion]? = nil) {
     deferredMerge = nil  // stale: this query's own merge follows
     refreshOnDisarm = false
     disarm()  // a new list (typing, delete, pin): the armed row may be gone
-    let q = SearchQuery(query)
-    let keyword =
-      prefetched
-      ?? Latency.measure("keystrokeToResults") { (try? store.search(q, limit: 50)) ?? [] }
-    clips = q == SearchQuery("") ? Self.codeFirst(keyword) : keyword  // T23: a live code first
+    let (q, keyword) = keywordHits(prefetched)  // T25: with the pills, or the implicit kind
+    clips = arrange(keyword, q, suggested: suggested)  // T23 live code first, T24 suggestions
     relatedStart = nil
     selection = 0
     focus = .clips
@@ -301,6 +302,7 @@ final class PanelModel: ObservableObject {
     close()
     used(clip)  // T23: a code also goes within 60 s
     Paster.paste(clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain)
+    learn(clip, skips: true)  // T24, off the ⌘V path
   }
 
   /// Fetch-on-paste (T14): the panel stays open with a progress ring and pastes when the picture is
@@ -359,21 +361,16 @@ final class PanelModel: ObservableObject {
       Paster.paste(
         clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain, post: inFront)
       if !inFront { Toast.show(text: "Picture copied — paste with ⌘V") }
+      if inFront { learn(clip, skips: false) }  // T24: a real paste; the list may have changed
     }
   }
 
-  /// How long a paste waits before saying it will paste when ready.
-  static let pasteDeadline = 8.0
+  static let pasteDeadline = 8.0  // s before a paste says it will paste when ready
 
   private func cancelDownload() {
     downloadTask?.cancel()
     downloadTask = nil
     download = nil
-  }
-
-  /// The footer's "Download": every missing picture, ahead of the eager queue.
-  func downloadUnread() {
-    Sync.shared?.fetcher.enqueue(unread, priority: .high)
   }
 
   /// A row's thumbnail for a picture not here yet (`meta.thumb`), decoded off the main thread.

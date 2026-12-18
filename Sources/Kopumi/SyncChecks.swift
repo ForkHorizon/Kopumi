@@ -375,6 +375,7 @@ private let frozenMigrations = [
   "78079b3f86aa57a545a67af1d5cfe5d2cf57c0ac6c2e991a1285a990d52db584",  // v6 unknown record fields
   "a8f2aa7528b7568bd35762115d9ea8216528328e2bcb5245a8a173cb3fdead1b",  // v7 per-field merge (T10)
   "c4b3ffdce2d4af49da80126b5f7d7d479bcc23ca5f4670be1a2235c1bd3bf4bc",  // v8 pixelKey (T13)
+  "af9326a4e4685d3bf1c54d1de2f0e9525328c8f51c5f0ccadbf97c9d07760b5a",  // v9 paste learning (T24)
 ]
 
 @MainActor
