@@ -248,18 +248,21 @@ final class PanelController {
     switch code {
     case 125: Latency.measure("arrowToPreview") { model.move(1) }  // ↓
     case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
-    case 48: model.toggleActions()  // ⇥
+    case 48: if !model.acceptGhost() { model.toggleActions() }  // ⇥: the ghost filter (T25)
     case 36, 76: Latency.measure("enterToPost") { model.enter(forcePlain: flags.contains(.option)) }
     case 53: if !model.back() { hide() }  // esc
     // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()
     case 51 where flags.contains(.command): model.deleteSelected()  // ⌘⌫
+    case 51: return model.backspace()  // T25: drops a pill, else typed
     // ⌘Z: Kopumi's undo while one is pending, else the search field's own
     case KeyLayout.zKey where flags.contains(.command) && !flags.contains(.shift):
       return model.undo()
     case KeyLayout.pKey where flags.contains(.command): model.togglePin()
     case KeyLayout.uKey where flags.contains(.command): model.toggleSecret()
     case KeyLayout.kKey where flags.contains(.command): model.keepCode()  // T23: a code stays
+    case KeyLayout.pKey where flags.contains(.control): model.togglePill("pinned")  // T25
+    case KeyLayout.tKey where flags.contains(.control): model.togglePill("today")
     default:
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed
         return k.copy ? model.copySub(k.n) : model.pasteSub(k.n)

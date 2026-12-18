@@ -383,14 +383,9 @@ final class Store: @unchecked Sendable {
       conds.append(linkInside ? Self.kindOrLink : "clips.kind=?")
       args.append(k.rawValue)
     }
-    if let a = q.app {
-      conds.append("clips.sourceApp LIKE ?")
-      args.append("%\(a)%")
-    }
-    if q.today {
-      conds.append("clips.lastUsedAt >= ?")
-      args.append(SearchQuery.startOfToday())
-    }
+    let filters = try filterSQL(q, now: now)  // T25: -type:, app:, days, pinned (Search.swift)
+    conds += filters.conds
+    args += filters.args
     var out: [Clip] = []
     try run(
       """

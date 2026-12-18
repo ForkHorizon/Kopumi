@@ -84,17 +84,16 @@ struct PanelView: View {
   private var search: some View {
     VStack(spacing: 10) {
       HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass").fontWeight(.light)
+        FilterPills(model: model)  // T25: the magnifier, then the pills
         TextField("Search by words or meaning", text: $model.query)
-          .textFieldStyle(.plain)
-          .font(.system(size: 17))
+          .textFieldStyle(.plain).font(.system(size: 17))
           .focused($searchFocused)
-        Text("type:  app:  is:today").font(.system(size: 11)).foregroundStyle(Theme.muted)
+        FilterHint(model: model)
         targetIcon
         Button(action: model.openSettings) { Image(systemName: "gearshape") }
           .buttonStyle(.plain).foregroundStyle(Theme.muted).help("Settings (⌘,)")
       }
-      Theme.hairline.frame(height: 1)
+      GhostRow(model: model)  // T25, and the rule
     }
   }
 
@@ -168,7 +167,8 @@ struct PanelView: View {
       + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
       + [
         (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
-        ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("esc", "Close"),
+        ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌃P ⌃T", "Pinned, Today"),
+        ("esc", "Close"),
       ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
   }
 

@@ -13,7 +13,7 @@ func runChecks() throws {
   try checkTerminalSafety()
   try checkLinkCleaner()
   try checkSubItems()
-  checkSearchSyntax()
+  try checkSearchGrammar()  // T25 (SearchChecks.swift)
   checkCapture()
   try checkCaptureParity()
   checkPrefsAndAppend()
@@ -140,12 +140,6 @@ private func checkPasteAndActions() {
   precondition(hexToRGB("#ff880080") == "rgba(255, 136, 0, 0.50)")
   precondition(needsTitle(.code, "a\nb\nc\nd") && !needsTitle(.text, "short"))
   precondition(!needsTitle(.url, String(repeating: "x", count: 300)))
-}
-
-private func checkSearchSyntax() {
-  let q = SearchQuery("type:url  App:Xcode is:today  foo bar")
-  precondition(q.kind == .url && q.app == "xcode" && q.today && q.text == "foo bar", "\(q)")
-  precondition(SearchQuery("type:bogus").text == "type:bogus", "unknown type stays text")
 }
 
 @MainActor

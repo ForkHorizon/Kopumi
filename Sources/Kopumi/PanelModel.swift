@@ -42,6 +42,7 @@ final class PanelModel: ObservableObject {
   /// T24 (Suggest.swift): the suggested rows' reasons (empty query only); a password field: none.
   var whyById: [String: Suggestion.Why] = [:]
   var secureField = false
+  @Published var filter = FilterState()  // T25: pills, implicit kind, facets (PanelFilters.swift)
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
   var isOpen: () -> Bool = { false }
@@ -108,6 +109,7 @@ final class PanelModel: ObservableObject {
       let missing = (try? store.missingBlobs(since: nowMs() - 7 * 86_400_000, limit: 100)) ?? []
       unread = missing.map(\.id)
     }
+    resetFilters()  // T25: no pill survives a reopen
     resetting = true
     query = ""
     resetting = false
@@ -152,9 +154,8 @@ final class PanelModel: ObservableObject {
 
   /// Only whitespace changed: the same list. A trailing space fires a pending meaning search now.
   private func queryChanged(_ old: String) {
-    let q = SearchQuery(query)
-    guard q == SearchQuery(old) else { return refresh() }
-    if semanticTask != nil { searchMeaning(q) }
+    guard SearchQuery(query) == SearchQuery(old) else { return refresh() }
+    if semanticTask != nil { searchMeaning(typedQuery) }
   }
 
   /// Keyword hits show instantly; meaning-only hits append below them a moment later (T17).
@@ -163,10 +164,7 @@ final class PanelModel: ObservableObject {
     deferredMerge = nil  // stale: this query's own merge follows
     refreshOnDisarm = false
     disarm()  // a new list (typing, delete, pin): the armed row may be gone
-    let q = SearchQuery(query)
-    let keyword =
-      prefetched
-      ?? Latency.measure("keystrokeToResults") { (try? store.search(q, limit: 50)) ?? [] }
+    let (q, keyword) = keywordHits(prefetched)  // T25: with the pills, or the implicit kind
     clips = arrange(keyword, q, suggested: suggested)  // T23 live code first, T24 suggestions
     relatedStart = nil
     selection = 0

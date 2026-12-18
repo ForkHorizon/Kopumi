@@ -130,7 +130,7 @@ extension PanelModel {
   func isRelated(_ i: Int) -> Bool { relatedStart.map { i >= $0 } ?? false }
   /// Why the selected row is listed, for the preview (nil without a search).
   var matchReason: String? {
-    SearchQuery(query).text.isEmpty || selected == nil
+    SearchQuery(query).text.isEmpty || selected == nil || filter.auto != nil
       ? nil : isRelated(selection) ? "Related by meaning" : "Matched words"
   }
   /// Live rows only: a clip deleted or a secret expired since the index loaded never shows.

@@ -48,6 +48,7 @@ func snapshotPanel(to dir: String) throws {
   try snapshotArmed(model, dir)
   try snapshotTrust(store, model, dir)
   try snapshotRelated(store, model, dir)
+  try snapshotFilters(store, model, dir)
   model.selection = model.clips.firstIndex { $0.kind == .text } ?? 0  // text clips have AI actions
   model.toggleActions()
   model.move(1)
@@ -93,6 +94,21 @@ private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) th
   model.reset()
   model.selection = model.clips.firstIndex { $0.text == link } ?? 0
   try render(panel(model), "\(dir)/panel-link-light.png", .aqua)
+}
+
+/// T25: a Today pill with "app:sa" typed (its ghost row), then "links" as an auto kind pill.
+@MainActor
+private func snapshotFilters(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  model.reset()
+  model.filter.facets = try store.facets()
+  model.togglePill("today")
+  model.query = "app:sa"
+  try render(panel(model), "\(dir)/panel-filters-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-filters-dark.png", .darkAqua)
+  model.reset()
+  model.query = "links"
+  try render(panel(model), "\(dir)/panel-filter-auto-light.png", .aqua)
+  model.reset()
 }
 
 /// Settings and onboarding. Full height for the image; in the app the form scrolls.
