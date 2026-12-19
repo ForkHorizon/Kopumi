@@ -34,7 +34,7 @@ func checkUndoCenter() {
   var timers: [(TimeInterval, @MainActor () -> Void)] = []
   u.schedule = { timers.append(($0, $1)) }
   var shown: [String] = []
-  u.hud = { text, _ in shown.append(text) }
+  u.hud = { text, _, _ in shown.append(text) }
   var log: [String] = []
   func push(_ name: String) {
     u.push(
@@ -77,7 +77,7 @@ func checkHiddenRows() throws {
   let u = UndoCenter()
   var timers: [@MainActor () -> Void] = []
   u.schedule = { timers.append($1) }
-  u.hud = { _, _ in }
+  u.hud = { _, _, _ in }
   defer {
     u.commitPending()
     Store.updateHidden { $0 = HiddenRows() }
@@ -189,7 +189,7 @@ func checkClearCommitOnQuit() async throws {
   try await withTempStores { store, capturer in
     let u = UndoCenter()
     u.schedule = { _, _ in }
-    u.hud = { _, _ in }
+    u.hud = { _, _, _ in }
     defer { Store.updateHidden { $0 = HiddenRows() } }
     let id = try store.upsert(textClip("cleared at quit"), now: 1)
     u.clearHistory(store: store, capturer: capturer)
@@ -235,7 +235,7 @@ func checkDeferredDelete(_ a: Sync, _ b: Sync) async throws {
   let u = UndoCenter()
   var timers: [@MainActor () -> Void] = []
   u.schedule = { timers.append($1) }
-  u.hud = { _, _ in }
+  u.hud = { _, _, _ in }
   let id = try a.store.upsert(clip("deferred delete \(UUID())"))
   await a.syncNow()
   await b.syncNow()

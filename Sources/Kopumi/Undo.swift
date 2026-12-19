@@ -5,7 +5,7 @@ import AppKit
 import Synchronization
 
 /// HUD allowlist (keep it strict: a noisy HUD breaks "quiet"). With Undo: delete (⌘⌫), Clear
-/// History, double ⌘C merge, AI result pasted. Text only: failures (download, secure input,
+/// History, double ⌘C merge, AI result pasted, Forget Last/Recent (T27). Text only: failures (download, secure input,
 /// history repaired, …). Never: a plain ⌘V, a paste from history, a copy (an image copy keeps its
 /// thumbnail toast).
 @MainActor
@@ -24,9 +24,11 @@ final class UndoCenter {
     DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated(work) }
   }
   /// The HUD; checks turn it off.
-  var hud: (_ text: String, _ subtitle: String?) -> Void = {
-    Toast.show(text: $0, subtitle: $1, undo: true)
+  var hud: (_ text: String, _ subtitle: String?, _ extra: HUDExtra?) -> Void = {
+    Toast.show(text: $0, subtitle: $1, undo: true, extra: $2)
   }
+  /// A second HUD button for the next push only (T27: "Clear Clipboard").
+  var nextExtra: HUDExtra?
   /// How long the global ⌘⌥Z is ours after a push.
   static let globalUndoSeconds: TimeInterval = 8
 
@@ -41,7 +43,8 @@ final class UndoCenter {
     pending = Item(commit: commit, revert: revert, gen: g)
     KeyTap.undoUntil.store(
       KeyTap.nowNs() + UInt64(min(ttl, Self.globalUndoSeconds) * 1e9), ordering: .relaxed)
-    hud(label, subtitle)
+    hud(label, subtitle, nextExtra)
+    nextExtra = nil
     schedule(ttl) { [weak self] in
       if self?.pending?.gen == g { self?.commitPending() }
     }
@@ -233,7 +236,7 @@ extension Store {
   }
 
   /// " AND …" that drops hidden rows; "" when nothing is hidden. Tombstones are never hidden.
-  /// ponytail: ids inlined as literals (one pending delete at a time, so a handful at most).
+  /// ponytail: ids inlined as literals (one pending delete at a time; a Forget Recent can hide a day's worth, ~1000s).
   static var notHidden: String {
     let h = hidden.withLock { $0 }
     var parts: [String] = []

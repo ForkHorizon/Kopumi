@@ -390,6 +390,7 @@ extension Store {
         if push, hlc.used(t) { try saveClock() }
         return nil
       }
+      var absorbed: String?  // T27: the local twin this record replaces
       if !r.deleted {
         var twin: (id: String, secret: Bool)?
         try run(
@@ -406,12 +407,20 @@ extension Store {
             push = true
           } else {
             try tombstone(where: "id=?", [twin.id], now: now)
+            absorbed = twin.id
           }
         }
       }
       let t = hlc.next(now)
       if push { r.updatedAt = max(t, r.updatedAt + 1) }
       try store(r, secret: secret, kind: kind, push: push, now: now)
+      if let absorbed {  // our own copy of it may be newer than the other device's
+        try run(
+          """
+          UPDATE clips SET copiedAt=max(copiedAt, coalesce((SELECT copiedAt FROM clips WHERE id=?), 0))
+            WHERE id=?
+          """, [absorbed, r.id])
+      }
       try run("COMMIT")
       if push, hlc.used(t) { try saveClock() }
       return r
@@ -433,8 +442,8 @@ extension Store {
     }
     try run(
       """
-      INSERT INTO clips(\(Self.syncCols), sensitive, expiresAt, dirty)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      INSERT INTO clips(\(Self.syncCols), sensitive, expiresAt, dirty, copiedAt)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET
         sensitive=MAX(clips.sensitive, excluded.sensitive),
         expiresAt=CASE WHEN excluded.sensitive=1 AND clips.sensitive=0 THEN excluded.expiresAt
@@ -457,6 +466,9 @@ extension Store {
         r.pinnedAt, r.titleAt, r.titleSrc, r.lastUsedBy,
         // A tombstone holds no secret and must reach the other devices.
         secret, secret ? now + Store.sensitiveTTL : nil, push,
+        // T27: a clip new here counts as copied when the other device last used it (never ahead of
+        // now); an update keeps the row's own copiedAt (not in ON CONFLICT: it never syncs).
+        min(r.lastUsedAt, now),
       ])
     if secret { try run("DELETE FROM embeddings WHERE clipId=?", [r.id]) }
     try refreshSearchText(id: r.id)  // T26

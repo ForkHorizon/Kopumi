@@ -161,6 +161,8 @@ private func checkSubstringMigration() throws {
   try s!.run("DROP TRIGGER clips_tri_au")
   try s!.run("DROP TABLE clips_tri")
   try s!.run("ALTER TABLE clips DROP COLUMN searchText")
+  try s!.run("DROP INDEX clips_copied")  // T27's v11 too
+  try s!.run("ALTER TABLE clips DROP COLUMN copiedAt")
   try s!.run("PRAGMA user_version = 9")
   s = nil
   s = try Store(path: path, deviceId: "mac")

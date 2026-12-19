@@ -23,8 +23,20 @@ enum Prefs {
   static let terminalRiskBadgeKey = "terminalRiskBadge"  // T20: flag risky web commands; default on
   static let cleanLinksKey = "cleanLinksOnPaste"  // T21: drop link trackers on paste; default on
   static let suggestionsKey = "suggestions"  // T24: suggested slots in the panel; default on
+  static let ignoreNextKey = "ignoreNextChange"  // T27: skip the next outside copy, once
+  static let maxAgeDaysKey = "maxAgeDays"  // T27: keep clips for 1, 7 or 30 days; 0 = forever
+  static let forgottenCountKey = "forgottenChangeCount"  // T27: pasteboard count at a forget
 
   static var maxItems: Int { int(maxItemsKey, 500) }
+  static var maxAgeDays: Int { int(maxAgeDaysKey, 0) }
+  static var forgottenChangeCount: Int {
+    get { UserDefaults.standard.object(forKey: forgottenCountKey) as? Int ?? -1 }
+    set { UserDefaults.standard.set(newValue, forKey: forgottenCountKey) }
+  }
+  static var ignoreNextChange: Bool {
+    get { UserDefaults.standard.bool(forKey: ignoreNextKey) }
+    set { UserDefaults.standard.set(newValue, forKey: ignoreNextKey) }
+  }
   /// The slider value, never below the slider's minimum (a value saved by the old 200 ms slider).
   static var manualHoldDelayMs: Int { max(minHoldMs, int(holdDelayKey, 300)) }
   /// Not below the key-repeat delay (`max(200, keyRepeatDelay)`), but capped at the 300 ms

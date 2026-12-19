@@ -97,7 +97,9 @@ final class Watcher {
     // Recovery: the copy's source as the blocked tick saw it (an ignored app stays unread).
     let source = blockedSource ?? .app(nil)
     blockedSource = nil
+    // T27: a forgotten clip still on the pasteboard isn't brought back by a relaunch.
     guard access.state == .ok, !Prefs.isPaused, case .app(let app) = source,
+      pasteboard.changeCount != Prefs.forgottenChangeCount,
       !Self.isIgnored(app), case .snap(let s) = read(pasteboard, app)
     else { return }
     enqueue {
@@ -250,11 +252,14 @@ final class Watcher {
     // Catches a switch to Ask/Deny at the copy, not minutes later (reads only accessBehavior).
     if access.state == .ok { access.refresh() }
     if access.state != .ok { blockedSource = source }
-    let outcome: SnapResult
+    var outcome: SnapResult
     if case .app(let app) = source {
       // Not allowed to read: no types, no contents; only a content-free ghost row.
       guard access.state == .ok else {
-        if !Prefs.isPaused, pb.changeCount != Paster.lastWrite, !Self.isIgnored(app) {
+        // T27: an armed Ignore Next Copy skips the ghost too (and is used up by it).
+        if !Prefs.isPaused, pb.changeCount != Paster.lastWrite, !Self.isIgnored(app),
+          !Prefs.takeIgnoreNext()
+        {
           access.ghost(pb, app: app)
         }
         if let span { Self.signposter.endInterval("copy", span.state, "not read") }
@@ -265,6 +270,8 @@ final class Watcher {
         ? .skipped(.paused)
         : pb.changeCount == Paster.lastWrite  // our own paste-from-history
           ? .skipped(.ownWrite) : read(pb, app)
+      // T27: Ignore Next Copy is used up only by a copy that would have been stored.
+      if case .snap = outcome, Prefs.takeIgnoreNext() { outcome = .skipped(.paused) }
     } else {
       Self.log.debug("copy dropped: app switch with an ignored app, source unclear")
       outcome = .skipped(.dropped)

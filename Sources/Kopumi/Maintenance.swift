@@ -30,12 +30,14 @@ extension Store {
   /// Hard-deletes expired secrets (they never sync) and tombstones clips beyond `maxItems`.
   /// Retention is per device, so these tombstones stay local (a phone keeping 500 clips must not
   /// delete a Mac's 5000).
-  func prune(maxItems: Int, now: Int64 = nowMs()) throws {
+  /// `maxAgeDays` (T27, Forget.swift): age retention too, local in the same way.
+  func prune(maxItems: Int, maxAgeDays: Int = 0, now: Int64 = nowMs()) throws {
     try dropExpiredSecrets(now: now)
     try tombstone(
       where: """
         id IN (SELECT id FROM clips WHERE deleted=0 AND pinned=0 ORDER BY lastUsedAt DESC LIMIT -1 OFFSET ?)
         """, [maxItems], now: now, sync: false)
+    try pruneByAge(days: maxAgeDays, now: now)
   }
 
   /// Hard-deletes expired secrets (on every capture, so a re-copy starts fresh) and shreds them:

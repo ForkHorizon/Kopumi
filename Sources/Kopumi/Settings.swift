@@ -135,6 +135,7 @@ final class SettingsModel: ObservableObject {
 
 struct SettingsView: View {
   @AppStorage(Prefs.maxItemsKey) private var maxItems = 500
+  @AppStorage(Prefs.maxAgeDaysKey) private var maxAgeDays = 0
   @AppStorage(Prefs.appearanceKey) private var appearance = "system"
   @AppStorage(Prefs.holdDelayKey) private var holdDelay = 300
   @AppStorage(Prefs.secretMinutesKey) private var secretMinutes = 10
@@ -172,6 +173,13 @@ struct SettingsView: View {
         Picker("Keep history", selection: $maxItems) {
           ForEach([100, 500, 1000, 5000], id: \.self) { Text("\($0) clips") }
         }
+        Picker("Keep clips for", selection: $maxAgeDays) {  // T27: by last use; pins stay
+          Text("1 day").tag(1)
+          Text("1 week").tag(7)
+          Text("1 month").tag(30)
+          Text("Forever").tag(0)
+        }
+        .onChange(of: maxAgeDays) { Task { await Capturer.shared?.prune() } }
         HistoryLimitRows()
         holdRows
         if let hook = HookMonitor.shared { HookRow(hook: hook) }

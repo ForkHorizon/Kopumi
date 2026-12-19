@@ -54,9 +54,9 @@ extension Store {
           """
           INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text,
                             title, meta, contentHash, pinned, sensitive, expiresAt, derivedFrom, dirty,
-                            pinnedAt, lastUsedBy)
+                            pinnedAt, lastUsedBy, copiedAt)
           SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, text, ?, meta, 'rekey:' || ?,
-                 pinned, 1, ?, derivedFrom, 1, pinnedAt, lastUsedBy FROM clips WHERE id=?
+                 pinned, 1, ?, derivedFrom, 1, pinnedAt, lastUsedBy, copiedAt FROM clips WHERE id=?
           """, [out, hlc.next(now), deviceId, title, out, now + Self.sensitiveTTL, id])
         try tombstone(where: "id=?", [id], now: now)
         try run("UPDATE clips SET contentHash=? WHERE id=?", [row.hash, out])
