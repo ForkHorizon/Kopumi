@@ -27,6 +27,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkLaunchTime()
       try await checkTwoConnections()
       try await checkActionCancel()
+      try await checkDiffModel()  // T28
       try await checkCloud()
       try await checkBlobFetcher()
       try checkThumbMeta()

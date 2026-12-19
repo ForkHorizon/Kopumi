@@ -13,6 +13,9 @@ enum Theme {
   static let warn = dynamic(
     NSColor(srgbRed: 0.96, green: 0.65, blue: 0.14, alpha: 1),
     NSColor(srgbRed: 0.98, green: 0.72, blue: 0.25, alpha: 1))
+  /// T28's diff (always with strikethrough / underline too): darker in light mode for contrast.
+  static let removed = dynamic(.systemRed.blended(withFraction: 0.25, of: .black)!, .systemRed)
+  static let added = dynamic(.systemGreen.blended(withFraction: 0.4, of: .black)!, .systemGreen)
 
   private static func dynamic(_ light: NSColor, _ dark: NSColor) -> Color {
     Color(
@@ -127,7 +130,10 @@ struct PanelView: View {
       } else if model.consent != nil {
         [("↩", "Send"), ("esc", "Cancel")]
       } else if model.result != nil {
-        [("↩", "Paste result"), ("⌥↩", "Plain text"), ("esc", "Back")]
+        [
+          ("↩", "Paste result"), ("⌥↩", "Plain"), ("⇧↩", "Original"), ("⇥", "View"),
+          ("esc", "Back"),
+        ]
       } else if model.running != nil { [("esc", "Cancel")] } else if model.focus == .actions {
         [("↑↓", "Choose"), ("↩", "Run"), ("⇥", "Clips")]
       } else {
@@ -207,11 +213,7 @@ struct PanelView: View {
         }
       }
     } else if let result = model.result {
-      section("Result") {
-        ScrollView {
-          Text(result).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-        }
-      }
+      ResultPane(model: model, result: result)  // T28 (PanelResult.swift)
     } else if let error = model.error {
       section("Couldn't finish") { Text(error).foregroundStyle(Theme.muted) }
     } else if let c = model.selected {

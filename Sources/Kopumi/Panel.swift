@@ -248,8 +248,12 @@ final class PanelController {
     switch code {
     case 125: Latency.measure("arrowToPreview") { model.move(1) }  // ↓
     case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
+    case 48 where model.result != nil: model.cycleView()  // ⇥ on a result: Diff/Result/Original
     case 48: if !model.acceptGhost() { model.toggleActions() }  // ⇥: the ghost filter (T25)
-    case 36, 76: Latency.measure("enterToPost") { model.enter(forcePlain: flags.contains(.option)) }
+    case 36, 76:
+      Latency.measure("enterToPost") {
+        model.enter(forcePlain: flags.contains(.option), shift: flags.contains(.shift))  // ⇧↩ T28
+      }
     case 53: if !model.back() { hide() }  // esc
     // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()

@@ -26,6 +26,14 @@ final class PanelModel: ObservableObject {
   @Published private(set) var running: String?  // title of the action in flight
   @Published private(set) var result: String?
   @Published private(set) var error: String?
+  /// T28 (PanelResult.swift): how a result is shown (⇥), its diff and, without one, why. Only the
+  /// newest action's result sets them (H5). `diffSource`: the clip's text while an edit runs.
+  @Published var resultView = ResultView.result
+  @Published var diff: Diff.Result?
+  @Published var diffNote: String?
+  var diffSource: String?
+  var postPaste = true  // checks: false, a paste only writes the pasteboard (never ⌘V)
+  var diffDelay = Duration.zero  // checks: holds a diff back while a test acts
   /// ⌥ held while the panel is open: the preview shows a secret's value (never the list or menu).
   @Published var peek = false
   /// Hold-to-cycle (T15): a step was taken with ⌘ held, so releasing ⌘ pastes `armedId`. The list
@@ -68,9 +76,9 @@ final class PanelModel: ObservableObject {
   private lazy var index = try? VectorIndex(path: store.path, deviceId: store.deviceId)
   private var actionTask: Task<Void, Never>?
   /// Bumps on every action start: only the newest action may set a result.
-  private var actionGen = 0
+  private(set) var actionGen = 0
   /// The clip the current result belongs to.
-  private var actionClip: String?
+  private(set) var actionClip: String?
   /// Preview thumbnails by clip id (T13): bounded, decoded off the main thread.
   private let thumbs: NSCache<NSString, NSImage> = {
     let c = NSCache<NSString, NSImage>()
@@ -258,19 +266,6 @@ final class PanelModel: ObservableObject {
     actionSelection = 0
   }
 
-  /// ↩: paste the AI result, run the chosen action, or paste the clip.
-  func enter(forcePlain: Bool) {
-    if consent != nil {
-      confirmCloud()
-    } else if result != nil {
-      pasteResult(forcePlain: forcePlain)
-    } else if focus == .actions {
-      runAction()
-    } else {
-      paste(forcePlain: forcePlain)
-    }
-  }
-
   /// Esc: step back one level. Returns false when there's nothing to step back from (→ close).
   func back() -> Bool {
     if download != nil {  // the paste is off; the download itself goes on in the background
@@ -301,7 +296,8 @@ final class PanelModel: ObservableObject {
     }
     close()
     used(clip)  // T23: a code also goes within 60 s
-    Paster.paste(clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain)
+    Paster.paste(
+      clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain, post: postPaste)
     learn(clip, skips: true)  // T24, off the ⌘V path
   }
 
@@ -400,8 +396,13 @@ final class PanelModel: ObservableObject {
     else { return }
     let action = actions[actionSelection]
     actionClip = clip.id
+    diffSource = action.diffable ? text : nil
     switch action.engine {
     case .local(let transform):
+      actionTask?.cancel()  // an earlier action's result (or diff) can't land over this one
+      actionGen += 1
+      (running, error) = (nil, nil)  // its task never clears them once cancelled
+      clearResultView()
       if let r = transform(text) {
         result = r
       } else {
@@ -446,7 +447,7 @@ final class PanelModel: ObservableObject {
     }
   }
 
-  private func confirmCloud() {
+  func confirmCloud() {
     guard let c = consent else { return }
     consent = nil
     if c.escalated == nil { CloudAI.grantConsent(c.action.id) }
@@ -469,30 +470,20 @@ final class PanelModel: ObservableObject {
     actionGen += 1
     let gen = actionGen
     actionClip = selected?.id
+    let original = diffSource
     (running, result, error) = (label, nil, nil)
+    clearResultView()
     actionTask = Task {
       do {
         let r = try await work()
         guard gen == actionGen, !Task.isCancelled else { return }
         result = r
+        if let original { showDiff(original, r, gen) }
       } catch {
         guard gen == actionGen, !Task.isCancelled else { return }
         self.error = describe(error)
       }
       running = nil
-    }
-  }
-
-  /// Saves the result as a new clip (linked to its source) and pastes it.
-  private func pasteResult(forcePlain: Bool) {
-    guard let r = result, let source = selected, source.id == actionClip else { return }
-    let new = NewClip(
-      kind: classify(r).kind, text: r, sourceApp: source.sourceApp,
-      contentHash: Watcher.hash("text", Data(r.utf8)), derivedFrom: source.id)
-    guard let id = try? store.upsert(new), let clip = try? store.clip(id: id) else { return }
-    close()
-    undoCenter.pastedAI {
-      Paster.paste(clip, blobs: [], target: target?.bundleIdentifier, forcePlain: forcePlain)
     }
   }
 
@@ -503,6 +494,8 @@ final class PanelModel: ObservableObject {
     result = nil
     error = nil
     consent = nil
+    diffSource = nil
+    clearResultView()
   }
 
   /// The preview picture if it's ready, else nil (and a load starts). Never decodes on the main

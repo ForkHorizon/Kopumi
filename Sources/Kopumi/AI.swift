@@ -67,6 +67,8 @@ struct ClipAction: Identifiable {
   let symbol: String
   let kinds: Set<ClipKind>
   let engine: Engine
+  /// T28: an edit of the clip (fix, shorter, formal, friendly): its result is shown as a diff.
+  var diffable = false
 
   /// Where it runs, shown next to the action: nothing for instant local transforms.
   var badge: String? {
@@ -93,19 +95,21 @@ struct ClipAction: Identifiable {
       engine: .local(hexToRGB)),
     .init(
       id: "fix", title: "Fix grammar & spelling", symbol: "checkmark.circle", kinds: [.text],
-      engine: .onDevice("Fix grammar, spelling and punctuation. Change nothing else.")),
+      engine: .onDevice("Fix grammar, spelling and punctuation. Change nothing else."),
+      diffable: true),
     .init(
       id: "shorter", title: "Make shorter", symbol: "scissors", kinds: [.text],
-      engine: .onDevice("Rewrite this to be about half as long, keeping every key fact.")),
+      engine: .onDevice("Rewrite this to be about half as long, keeping every key fact."),
+      diffable: true),
     .init(
       id: "bullets", title: "Turn into bullet list", symbol: "list.bullet", kinds: [.text],
       engine: .onDevice("Turn this into a concise Markdown bullet list.")),
     .init(
       id: "formal", title: "More formal", symbol: "briefcase", kinds: [.text],
-      engine: .onDevice("Rephrase in a more formal, professional tone.")),
+      engine: .onDevice("Rephrase in a more formal, professional tone."), diffable: true),
     .init(
       id: "friendly", title: "Friendlier", symbol: "face.smiling", kinds: [.text],
-      engine: .onDevice("Rephrase in a warmer, friendlier tone.")),
+      engine: .onDevice("Rephrase in a warmer, friendlier tone."), diffable: true),
     .init(
       id: "extract", title: "Extract todos, dates & contacts", symbol: "checklist",
       kinds: [.text, .table],
