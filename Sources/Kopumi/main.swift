@@ -109,6 +109,17 @@ if CommandLine.arguments.contains("--diagnostics") {  // the on-disk DB, read-on
     exit(1)
   }
 }
+if let i = CommandLine.arguments.firstIndex(of: "--check-migrate"),  // T26: a COPY of a database
+  i + 1 < CommandLine.arguments.count
+{
+  do {
+    try checkMigrateCopy(path: CommandLine.arguments[i + 1])
+    exit(0)
+  } catch {
+    print("migrate check failed:", error)
+    exit(1)
+  }
+}
 if CommandLine.arguments.contains("--check-ai") {  // real on-device models; no UI
   Task {
     await runAIChecks()

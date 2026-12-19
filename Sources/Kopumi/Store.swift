@@ -185,6 +185,17 @@ final class Store: @unchecked Sendable {
       DELETE FROM usage WHERE clipId=old.id; DELETE FROM affinity WHERE clipId=old.id;
     END;
     """,
+    // v10 (T26): normalized text for substring search (Store.searchTextFor, set in Swift on every
+    // write of text/title/ocr). A secret or a tombstone never keeps one, whichever path made it.
+    // clips_tri (trigram) is created by ensureTrigram: it needs SQLite ≥ 3.43.
+    """
+    ALTER TABLE clips ADD COLUMN searchText TEXT;
+    INSERT OR REPLACE INTO kv(key, value) VALUES('searchText.backfill', '1');
+    CREATE TRIGGER clips_st_gone AFTER UPDATE ON clips
+      WHEN (new.sensitive=1 OR new.deleted=1) AND new.searchText IS NOT NULL BEGIN
+      UPDATE clips SET searchText=NULL WHERE rowid=new.rowid;
+    END;
+    """,
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -245,6 +256,7 @@ final class Store: @unchecked Sendable {
     // The checkpoint flushes the old index (it may hold secrets indexed before v4) out of the WAL.
     // A conversion VACUUM that crashed before its reindex: the index may point at renumbered rows.
     hlc = try Hlc.shared(path: path) { Int64(try kv("hlc") ?? "") ?? 0 }
+    try setUpSubstring()  // T26 (Search.swift): may ask for a reindex
     let reindexPending = try kv(Self.reindexPendingKey) != nil
     if version < Self.migrations.count || reindexPending {
       try reindex()
@@ -266,7 +278,9 @@ final class Store: @unchecked Sendable {
   }
 
   /// Search index = live, non-secret clips, from scratch. O(history).
-  func reindex() throws { try exec("BEGIN; \(Self.reindexSQL) COMMIT;") }
+  func reindex() throws {
+    try exec("BEGIN; \(Self.reindexSQL) \(Self.trigramOK ? Self.trigramFillSQL : "") COMMIT;")
+  }
 
   /// Live clips a prune could remove (pinned ones never are).
   func liveCount() throws -> Int {
@@ -321,6 +335,7 @@ final class Store: @unchecked Sendable {
           c.sensitive ? c.title : nil, deviceId, c.pixelKey,
         ]
       ) { id = self.text($0, 0)! }
+      try refreshSearchText(id: id)  // T26
       // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
       if c.sensitive { try run("DELETE FROM embeddings WHERE clipId=?", [id]) }
       // Never on a secret row: a re-copy of text marked secret by hand still carries its rich text.
@@ -365,8 +380,9 @@ final class Store: @unchecked Sendable {
     try search(SearchQuery(query), limit: limit)
   }
 
-  /// Keyword search (word-prefix match over text, title, OCR) + filters, newest first.
-  func search(_ q: SearchQuery, limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
+  /// Tier A: keyword search (word-prefix match over text, title, OCR) + filters, newest first.
+  /// `search` (Search.swift) appends substring hits below these.
+  func prefixSearch(_ q: SearchQuery, limit: Int, now: Int64) throws -> [Clip] {
     var from = "clips"
     var conds = [Self.visible]
     var args: [Any?] = [now]
@@ -476,6 +492,7 @@ final class Store: @unchecked Sendable {
         title=CASE WHEN \(fresh) THEN ?2 ELSE title END
       WHERE id=?5 AND deleted=0
       """, [title, ocr, now, id], now: now)
+    try refreshSearchText(id: id)  // T26
     if let e = embedding {
       try run(
         """
@@ -530,7 +547,7 @@ final class Store: @unchecked Sendable {
     DBError(message: String(cString: sqlite3_errmsg(db)), code: sqlite3_errcode(db) & 0xFF)
   }
 
-  private func exec(_ sql: String) throws {
+  func exec(_ sql: String) throws {
     defer { Self.bumpVersion() }
     guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
       let e = error()

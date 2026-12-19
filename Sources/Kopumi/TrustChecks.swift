@@ -235,15 +235,18 @@ func checkPairingLinkSecret() throws {
   // as stored before the fix
   try store!.run("UPDATE clips SET sensitive=0, expiresAt=NULL, dirty=0")
   try store!.run("UPDATE clips SET pinned=1, title='Old', lastUsedBy=NULL WHERE id=?", [keep])
-  // v5 (T09), v6 and v7 (T10), v8 (T13), v9 (T24) weren't there either
+  // v5 (T09), v6 and v7 (T10), v8 (T13), v9 (T24), v10 (T26) weren't there either
   try store!.run("DROP INDEX clips_pixel")
   for t in [
     "TRIGGER usage_gone", "TRIGGER usage_dropped", "TABLE usage", "TABLE affinity",
-    "TABLE kindAffinity",
+    "TABLE kindAffinity", "TRIGGER clips_st_gone", "TRIGGER clips_tri_ai", "TRIGGER clips_tri_ad",
+    "TRIGGER clips_tri_au", "TABLE clips_tri",
   ] {
     try store!.run("DROP \(t)")
   }
-  for col in ["localOnly", "extra", "pinnedAt", "titleAt", "titleSrc", "lastUsedBy", "pixelKey"] {
+  for col in [
+    "localOnly", "extra", "pinnedAt", "titleAt", "titleSrc", "lastUsedBy", "pixelKey", "searchText",
+  ] {
     try store!.run("ALTER TABLE clips DROP COLUMN \(col)")
   }
   try store!.run("PRAGMA user_version = 2")

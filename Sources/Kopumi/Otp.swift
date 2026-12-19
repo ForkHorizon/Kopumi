@@ -119,6 +119,7 @@ extension Store {
       UPDATE clips SET kind='text', sensitive=0, expiresAt=NULL, title=NULL, meta=NULL,
         enrichedAt=NULL, updatedAt=max(?1, updatedAt + 1), dirty=1 WHERE id=?2
       """, [id], now: now)
+    try refreshSearchText(id: id)  // T26: a kept code is searchable
     try run("INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(hash), "1"])
   }
 }

@@ -108,6 +108,21 @@ private func snapshotFilters(_ store: Store, _ model: PanelModel, _ dir: String)
   model.reset()
   model.query = "links"
   try render(panel(model), "\(dir)/panel-filter-auto-light.png", .aqua)
+  try snapshotSubstring(store, model, dir)  // T26 (resets the panel)
+}
+
+/// T26: a hash fragment from line 30 of a long clip: found by substring, bold and scrolled to.
+@MainActor
+private func snapshotSubstring(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  let key = "deploy: key fingerprint 3f786850e387550fdab836ed7e6dc881de23001b ok"
+  let log = (1...40).map { $0 == 30 ? key : "step \($0): ok" }.joined(separator: "\n")
+  try store.upsert(
+    NewClip(kind: .text, text: log, sourceApp: "com.apple.Terminal", contentHash: "t26"),
+    now: nowMs() - 3_600_000)
+  model.reset()
+  model.query = "e387550f"
+  try render(panel(model), "\(dir)/panel-substring-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-substring-dark.png", .darkAqua)
   model.reset()
 }
 

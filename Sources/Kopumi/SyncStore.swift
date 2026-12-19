@@ -459,6 +459,7 @@ extension Store {
         secret, secret ? now + Store.sensitiveTTL : nil, push,
       ])
     if secret { try run("DELETE FROM embeddings WHERE clipId=?", [r.id]) }
+    try refreshSearchText(id: r.id)  // T26
     if r.deleted {
       try run("DELETE FROM blobs WHERE clipId=?", [r.id])
       try run("DELETE FROM embeddings WHERE clipId=?", [r.id])

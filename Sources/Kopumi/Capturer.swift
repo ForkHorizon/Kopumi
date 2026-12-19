@@ -87,7 +87,13 @@ actor Capturer {
   /// Launch no longer rebuilds the search index; this checks it later and repopulates it only
   /// when it's broken.
   func checkIndex() {
-    do { try store.run("INSERT INTO clips_fts(clips_fts) VALUES('integrity-check')") } catch {
+    do {
+      try store.run("INSERT INTO clips_fts(clips_fts) VALUES('integrity-check')")
+      // T26: a broken trigram index too (else maintenance stops at its optimize step)
+      if Store.trigramOK {
+        try store.run("INSERT INTO clips_tri(clips_tri) VALUES('integrity-check')")
+      }
+    } catch {
       print("search index:", error, "- repopulating")
       try? store.reindex()
     }
