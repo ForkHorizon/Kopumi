@@ -25,7 +25,7 @@ final class PanelModel: ObservableObject {
   @Published var hovered: String?
   @Published private(set) var running: String?  // title of the action in flight
   @Published private(set) var result: String?
-  @Published private(set) var error: String?
+  @Published var error: String?  // set from extensions too (CloudPanel.swift)
   /// T28 (PanelResult.swift): how a result is shown (⇥), its diff and, without one, why. Only the
   /// newest action's result sets them (H5). `diffSource`: the clip's text while an edit runs.
   @Published var resultView = ResultView.result
@@ -34,6 +34,8 @@ final class PanelModel: ObservableObject {
   var diffSource: String?
   var postPaste = true  // checks: false, a paste only writes the pasteboard (never ⌘V)
   var diffDelay = Duration.zero  // checks: holds a diff back while a test acts
+  /// Snapshots: stands in for the CLI, so a rendered "running" state never starts a real one.
+  var cloudSeam: (@Sendable (String) async throws -> String)?
   /// ⌥ held while the panel is open: the preview shows a secret's value (never the list or menu).
   @Published var peek = false
   /// Hold-to-cycle (T15): a step was taken with ⌘ held, so releasing ⌘ pastes `armedId`. The list
@@ -45,7 +47,9 @@ final class PanelModel: ObservableObject {
   private var refreshOnDisarm = false
   /// A cloud action waiting for "send this text to the CLI?" confirmation. `escalated` = an
   /// on-device action too long for the on-device model: always asked, never remembered.
-  @Published private(set) var consent: (action: ClipAction, prompt: String, escalated: String?)?
+  @Published var consent: CloudSend?  // T29 (CloudPanel.swift)
+  /// T29: the cloud run in flight, for the "leaves this Mac" line (with its newest stderr line).
+  @Published var cloudRun: CloudRun?
   var target: NSRunningApplication?
   /// T24 (Suggest.swift): the suggested rows' reasons (empty query only); a password field: none.
   var whyById: [String: Suggestion.Why] = [:]
@@ -409,22 +413,22 @@ final class PanelModel: ObservableObject {
         error = "Couldn't apply “\(action.title)” to this clip."
       }
     case .onDevice(let task):
-      // ponytail: ~4k-token window ≈ 6k chars; longer text may go to the cloud CLI, but only after
-      // asking every time (consent for this action was given for on-device, not for the cloud).
-      if text.count > 6_000 {
-        guard CloudAI.isEnabled else {
-          error = "Too long for on-device AI (\(text.count) characters)."
+      // Longer text may go to the cloud CLI, but only after asking every time (consent for this
+      // action was given for on-device, not for the cloud). Never silently (T00 H6, T29).
+      if text.count > OnDeviceAI.maxCharacters {
+        guard CloudAI.isReady else {
+          error = "Too long for on-device AI (\(text.count) characters). Enable a CLI or trim."
           return
         }
-        consent = (
-          action, CloudAI.prompt(task: task, text: text),
-          "Too long for on-device AI (\(text.count) characters). Send to \(CloudAI.name)?"
-        )
+        askCloud(
+          action, task: task, text: text,
+          escalated:
+            "Too long for on-device AI (\(text.count) characters). Send to \(CloudAI.name)?")
       } else {
         runOnDevice(action.title, task: task, text: text)
       }
     case .cloud(let task):
-      askCloud(action, CloudAI.prompt(task: task, text: text))
+      askCloud(action, task: task, text: text)
     }
   }
 
@@ -439,27 +443,6 @@ final class PanelModel: ObservableObject {
     }
   }
 
-  private func askCloud(_ action: ClipAction, _ prompt: String) {
-    if CloudAI.hasConsent(action.id) {
-      runCloud(action.title, prompt)
-    } else {
-      consent = (action, prompt, nil)
-    }
-  }
-
-  func confirmCloud() {
-    guard let c = consent else { return }
-    consent = nil
-    if c.escalated == nil { CloudAI.grantConsent(c.action.id) }
-    runCloud(c.action.title, c.prompt)
-  }
-
-  private func runCloud(_ title: String, _ prompt: String) {
-    start("\(title) in \(CloudAI.name)", describe: CloudAI.describe) {
-      try await CloudAI.run(prompt)
-    }
-  }
-
   /// One cancellable action at a time; esc, a new selection or a new action cancels it (and kills
   /// a running CLI). A stale action's result never lands.
   func start(
@@ -471,7 +454,7 @@ final class PanelModel: ObservableObject {
     let gen = actionGen
     actionClip = selected?.id
     let original = diffSource
-    (running, result, error) = (label, nil, nil)
+    (running, result, error, cloudRun) = (label, nil, nil, nil)
     clearResultView()
     actionTask = Task {
       do {
@@ -494,6 +477,7 @@ final class PanelModel: ObservableObject {
     result = nil
     error = nil
     consent = nil
+    cloudRun = nil
     diffSource = nil
     clearResultView()
   }

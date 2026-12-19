@@ -4,6 +4,8 @@ import FoundationModels
 
 /// Apple's on-device model (Foundation Models). Free, private, offline; small context window.
 enum OnDeviceAI {
+  // ponytail: ~4k-token window ≈ 6k characters; longer text may go to the cloud CLI, after asking.
+  static let maxCharacters = 6_000
   static let actionInstructions = """
     You transform text the user copied. Reply with only the transformed text: no preamble, \
     no explanation, no surrounding quotes, no code fences unless the output is code. \
@@ -70,13 +72,23 @@ struct ClipAction: Identifiable {
   /// T28: an edit of the clip (fix, shorter, formal, friendly): its result is shown as a diff.
   var diffable = false
 
-  /// Where it runs, shown next to the action: nothing for instant local transforms.
-  var badge: String? {
+  /// T29: where it runs for this clip, shown next to the action: nothing for instant local
+  /// transforms; "<CLI> ↗" whenever the text would leave this Mac (always after asking).
+  @MainActor func badge(for clip: Clip) -> String? {
     switch engine {
     case .local: nil
-    case .onDevice: "AI"
-    case .cloud: CloudAI.name.uppercased()
+    case .onDevice:
+      (clip.text?.count ?? 0) <= OnDeviceAI.maxCharacters
+        ? "On-device"
+        : CloudAI.isReady ? "\(CloudAI.name) ↗" : "Too long for on-device. Enable a CLI or trim"
+    case .cloud: "\(CloudAI.name) ↗"
     }
+  }
+
+  /// T29: an on-device action on a clip too long for it, with no CLI to send it to.
+  @MainActor func isDisabled(for clip: Clip) -> Bool {
+    guard case .onDevice = engine else { return false }
+    return (clip.text?.count ?? 0) > OnDeviceAI.maxCharacters && !CloudAI.isReady
   }
 
   static let all: [ClipAction] = [
@@ -155,10 +167,11 @@ struct ClipAction: Identifiable {
       ?? "English"
   }()
 
-  /// Secrets never get actions, so their text can't reach a model or a CLI.
-  static func available(for clip: Clip) -> [ClipAction] {
+  /// Secrets never get actions, so their text can't reach a model or a CLI. Cloud actions only
+  /// when the chosen CLI is installed (T29: no exit 127 on the first click).
+  @MainActor static func available(for clip: Clip) -> [ClipAction] {
     guard !clip.sensitive, clip.text != nil else { return [] }
-    let pool = CloudAI.isEnabled ? all + cloud : all
+    let pool = CloudAI.isReady ? all + cloud : all
     return pool.filter { $0.kinds.contains(clip.kind) }
   }
 }

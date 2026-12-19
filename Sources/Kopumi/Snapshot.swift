@@ -78,10 +78,50 @@ func snapshotPanel(to dir: String) throws {
   try snapshotSync(store, to: dir)
   try snapshotAccess(model, to: dir)
   try snapshotHook(to: dir)
-  if let i = model.actions.firstIndex(where: { $0.id == "cloud.summarize" }) {
-    model.runAction(i)  // first use of a cloud action → asks before sending
-    try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
+  try snapshotCloud(store, model, dir)
+}
+
+/// T29: per-clip badges, the consent sheet (exact command, size, a masked key) and the running
+/// line. A seam stands in for the CLI: nothing is started or sent.
+@MainActor
+private func snapshotCloud(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  let saved = UserDefaults.standard.string(forKey: CloudAI.commandKey)
+  let consentKey = "cloudConsent.\(CloudAI.presets[1].command).cloud.summarize"
+  defer {
+    UserDefaults.standard.set(saved, forKey: CloudAI.commandKey)
+    UserDefaults.standard.removeObject(forKey: consentKey)
   }
+  CloudAI.command = CloudAI.presets[1].command
+  CloudAI.found["claude"] = true
+  UserDefaults.standard.removeObject(forKey: consentKey)  // the sheet must show
+  model.cloudSeam = { _ in
+    try await Task.sleep(for: .seconds(30))
+    return ""
+  }
+  defer { model.cloudSeam = nil }
+  let key = "sk-" + String(repeating: "Zy9Xw8Vu", count: 4)
+  let text = "Deploy notes: rotate \(key) after Friday's release, then tell the team in #launch."
+  try store.upsert(NewClip(kind: .text, text: text, contentHash: "text:" + text))
+  model.reset()
+  model.selection = model.clips.firstIndex { $0.text == text } ?? 0
+  guard let i = model.actions.firstIndex(where: { $0.id == "cloud.summarize" }) else { return }
+  (model.focus, model.actionSelection) = (.actions, i)
+  try render(panel(model), "\(dir)/panel-actions-badges-light.png", .aqua)
+  model.runAction(i)  // first use of a cloud action → asks before sending
+  try render(panel(model), "\(dir)/panel-consent-light.png", .aqua)
+  try render(panel(model), "\(dir)/panel-consent-dark.png", .darkAqua)
+  model.confirmCloud()
+  try render(panel(model), "\(dir)/panel-running-light.png", .aqua)
+  _ = model.back()
+  // Too long for on-device: "Claude Code ↗" (asks first), or a dimmed row with cloud off.
+  let long = String(repeating: "Release checklist item, owner and due date. ", count: 160)
+  try store.upsert(NewClip(kind: .text, text: long, contentHash: "text:" + long))
+  model.reset()
+  model.selection = model.clips.firstIndex { $0.text == long } ?? 0
+  model.focus = .actions
+  try render(panel(model), "\(dir)/panel-long-cloud-light.png", .aqua)
+  CloudAI.command = ""
+  try render(panel(model), "\(dir)/panel-long-off-light.png", .aqua)
 }
 
 /// T28: a Fix result as a diff (a changed number and name flagged), then a rewrite's note.
