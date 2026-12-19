@@ -26,7 +26,9 @@ struct MatchText: View {
 
   /// `head`: the lines before the match's line (empty without a match); `line`: the rest, from the
   /// match's line on, the match bold and tinted (not colour alone).
-  static func split(_ text: String, _ query: String) -> (head: String, line: AttributedString) {
+  nonisolated static func split(
+    _ text: String, _ query: String
+  ) -> (head: String, line: AttributedString) {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let loose: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
     guard !q.isEmpty, let r = text.range(of: q, options: loose)
