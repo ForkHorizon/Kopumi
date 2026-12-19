@@ -377,6 +377,7 @@ private let frozenMigrations = [
   "c4b3ffdce2d4af49da80126b5f7d7d479bcc23ca5f4670be1a2235c1bd3bf4bc",  // v8 pixelKey (T13)
   "af9326a4e4685d3bf1c54d1de2f0e9525328c8f51c5f0ccadbf97c9d07760b5a",  // v9 paste learning (T24)
   "d22c8c5ecde9d0e5ff63a2ab91feefe26f254880ff5cc0061817bf11c50951d8",  // v10 searchText (T26)
+  "e68b87609927d80b641887fabd8c7f33eee669b0b726743d2304e97f823bc6c4",  // v11 copiedAt (T27)
 ]
 
 @MainActor
@@ -498,6 +499,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   precondition(ok154, "A saw the delete")
 
   try await checkDeferredDelete(a, b)
+  try await checkForgetRelay(a, b)  // T27
   try await checkLiveRelay(a, b)
 
   var req = URLRequest(url: account.base)

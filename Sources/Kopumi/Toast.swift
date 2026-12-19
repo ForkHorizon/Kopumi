@@ -34,14 +34,18 @@ enum Toast {
   static var avoid: () -> NSRect? = { nil }
 
   /// `undo`: a HUD with an Undo button (UndoCenter.shared); otherwise the plain text toast.
-  static func show(text: String, subtitle: String?, undo: Bool) {
+  static func show(text: String, subtitle: String?, undo: Bool, extra: HUDExtra? = nil) {
     guard undo else { return show(text: subtitle.map { text + " · " + $0 } ?? text) }
     undoGen += 1
     let g = undoGen
     let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
     Task.detached(priority: .userInitiated) {  // AX: up to 150 ms, never on main
       let caret = pid.flatMap { Caret.rect(pid: $0) }
-      await MainActor.run { if g == undoGen { presentUndo(text, subtitle, caret: caret, gen: g) } }
+      await MainActor.run {
+        guard g == undoGen else { return }
+        let view = UndoHUDView(text: text, subtitle: subtitle, extra: extra) { KeyTap.onUndo() }
+        presentUndo(view, caret: caret, gen: g)
+      }
     }
   }
 
@@ -51,7 +55,7 @@ enum Toast {
     undoPanel?.orderOut(nil)
   }
 
-  private static func presentUndo(_ text: String, _ subtitle: String?, caret: CGRect?, gen: Int) {
+  private static func presentUndo(_ view: UndoHUDView, caret: CGRect?, gen: Int) {
     let p =
       undoPanel
       ?? {
@@ -70,8 +74,7 @@ enum Toast {
         return p
       }()
     p.sharingType = Prefs.sharingType
-    let host = HUDHost(
-      rootView: UndoHUDView(text: text, subtitle: subtitle) { KeyTap.onUndo() })
+    let host = HUDHost(rootView: view)
     host.onHover = { inside in
       guard gen == undoGen else { return }
       if inside { undoHide?.cancel() } else { scheduleUndoHide(p, after: 2, gen: gen) }
@@ -225,15 +228,24 @@ final class HUDHost: NSHostingView<UndoHUDView> {
 struct UndoHUDView: View {
   let text: String
   let subtitle: String?
+  var extra: HUDExtra?
   let undo: () -> Void
+  @State private var extraDone = false
 
   var body: some View {
     HStack(spacing: 14) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(text).font(.system(size: 12, weight: .medium))
+        Text(text).font(.system(size: 12, weight: .medium)).lineLimit(1).layoutPriority(1)
         if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.muted) }
       }
       Spacer(minLength: 0)
+      if let extra, !extraDone {
+        Button(extra.title) {
+          extra.run()
+          extraDone = true
+        }
+        .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
+      }
       Button(action: undo) {
         HStack(spacing: 5) {
           Text("Undo").font(.system(size: 12, weight: .semibold))
@@ -244,7 +256,7 @@ struct UndoHUDView: View {
       .accessibilityLabel("Undo")
     }
     .padding(.horizontal, 12).padding(.vertical, 9)
-    .frame(minWidth: 220, maxWidth: 360)
+    .frame(minWidth: 220, maxWidth: 460)  // T27: room for a second button
     .foregroundStyle(Theme.ink)
     .background(Theme.surface, in: .rect(cornerRadius: 8))
     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))

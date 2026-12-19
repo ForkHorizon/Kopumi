@@ -14,6 +14,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkSuggestions()  // T24
       try await checkDoubleCopyMerge()
       try checkUndo()
+      try await checkForget()  // T27
       try await checkClearCommitOnQuit()
       try await checkCaptureOffMain()
       try await checkImagePipeline()
@@ -190,16 +191,9 @@ final class MenuController: NSObject, NSMenuDelegate {
       if !c.sensitive, let t = c.text { item.toolTip = String(t.prefix(500)) }
     }
     menu.addItem(.separator())
-    if let until = Prefs.pausedUntil, Prefs.isPaused {
-      let note =
-        until == .distantFuture
-        ? "" : " (paused until \(until.formatted(date: .omitted, time: .shortened)))"
-      add("Resume Capture" + note, #selector(resume))
-    } else {
-      add("Pause for 1 Hour", #selector(pauseHour))
-      add("Pause Until Resumed", #selector(pauseIndefinitely))
-    }
-    add("Clear History", #selector(clearHistory))
+    addForgetRows()  // T27 (Forget.swift): forget, pause, Clear History
+    addPauseRows()
+    add(syncOn ? "Clear History on All Devices…" : "Clear History", #selector(clearHistory))
     addNativeToggle()
     menu.addItem(.separator())
     add("Settings…", #selector(openSettings), key: ",")
@@ -276,7 +270,7 @@ final class MenuController: NSObject, NSMenuDelegate {
   @objc func restartHook() { KeyTap.restart() }  // the next tick shows the result
 
   @discardableResult
-  private func add(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+  func add(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
     let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
     item.target = self
     return item
@@ -297,22 +291,18 @@ final class MenuController: NSObject, NSMenuDelegate {
     Paster.paste(clip, blobs: blobs)
   }
 
-  /// No confirm: hidden at once, committed after 10 s unless undone (T18).
-  @objc func clearHistory() { UndoCenter.shared.clearHistory(store: store, capturer: capturer) }
+  /// Hidden at once, committed after 10 s unless undone (T18); confirmed first when it would
+  /// reach other devices (T27).
+  @objc func clearHistory() {
+    guard !syncOn || confirmClearEverywhere() else { return }
+    UndoCenter.shared.clearHistory(store: store, capturer: capturer)
+  }
   @objc func openSettings() {
     Windows.show(
       "settings", title: "Kopumi Settings", size: NSSize(width: 520, height: 640), SettingsView())
   }
   @objc func showAccessSheet() { showAccessHelp() }
   @objc func checkAccess() { AccessGuard.shared?.refresh(manual: true) }
-  @objc func pauseHour() { setPause(Date().addingTimeInterval(3600)) }
-  @objc func pauseIndefinitely() { setPause(.distantFuture) }
-  @objc func resume() { setPause(nil) }
-
-  private func setPause(_ until: Date?) {
-    Prefs.pausedUntil = until
-    onPauseChange()
-  }
 }
 
 let menuController = MenuController(store: store)

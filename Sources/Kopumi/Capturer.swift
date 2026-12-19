@@ -34,7 +34,9 @@ actor Capturer {
     let id = try store.upsert(clip, id: id)
     // ponytail: the full prune runs only past +50 and when the panel or menu opens; a copy only
     // pays a count. Secret expiry is enforced at read time meanwhile.
-    if try store.liveCount() > Prefs.maxItems + 50 { try store.prune(maxItems: Prefs.maxItems) }
+    if try store.liveCount() > Prefs.maxItems + 50 {
+      try store.prune(maxItems: Prefs.maxItems, maxAgeDays: Prefs.maxAgeDays)
+    }
     return id
   }
 
@@ -66,7 +68,7 @@ actor Capturer {
   }
 
   func prune() {
-    try? store.prune(maxItems: Prefs.maxItems)
+    try? store.prune(maxItems: Prefs.maxItems, maxAgeDays: Prefs.maxAgeDays)
     do {
       try store.enforceSize(
         maxBytes: Prefs.maxBytes, onFull: Prefs.onFull, archiveDir: Prefs.archiveDir)

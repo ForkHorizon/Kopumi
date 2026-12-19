@@ -195,6 +195,12 @@ private func snapshotHook(to dir: String) throws {
     text: "Pasted the AI result", subtitle: "Undo restores the clipboard"
   ) {}
   try render(ai, "\(dir)/hud-undo-ai-dark.png", .darkAqua)
+  let forget = UndoHUDView(  // T27
+    text: "Forgotten on all your devices", subtitle: "“my recovery phrase is …”",
+    extra: HUDExtra(title: "Also Clear Clipboard") {}
+  ) {}
+  try render(forget, "\(dir)/hud-forget-light.png", .aqua)
+  try render(forget, "\(dir)/hud-forget-dark.png", .darkAqua)
   try render(
     ToastView(text: Paster.passthroughNote).frame(width: 320), "\(dir)/hud-passthrough-light.png",
     .aqua)

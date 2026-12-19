@@ -64,7 +64,7 @@ func checkDoubleCopyMerge() async throws {
     let undo = UndoCenter()
     var timers: [@MainActor () -> Void] = []
     undo.schedule = { _, work in timers.append(work) }
-    undo.hud = { _, _ in }
+    undo.hud = { _, _, _ in }
     defer { undo.commitPending() }
     let pb = NSPasteboard(name: .init("kopumi-check-double"))
     defer { pb.releaseGlobally() }
@@ -240,12 +240,13 @@ func checkPairingLinkSecret() throws {
   for t in [
     "TRIGGER usage_gone", "TRIGGER usage_dropped", "TABLE usage", "TABLE affinity",
     "TABLE kindAffinity", "TRIGGER clips_st_gone", "TRIGGER clips_tri_ai", "TRIGGER clips_tri_ad",
-    "TRIGGER clips_tri_au", "TABLE clips_tri",
+    "TRIGGER clips_tri_au", "TABLE clips_tri", "INDEX clips_copied",
   ] {
     try store!.run("DROP \(t)")
   }
   for col in [
     "localOnly", "extra", "pinnedAt", "titleAt", "titleSrc", "lastUsedBy", "pixelKey", "searchText",
+    "copiedAt",
   ] {
     try store!.run("ALTER TABLE clips DROP COLUMN \(col)")
   }

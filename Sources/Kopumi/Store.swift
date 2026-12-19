@@ -196,6 +196,7 @@ final class Store: @unchecked Sendable {
       UPDATE clips SET searchText=NULL WHERE rowid=new.rowid;
     END;
     """,
+    copiedAtMigration,  // v11 (T27, Forget.swift)
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -307,14 +308,16 @@ final class Store: @unchecked Sendable {
       try run(
         """
         INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, meta,
-                          contentHash, sensitive, expiresAt, derivedFrom, title, lastUsedBy, pixelKey)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                          contentHash, sensitive, expiresAt, derivedFrom, title, lastUsedBy, pixelKey,
+                          copiedAt)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(contentHash) DO UPDATE SET
           -- a re-copy is a use here; it only has to beat the old one (a skewed device's version
           -- mustn't push it hours ahead), the row's version grows past any (see Store.stamped)
           lastUsedAt=max(excluded.updatedAt, clips.lastUsedAt + 1),
           updatedAt=max(excluded.updatedAt, clips.updatedAt + 1),
           lastUsedBy=excluded.lastUsedBy, sourceApp=excluded.sourceApp,
+          copiedAt=excluded.copiedAt,  -- T27: a re-copy is a copy (touch, a paste, never sets it)
           -- T23: plain text stored before codes counted becomes a code when copied as one (a pinned
           -- twin stays plain, see notSecretApplied; a secret stays masked)
           kind=CASE WHEN excluded.kind='otp' AND clips.sensitive=0 THEN 'otp' ELSE clips.kind END,
@@ -332,7 +335,7 @@ final class Store: @unchecked Sendable {
           id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
           c.sensitive, c.sensitive ? now + (c.kind == .otp ? Self.otpTTL : Self.sensitiveTTL) : nil,
           c.derivedFrom,
-          c.sensitive ? c.title : nil, deviceId, c.pixelKey,
+          c.sensitive ? c.title : nil, deviceId, c.pixelKey, now,
         ]
       ) { id = self.text($0, 0)! }
       try refreshSearchText(id: id)  // T26
