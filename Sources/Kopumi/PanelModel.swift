@@ -422,7 +422,8 @@ final class PanelModel: ObservableObject {
         }
         askCloud(
           action, task: task, text: text,
-          escalated: "Too long for on-device AI (\(text.count) characters). Send to \(CloudAI.name)?")
+          escalated:
+            "Too long for on-device AI (\(text.count) characters). Send to \(CloudAI.name)?")
       } else {
         runOnDevice(action.title, task: task, text: text)
       }

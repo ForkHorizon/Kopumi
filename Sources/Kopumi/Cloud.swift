@@ -35,7 +35,8 @@ enum CloudAI {
   }
   /// A command that is no preset: Kopumi can't tell what it may do (Settings and consent warn).
   static func isCustom(_ command: String) -> Bool {
-    !command.trimmingCharacters(in: .whitespaces).isEmpty && !presets.contains { $0.command == command }
+    let set = !command.trimmingCharacters(in: .whitespaces).isEmpty
+    return set && !presets.contains { $0.command == command }
   }
 
   static func migrate(_ defaults: UserDefaults = .standard) {
@@ -100,7 +101,8 @@ enum CloudAI {
   static func describe(_ error: Error) -> String { error.localizedDescription }
 
   static func prompt(task: String, text: String) -> String {
-    let keep = text.contains("⟦SECRET_") ? " Keep every ⟦SECRET_n⟧ placeholder exactly as it is." : ""
+    let keep =
+      text.contains("⟦SECRET_") ? " Keep every ⟦SECRET_n⟧ placeholder exactly as it is." : ""
     return """
       You are a text tool inside a clipboard app. Do not run commands, read files or edit anything. \
       Reply with only the result: no preamble, no explanation, no code fences unless the result is code.\(keep)
@@ -195,7 +197,7 @@ enum CloudAI {
       let chunk = h.availableData  // what is there now; empty = end of file
       if chunk.isEmpty { return all }
       all.append(chunk)
-      // ponytail: a line split across two chunks shows as its tail; it's only a progress hint.
+      // ponytail: a line split across two chunks shows as two pieces; it's only a progress hint.
       for line in String(decoding: chunk, as: UTF8.self).split(whereSeparator: \.isNewline)
       where !line.allSatisfy(\.isWhitespace) {
         onLine(String(line))

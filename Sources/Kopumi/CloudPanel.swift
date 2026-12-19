@@ -137,4 +137,6 @@ struct RunningLine: View {
 }
 
 /// Never "safe": only what the patterns know is masked.
-private func secretsMasked(_ n: Int) -> String { n == 1 ? "1 secret masked" : "\(n) secrets masked" }
+private func secretsMasked(_ n: Int) -> String {
+  n == 1 ? "1 secret masked" : "\(n) secrets masked"
+}

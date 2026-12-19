@@ -94,7 +94,10 @@ private func snapshotCloud(_ store: Store, _ model: PanelModel, _ dir: String) t
   CloudAI.command = CloudAI.presets[1].command
   CloudAI.found["claude"] = true
   UserDefaults.standard.removeObject(forKey: consentKey)  // the sheet must show
-  model.cloudSeam = { _ in try await Task.sleep(for: .seconds(30)) ; return "" }
+  model.cloudSeam = { _ in
+    try await Task.sleep(for: .seconds(30))
+    return ""
+  }
   defer { model.cloudSeam = nil }
   let key = "sk-" + String(repeating: "Zy9Xw8Vu", count: 4)
   let text = "Deploy notes: rotate \(key) after Friday's release, then tell the team in #launch."
