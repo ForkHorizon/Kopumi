@@ -14,7 +14,8 @@ extension PanelModel {
       action: action, masked: CloudAI.prompt(task: task, text: masked),
       plain: CloudAI.prompt(task: task, text: text), secrets: secrets, escalated: escalated)
     if send.masked.count > CloudAI.maxCharacters {  // before asking: it would be refused anyway
-      error = "Too long to send (\(send.masked.count.formatted()) characters, limit "
+      error =
+        "Too long to send (\(send.masked.count.formatted()) characters, limit "
         + "\(CloudAI.maxCharacters.formatted()))."
     } else if escalated == nil, CloudAI.hasConsent(action.id) {
       runCloud(send, unmasked: false)
