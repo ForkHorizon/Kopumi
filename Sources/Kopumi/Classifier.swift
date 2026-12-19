@@ -317,6 +317,39 @@ func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
   return nil
 }
 
+// T29: masking also covers a whole private key (to its END line, else to the end of the text)
+// and a whole pairing link (detection needs less).
+nonisolated(unsafe) private let maskOnly = [
+  re("-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\\s\\S]*)"),
+  re("kopumi://pair\\?\\S*"),
+]
+nonisolated(unsafe) private let cardNumber = re("\\b(?:\\d[ \\-]?){12,18}\\d\\b")
+
+/// T29: every secret in a longer text, sorted and merged where they overlap: token formats, keyed
+/// values (`api_key=…`, Bearer, `.env`) and Luhn-valid card numbers. Masked before a cloud CLI.
+func secretRanges(_ s: String) -> [Range<String.Index>] {
+  var found = (maskOnly + secretPatterns.map(\.0)).flatMap { s.matches(of: $0).map(\.range) }
+  for (re, kind) in secretContexts {
+    for m in s.matches(of: re) {
+      if let r = m.output[1].range, secretLikeValue(String(s[r]), hashOK: kind != "env secret") {
+        found.append(r)
+      }
+    }
+  }
+  found += s.matches(of: cardNumber).map(\.range).filter {
+    luhn(String(s[$0].filter(\.isNumber)))
+  }
+  var merged: [Range<String.Index>] = []
+  for r in found.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+    if let last = merged.last, r.lowerBound <= last.upperBound {
+      merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
+    } else {
+      merged.append(r)
+    }
+  }
+  return merged
+}
+
 /// What kind of secret this is ("Stripe key", "password", …), or nil when it isn't one.
 func secretKind(_ s: String, sourceApp: String?) -> String? {
   secretMatch(s, sourceApp: sourceApp)?.kind

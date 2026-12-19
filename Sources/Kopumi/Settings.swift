@@ -101,6 +101,7 @@ final class SettingsModel: ObservableObject {
   @Published var loginNote: String?
   @Published var testing = false
   @Published var testResult: String?
+  @Published var detected: [String] = []  // T29: preset CLIs found on this Mac
 
   func setLogin(_ on: Bool) {
     do {
@@ -124,6 +125,7 @@ final class SettingsModel: ObservableObject {
       do {
         let reply = try await CloudAI.run("Reply with only the word OK.", command: command)
         let seconds = (ContinuousClock.now - start).components.seconds
+        if let exe = CloudAI.executable(command) { CloudAI.found[exe] = true }  // it answered
         testResult = "Replied “\(reply.prefix(60))” in \(seconds) s."
       } catch {
         testResult = error.localizedDescription
@@ -290,6 +292,13 @@ struct SettingsView: View {
       )
       .labelsHidden()
       .font(.system(.body, design: .monospaced))
+      .task { model.detected = await CloudAI.detectInstalled() }
+      // A new command's program is looked up again before cloud actions show (T29), once typing
+      // pauses.
+      .task(id: cloudCommand) {
+        try? await Task.sleep(for: .milliseconds(500))
+        if !Task.isCancelled { await CloudAI.check(cloudCommand) }
+      }
       HStack {
         Menu("Presets") {
           ForEach(CloudAI.presets, id: \.name) { p in Button(p.name) { cloudCommand = p.command } }
@@ -304,6 +313,19 @@ struct SettingsView: View {
       if let testResult = model.testResult { note(testResult) }
       if cloudCommand.trimmingCharacters(in: .whitespaces).isEmpty {
         note("Cloud AI is off until you choose a CLI.")
+        if !model.detected.isEmpty {  // T29: one click picks the hardened preset and tests it
+          HStack {
+            note("Detected: \(model.detected.joined(separator: ", ")). Use one?")
+            ForEach(CloudAI.presets.filter { model.detected.contains($0.name) }, id: \.name) { p in
+              Button(p.name) {
+                cloudCommand = p.command
+                model.test(p.command)
+              }
+            }
+          }
+        }
+      } else if CloudAI.isCustom(cloudCommand) {
+        note("Custom command: Kopumi can't limit what it does")
       }
       note("Runs in your login shell. Kopumi sends the prompt on stdin and uses what it prints.")
     }

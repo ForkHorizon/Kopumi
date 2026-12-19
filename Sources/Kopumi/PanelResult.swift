@@ -16,7 +16,7 @@ extension PanelModel {
   /// original clip itself (no derived clip, T28).
   func enter(forcePlain: Bool, shift: Bool = false) {
     if consent != nil {
-      confirmCloud()
+      confirmCloud()  // "Send unmasked" is a button in the sheet only (T29)
     } else if result != nil, shift {
       if selected?.id == actionClip { paste(forcePlain: forcePlain) }
     } else if result != nil {

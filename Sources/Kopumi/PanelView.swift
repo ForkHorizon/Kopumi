@@ -9,7 +9,7 @@ enum Theme {
   static let ink = dynamic(NSColor(white: 0.07, alpha: 1), NSColor(white: 0.94, alpha: 1))
   static let muted = dynamic(NSColor(white: 0.46, alpha: 1), NSColor(white: 0.58, alpha: 1))
   static let hairline = dynamic(NSColor(white: 0, alpha: 0.13), NSColor(white: 1, alpha: 0.14))
-  /// T20: amber, the one colour outside the monochrome palette (the terminal risk badge only).
+  /// T20: amber, the one colour outside the monochrome palette (risk badge, T29 custom-CLI warning).
   static let warn = dynamic(
     NSColor(srgbRed: 0.96, green: 0.65, blue: 0.14, alpha: 1),
     NSColor(srgbRed: 0.98, green: 0.72, blue: 0.25, alpha: 1))
@@ -197,21 +197,9 @@ struct PanelView: View {
         }
       }
     } else if let c = model.consent {
-      section("Send to \(CloudAI.name)?") {
-        Text(
-          c.escalated.map { $0 + " It leaves this Mac." }
-            ?? "“\(c.action.title)” sends this clip's text to \(CloudAI.name), using your own "
-            + "subscription. It leaves this Mac. Kopumi asks once per action."
-        )
-        .lineSpacing(3)
-      }
+      section("Send to \(CloudAI.name)?") { ConsentSheet(model: model, send: c) }
     } else if let title = model.running {
-      section("Working") {
-        HStack(spacing: 8) {
-          ProgressView().controlSize(.small)
-          Text("\(title)…").foregroundStyle(Theme.muted)
-        }
-      }
+      section("Working") { RunningLine(title: title, run: model.cloudRun) }
     } else if let result = model.result {
       ResultPane(model: model, result: result)  // T28 (PanelResult.swift)
     } else if let error = model.error {
@@ -485,13 +473,20 @@ private struct ActionList: View {
         let on = model.focus == .actions && i == model.actionSelection
         HStack(spacing: 10) {
           Image(systemName: a.symbol).fontWeight(.light).frame(width: 16)
-          Text(a.title).fontWeight(on ? .semibold : .regular)
+          let disabled = model.selected.map(a.isDisabled) == true
+          VStack(alignment: .leading, spacing: 1) {
+            Text(a.title).fontWeight(on ? .semibold : .regular)
+            if disabled, let clip = model.selected, let note = a.badge(for: clip) {
+              Text(note).font(.system(size: 10)).foregroundStyle(on ? Theme.surface : Theme.muted)
+            }
+          }
           Spacer()
-          if let badge = a.badge {
-            Text(badge).font(.system(size: 9, weight: .medium))
+          if !disabled, let clip = model.selected, let badge = a.badge(for: clip) {
+            Text(badge).font(.system(size: 9, weight: .medium)).lineLimit(1)
               .foregroundStyle(on ? Theme.surface : Theme.muted)
           }
         }
+        .opacity(model.selected.map(a.isDisabled) == true ? 0.5 : 1)
         .font(.system(size: 12))
         .foregroundStyle(on ? Theme.surface : Theme.ink)
         .padding(.horizontal, 10).padding(.vertical, 5)

@@ -155,6 +155,8 @@ do {
   fatalError("Cannot open history database: \(error)")  // not even an empty one (disk, permissions)
 }
 Capturer.shared = capturer
+CloudAI.migrate()  // T29: the old Claude preset → the hardened one
+Task { await CloudAI.check(CloudAI.command) }  // cloud actions wait for their CLI to be found
 
 @MainActor
 final class MenuController: NSObject, NSMenuDelegate {
