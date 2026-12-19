@@ -1,0 +1,191 @@
+{
+  "comment": "T26 substring search. norm: searchNorm(in) == out on every platform (NFKC, lowercase, ё→е, ς→σ, quotes folded, whitespace runs -> one space, trimmed). match: insert clips in order (each one newer than the one before), search q, expect the texts in order: word-prefix hits first (tier A), then substring hits newest first. A sensitive clip never matches by content.",
+  "norm": [
+    {
+      "in": "Ёлка",
+      "out": "елка"
+    },
+    {
+      "in": "ＡＢＣ１２３",
+      "out": "abc123"
+    },
+    {
+      "in": "“Hello” ‘world’ „x‟ ‚y‛",
+      "out": "\"hello\" 'world' \"x\" 'y'"
+    },
+    {
+      "in": "5″ × 2′",
+      "out": "5'' × 2'"
+    },
+    {
+      "in": "İstanbul",
+      "out": "i̇stanbul"
+    },
+    {
+      "in": "變壓器 東京",
+      "out": "變壓器 東京"
+    },
+    {
+      "in": "ΟΔΟΣ ΟΔΟΣ",
+      "out": "οδοσ οδοσ"
+    },
+    {
+      "in": "  a \t\n  b　c  ",
+      "out": "a b c"
+    },
+    {
+      "in": "ﬁle Straße",
+      "out": "file straße"
+    },
+    {
+      "in": "ё Ё",
+      "out": "е е"
+    },
+    {
+      "in": "",
+      "out": ""
+    }
+  ],
+  "match": [
+    {
+      "name": "mid-run CJK",
+      "clips": [
+        {
+          "text": "變壓器 transformer"
+        },
+        {
+          "text": "電話"
+        }
+      ],
+      "q": "壓器",
+      "expect": [
+        "變壓器 transformer"
+      ]
+    },
+    {
+      "name": "one CJK character",
+      "clips": [
+        {
+          "text": "東京タワー"
+        },
+        {
+          "text": "京都"
+        }
+      ],
+      "q": "京",
+      "expect": [
+        "京都",
+        "東京タワー"
+      ]
+    },
+    {
+      "name": "ё = е",
+      "clips": [
+        {
+          "text": "Ёлка новогодняя"
+        }
+      ],
+      "q": "елка",
+      "expect": [
+        "Ёлка новогодняя"
+      ]
+    },
+    {
+      "name": "SHA fragment",
+      "clips": [
+        {
+          "text": "commit 3f786850e387550fdab836ed7e6dc881de23001b"
+        },
+        {
+          "text": "commit 0000"
+        }
+      ],
+      "q": "87550fda",
+      "expect": [
+        "commit 3f786850e387550fdab836ed7e6dc881de23001b"
+      ]
+    },
+    {
+      "name": "identifier fragment",
+      "clips": [
+        {
+          "text": "let foo_bar = 1"
+        }
+      ],
+      "q": "o_ba",
+      "expect": [
+        "let foo_bar = 1"
+      ]
+    },
+    {
+      "name": "path fragment",
+      "clips": [
+        {
+          "text": "open /Users/me/src/Kopumi/Store.swift"
+        },
+        {
+          "text": "src code"
+        }
+      ],
+      "q": "src/Kop",
+      "expect": [
+        "open /Users/me/src/Kopumi/Store.swift"
+      ]
+    },
+    {
+      "name": "full-width query",
+      "clips": [
+        {
+          "text": "invoice ABC123"
+        }
+      ],
+      "q": "ＢＣ１２",
+      "expect": [
+        "invoice ABC123"
+      ]
+    },
+    {
+      "name": "word prefix stays first",
+      "clips": [
+        {
+          "text": "users orders"
+        },
+        {
+          "text": "xusers orders"
+        }
+      ],
+      "q": "user",
+      "expect": [
+        "users orders",
+        "xusers orders"
+      ]
+    },
+    {
+      "name": "a secret never matches",
+      "clips": [
+        {
+          "text": "token sk_live_abc123 here",
+          "sensitive": true
+        },
+        {
+          "text": "docs mention sk_live_abc prefix"
+        }
+      ],
+      "q": "live_abc",
+      "expect": [
+        "docs mention sk_live_abc prefix"
+      ]
+    },
+    {
+      "name": "a lone secret never matches",
+      "clips": [
+        {
+          "text": "pass 9f3k_qz7w",
+          "sensitive": true
+        }
+      ],
+      "q": "k_qz",
+      "expect": []
+    }
+  ]
+}

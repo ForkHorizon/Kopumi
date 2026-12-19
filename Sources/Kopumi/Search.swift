@@ -248,3 +248,190 @@ extension Store {
     return f
   }
 }
+
+// MARK: - Substring search (T26)
+
+/// Search normal form, the same in Search.kt (protocol/vectors/search.json `norm` is the contract):
+/// NFKC, lowercase, ё→е, ς→σ (Kotlin's lowercase writes a final sigma, Swift's doesn't), quotes
+/// folded, whitespace runs → one space, trimmed. Whitespace is a spelled-out set: after NFKC every
+/// other space is U+0020, and Swift's and Java's own whitespace sets differ.
+func searchNorm(_ s: String) -> String {
+  var out = String.UnicodeScalarView()
+  var gap = false
+  for u in s.precomposedStringWithCompatibilityMapping.lowercased().unicodeScalars {
+    if normSpaces.contains(u) {
+      gap = !out.isEmpty
+      continue
+    }
+    if gap { out.append(" ") }
+    gap = false
+    out.append(normFold[u] ?? u)
+  }
+  return String(out)
+}
+
+private let normSpaces = Set("\t\n\u{0B}\u{0C}\r \u{85}\u{1680}\u{2028}\u{2029}".unicodeScalars)
+private let normFold: [Unicode.Scalar: Unicode.Scalar] = [
+  "ё": "е", "ς": "σ", "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'",
+  "“": "\"", "”": "\"", "„": "\"", "‟": "\"", "″": "\"",
+]
+
+extension Store {
+  /// clips_tri needs `contentless_delete` (SQLite 3.43); below it search scans instead.
+  static let trigramOK = sqlite3_libversion_number() >= 3_043_000
+  static let searchTextCap = 65_536  // bytes of UTF-8 indexed per clip
+  static let scanRows = 500  // the scan looks at this many most recent clips
+
+  /// Never edit: databases already hold it (a change needs a new migration).
+  static let trigramSQL = """
+    CREATE VIRTUAL TABLE clips_tri USING fts5(t, content='', contentless_delete=1, tokenize='trigram');
+    CREATE TRIGGER clips_tri_ai AFTER INSERT ON clips
+      WHEN new.searchText IS NOT NULL AND new.sensitive=0 AND new.deleted=0 BEGIN
+      INSERT INTO clips_tri(rowid, t) VALUES (new.rowid, new.searchText);
+    END;
+    CREATE TRIGGER clips_tri_ad AFTER DELETE ON clips BEGIN DELETE FROM clips_tri WHERE rowid=old.rowid; END;
+    CREATE TRIGGER clips_tri_au AFTER UPDATE OF searchText, sensitive, deleted ON clips BEGIN
+      DELETE FROM clips_tri WHERE rowid=old.rowid;
+      INSERT INTO clips_tri(rowid, t) SELECT new.rowid, new.searchText
+        WHERE new.searchText IS NOT NULL AND new.sensitive=0 AND new.deleted=0;
+    END;
+    """
+  /// From scratch, with the FTS index (`reindex`): after a migration or a VACUUM only.
+  static let trigramFillSQL = """
+    INSERT INTO clips_tri(clips_tri) VALUES('delete-all');
+    INSERT INTO clips_tri(rowid, t) SELECT rowid, searchText FROM clips
+      WHERE searchText IS NOT NULL AND sensitive=0 AND deleted=0;
+    """
+
+  /// What substring search reads for a clip: nil for a secret (and a tombstone); else the normal
+  /// form of text, title and OCR, the first 64 KB only.
+  static func searchTextFor(text: String?, title: String?, ocr: String?, sensitive: Bool)
+    -> String?
+  {
+    let parts = [text, title, ocr].compactMap { $0 }
+    guard !sensitive, !parts.isEmpty else { return nil }
+    let raw = parts.joined(separator: "\n")
+    // 4× the cap before normalizing (it can shrink the text: whitespace runs, compositions)
+    let s = searchNorm(String(raw.unicodeScalars.prefix(4 * searchTextCap)))
+    guard s.utf8.count > searchTextCap else { return s }
+    var end = s.utf8.index(s.utf8.startIndex, offsetBy: searchTextCap)
+    while s.utf8[end] & 0xC0 == 0x80 { s.utf8.formIndex(before: &end) }  // not mid-character
+    return String(s.unicodeScalars[..<end])
+  }
+
+  /// Recomputes one clip's searchText after a write of its text, title, OCR or secret flag.
+  func refreshSearchText(id: String) throws {
+    var st: String?
+    try run("SELECT text, title, ocr, sensitive OR deleted FROM clips WHERE id=?", [id]) {
+      st = Self.searchTextFor(
+        text: self.text($0, 0), title: self.text($0, 1), ocr: self.text($0, 2),
+        sensitive: sqlite3_column_int($0, 3) != 0)
+    }
+    try run("UPDATE clips SET searchText=?1 WHERE id=?2 AND searchText IS NOT ?1", [st, id])
+  }
+
+  /// At open: fills searchText once after the migration that added it (v10 leaves a kv flag, so a
+  /// crash before the fill retries it), and creates clips_tri if missing, asking for the `reindex`
+  /// that fills it in the same transaction (a crash in between still fills it next launch).
+  func setUpSubstring() throws {
+    if try kv(Self.backfillKey) != nil { try backfillSearchText() }
+    guard Self.trigramOK else { return }
+    var exists = false
+    try run("SELECT 1 FROM sqlite_master WHERE name='clips_tri'") { _ in exists = true }
+    if !exists {
+      try exec(
+        """
+        BEGIN; \(Self.trigramSQL)
+        INSERT OR REPLACE INTO kv(key, value) VALUES('\(Self.reindexPendingKey)', '1'); COMMIT;
+        """)
+    }
+  }
+
+  static let backfillKey = "searchText.backfill"
+
+  /// One transaction over the live, non-secret clips; clears the v10 flag.
+  private func backfillSearchText() throws {
+    try run("BEGIN IMMEDIATE")
+    do {
+      try run("DELETE FROM kv WHERE key=?", [Self.backfillKey])
+      var rows: [(Int64, String?)] = []
+      try run("SELECT rowid, text, title, ocr FROM clips WHERE deleted=0 AND sensitive=0") {
+        let t = Self.searchTextFor(
+          text: self.text($0, 1), title: self.text($0, 2), ocr: self.text($0, 3), sensitive: false)
+        rows.append((sqlite3_column_int64($0, 0), t))
+      }
+      for r in rows { try run("UPDATE clips SET searchText=? WHERE rowid=?", [r.1, r.0]) }
+      try run("COMMIT")
+    } catch {
+      try? run("ROLLBACK")
+      throw error
+    }
+  }
+
+  /// Tiers (T26): A = word-prefix FTS (`prefixSearch`), unchanged and first; B = substring hits
+  /// below it, de-duplicated (trigram, and a bounded scan for short CJK, identifier-like or
+  /// otherwise empty queries). The panel adds meaning-based hits (tier C) below both.
+  func search(_ q: SearchQuery, limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
+    let a = try prefixSearch(q, limit: limit, now: now)
+    let n = searchNorm(q.text)
+    guard !n.isEmpty, a.count < limit else { return a }
+    var conds = [Self.visible]
+    var args: [Any?] = [now]
+    if let k = q.kind {
+      conds.append("clips.kind=?")
+      args.append(k.rawValue)
+    }
+    let f = try filterSQL(q, now: now)
+    conds += f.conds
+    args += f.args
+    let tail =
+      " AND \(conds.joined(separator: " AND "))"
+      + " ORDER BY clips.pinned DESC, clips.lastUsedAt DESC LIMIT ?"
+    var seen = Set(a.map(\.id))
+    var out = a
+    // A broken substring index never costs the word-prefix rows: logged, tier A still shows.
+    func take(_ sql: String) {
+      do {
+        try run("SELECT \(Self.cols) \(sql)\(tail)", [n as Any?] + args + [limit + seen.count]) {
+          let c = self.clip($0)
+          if out.count < limit, seen.insert(c.id).inserted { out.append(c) }
+        }
+      } catch { print("substring search:", error) }
+    }
+    let tri = Self.trigramOK && n.unicodeScalars.count >= 3
+    if tri {
+      take(
+        """
+        FROM clips_tri JOIN clips ON clips.rowid = clips_tri.rowid
+          WHERE clips_tri MATCH '"' || replace(?, '"', '""') || '"'
+        """)
+    }
+    if !Self.trigramOK || Self.wantsScan(n) || a.isEmpty {
+      take(
+        """
+        FROM clips WHERE clips.rowid IN (SELECT rowid FROM clips WHERE deleted=0 AND sensitive=0
+          ORDER BY lastUsedAt DESC LIMIT \(Self.scanRows)) AND instr(clips.searchText, ?) > 0
+        """)
+    }
+    return out
+  }
+
+  /// A 1–2 character query with CJK in it, or one that looks like an identifier, hash or path.
+  static func wantsScan(_ n: String) -> Bool {
+    let u = n.unicodeScalars
+    if u.count <= 2, u.contains(where: isCJK) { return true }
+    let marks = "0123456789_./".unicodeScalars
+    let ident = u.allSatisfy {
+      $0.isASCII && ($0.properties.isAlphabetic || $0 == "-" || marks.contains($0))
+    }
+    return ident && u.contains { marks.contains($0) }
+  }
+
+  static func isCJK(_ u: Unicode.Scalar) -> Bool {
+    switch u.value {
+    case 0x2E80...0x9FFF, 0xAC00...0xD7AF, 0xF900...0xFAFF, 0xFF66...0xFF9F, 0x20000...0x3FFFF:
+      return true
+    default: return false
+    }
+  }
+}

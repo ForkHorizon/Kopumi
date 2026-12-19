@@ -163,6 +163,12 @@ extension Store {
     }
     try step("pictures") { try backfillPictures(over: over) }
     try step("fts optimize") { try run("INSERT INTO clips_fts(clips_fts) VALUES('optimize')") }
+    // T26: a contentless_delete delete only marks the row; optimize drops its trigrams from the file.
+    if Self.trigramOK {
+      try step("trigram optimize") {
+        try run("INSERT INTO clips_tri(clips_tri) VALUES('optimize')")
+      }
+    }
     try step("optimize") { try run("PRAGMA optimize") }
     try step("vacuum") { try incrementalVacuum(until: over) }
     try step("checkpoint") { try checkpoint() }

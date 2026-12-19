@@ -579,17 +579,10 @@ private struct Preview: View {
             .frame(width: 72, height: 72)
             .overlay(Rectangle().strokeBorder(Theme.hairline))
         }
-        ScrollView {
-          Text(clip.text ?? "")
-            .font(
-              [.code, .json, .table].contains(clip.kind)
-                ? .system(size: 12, design: .monospaced) : .system(size: 13)
-            )
-            .lineSpacing(3)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollIndicators(.never)
+        MatchText(  // T26: the match bold and in view
+          text: clip.text ?? "", query: SearchQuery(model.query).text,
+          font: [.code, .json, .table].contains(clip.kind)
+            ? .system(size: 12, design: .monospaced) : .system(size: 13))
       }
     }
   }

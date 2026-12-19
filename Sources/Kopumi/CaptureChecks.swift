@@ -309,6 +309,21 @@ func checkLaunchTime() async throws {
   await capturer.checkIndex()
   try main!.run("INSERT INTO clips_fts(clips_fts) VALUES('integrity-check')")
   expect(try main!.search("number 4999", limit: 9).count == 1, "broken index repopulated")
+  // T26: a broken trigram index is repopulated the same way (the seed rows had no searchText).
+  try main!.run("UPDATE clips SET searchText=lower(text) WHERE deleted=0 AND sensitive=0")
+  let corruptTri = Process()
+  corruptTri.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+  corruptTri.arguments = [
+    path, "UPDATE clips_tri_data SET block=randomblob(length(block)) WHERE id>10",
+  ]
+  try corruptTri.run()
+  corruptTri.waitUntilExit()
+  expect(
+    (try? main!.run("INSERT INTO clips_tri(clips_tri) VALUES('integrity-check')")) == nil,
+    "trigram index broken for the test")
+  await capturer.checkIndex()
+  try main!.run("INSERT INTO clips_tri(clips_tri) VALUES('integrity-check')")
+  expect(try main!.search("ber 4999", limit: 9).count == 1, "broken trigram index repopulated")
 }
 
 /// Two connections to one file, both busy at once: no SQLITE_BUSY (WAL + busy_timeout).

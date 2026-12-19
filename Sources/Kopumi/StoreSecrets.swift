@@ -67,6 +67,7 @@ extension Store {
           UPDATE clips SET sensitive=0, expiresAt=NULL, title=NULL, titleAt=0, titleSrc=NULL,
             kind=CASE WHEN kind='otp' THEN 'text' ELSE kind END, enrichedAt=NULL, updatedAt=max(?1, updatedAt + 1), dirty=1 WHERE id=?2
           """, [id], now: now)
+        try refreshSearchText(id: id)  // T26: searchable again
         try run(
           "INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(row.hash), "1"])
       }

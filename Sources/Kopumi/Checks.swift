@@ -14,6 +14,7 @@ func runChecks() throws {
   try checkLinkCleaner()
   try checkSubItems()
   try checkSearchGrammar()  // T25 (SearchChecks.swift)
+  try checkSubstringSearch()  // T26 (SubstringChecks.swift)
   checkCapture()
   try checkCaptureParity()
   checkPrefsAndAppend()
