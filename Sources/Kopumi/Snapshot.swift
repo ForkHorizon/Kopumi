@@ -84,6 +84,33 @@ func snapshotPanel(to dir: String) throws {
   }
 }
 
+/// T28: a Fix result as a diff (a changed number and name flagged), then a rewrite's note.
+@MainActor
+private func snapshotDiff(_ store: Store, _ model: PanelModel, _ dir: String) throws {
+  let text =
+    "hi team, i think we shoud move the launch to friday the 14th so Maya can finish onboarding"
+  try store.upsert(
+    NewClip(kind: .text, text: text, sourceApp: "com.tinyspeck.slackmacgap", contentHash: "t28"),
+    now: nowMs())
+  func show(_ result: String, _ file: String) throws {
+    model.reset()
+    model.selection = model.clips.firstIndex { $0.text == text } ?? 0
+    model.diffSource = text
+    model.start("Fix grammar & spelling", describe: { _ in "" }, { result })
+    let end = Date() + 3
+    while model.diff == nil, model.diffNote == nil, Date() < end {
+      RunLoop.main.run(until: Date() + 0.02)
+    }
+    try render(panel(model), "\(dir)/\(file)-light.png", .aqua)
+    try render(panel(model), "\(dir)/\(file)-dark.png", .darkAqua)
+  }
+  try show(
+    "Hi team, I think we should move the launch to Friday the 15th so Mia can finish onboarding.",
+    "panel-diff")
+  try show("Launch slips a week; onboarding needs more design time.", "panel-diff-rewritten")
+  model.reset()
+}
+
 /// T21: a link with trackers selected: the caption, ↩ "links cleaned", ⌥↩ "Original".
 @MainActor
 private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) throws {
@@ -94,6 +121,7 @@ private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) th
   model.reset()
   model.selection = model.clips.firstIndex { $0.text == link } ?? 0
   try render(panel(model), "\(dir)/panel-link-light.png", .aqua)
+  try snapshotDiff(store, model, dir)  // T28 (resets the panel)
 }
 
 /// T25: a Today pill with "app:sa" typed (its ghost row), then "links" as an auto kind pill.
