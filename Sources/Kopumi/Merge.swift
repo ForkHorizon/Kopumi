@@ -24,7 +24,9 @@ extension Watcher {
   ) async {
     await enqueue {
       let count = pb.changeCount
-      guard !Prefs.isPaused, Self.skipTypes.isDisjoint(with: pb.types ?? []),
+      // T30: while a queue collects, each copy is an item of its own
+      guard !Prefs.isPaused, !PasteQueue.shared.collecting,
+        Self.skipTypes.isDisjoint(with: pb.types ?? []),
         let new = Self.doubleCopyNew(
           self.captures, pressAt: pressAt, changeCount: count, frontmost: frontmost),
         let newClip = try? self.store.clip(id: new.id),

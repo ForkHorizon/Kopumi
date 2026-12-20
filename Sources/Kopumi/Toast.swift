@@ -36,6 +36,15 @@ enum Toast {
   /// `undo`: a HUD with an Undo button (UndoCenter.shared); otherwise the plain text toast.
   static func show(text: String, subtitle: String?, undo: Bool, extra: HUDExtra? = nil) {
     guard undo else { return show(text: subtitle.map { text + " · " + $0 } ?? text) }
+    atCaret(UndoHUDView(text: text, subtitle: subtitle, extra: extra) { KeyTap.onUndo() })
+  }
+
+  /// T30: the same caret HUD without a button (the paste queue's "next: …"), ~2 s.
+  static func showAtCaret(text: String, subtitle: String?, seconds: Double = 2) {
+    atCaret(UndoHUDView(text: text, subtitle: subtitle, undo: nil), seconds: seconds)
+  }
+
+  private static func atCaret(_ view: UndoHUDView, seconds: Double = undoSeconds) {
     undoGen += 1
     let g = undoGen
     let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -43,8 +52,7 @@ enum Toast {
       let caret = pid.flatMap { Caret.rect(pid: $0) }
       await MainActor.run {
         guard g == undoGen else { return }
-        let view = UndoHUDView(text: text, subtitle: subtitle, extra: extra) { KeyTap.onUndo() }
-        presentUndo(view, caret: caret, gen: g)
+        presentUndo(view, caret: caret, gen: g, seconds: seconds)
       }
     }
   }
@@ -55,7 +63,9 @@ enum Toast {
     undoPanel?.orderOut(nil)
   }
 
-  private static func presentUndo(_ view: UndoHUDView, caret: CGRect?, gen: Int) {
+  private static func presentUndo(
+    _ view: UndoHUDView, caret: CGRect?, gen: Int, seconds: Double
+  ) {
     let p =
       undoPanel
       ?? {
@@ -84,7 +94,7 @@ enum Toast {
     p.setFrameOrigin(hudOrigin(size: p.frame.size, caret: caret, avoid: avoid()))
     p.alphaValue = 1
     p.orderFrontRegardless()  // never makeKey: the target app keeps focus
-    scheduleUndoHide(p, after: undoSeconds, gen: gen)
+    scheduleUndoHide(p, after: seconds, gen: gen)
   }
 
   private static func scheduleUndoHide(_ p: NSPanel, after seconds: Double, gen: Int) {
@@ -229,7 +239,7 @@ struct UndoHUDView: View {
   let text: String
   let subtitle: String?
   var extra: HUDExtra?
-  let undo: () -> Void
+  let undo: (() -> Void)?  // nil: no Undo button (T30's queue HUD)
   @State private var extraDone = false
 
   var body: some View {
@@ -246,14 +256,16 @@ struct UndoHUDView: View {
         }
         .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
       }
-      Button(action: undo) {
-        HStack(spacing: 5) {
-          Text("Undo").font(.system(size: 12, weight: .semibold))
-          Text("⌘⌥Z").font(.system(size: 11)).foregroundStyle(Theme.muted)
+      if let undo {
+        Button(action: undo) {
+          HStack(spacing: 5) {
+            Text("Undo").font(.system(size: 12, weight: .semibold))
+            Text("⌘⌥Z").font(.system(size: 11)).foregroundStyle(Theme.muted)
+          }
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Undo")
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Undo")
     }
     .padding(.horizontal, 12).padding(.vertical, 9)
     .frame(minWidth: 220, maxWidth: 460)  // T27: room for a second button

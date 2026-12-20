@@ -49,6 +49,7 @@ func snapshotPanel(to dir: String) throws {
   try snapshotTrust(store, model, dir)
   try snapshotRelated(store, model, dir)
   try snapshotFilters(store, model, dir)
+  try snapshotQueue(model) { try render(panel(model), "\(dir)/panel-queue-\($0).png", $1) }  // T30
   model.selection = model.clips.firstIndex { $0.kind == .text } ?? 0  // text clips have AI actions
   model.toggleActions()
   model.move(1)

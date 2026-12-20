@@ -16,6 +16,7 @@ func runChecks() throws {
   try checkSearchGrammar()  // T25 (SearchChecks.swift)
   try checkSubstringSearch()  // T26 (SubstringChecks.swift)
   checkDiff()  // T28 (DiffChecks.swift)
+  checkPasteQueue()  // T30 (QueueChecks.swift)
   checkCapture()
   try checkCaptureParity()
   checkPrefsAndAppend()

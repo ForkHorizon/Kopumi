@@ -134,7 +134,12 @@ struct ClipAction: Identifiable {
       id: "swift", title: "JSON → Swift Codable", symbol: "swift", kinds: [.json],
       engine: .onDevice(
         "Write Swift Codable structs that decode this JSON. Output only Swift code.")),
+    // T30: runs no transform; PanelModel.runAction starts a paste queue of the lines instead
+    .init(
+      id: splitId, title: "Split into queue", symbol: "list.number", kinds: [.text, .table],
+      engine: .local { _ in nil }),
   ]
+  static let splitId = "queue.split"
 
   static let cloud: [ClipAction] = [
     .init(
@@ -172,7 +177,10 @@ struct ClipAction: Identifiable {
   @MainActor static func available(for clip: Clip) -> [ClipAction] {
     guard !clip.sensitive, clip.text != nil else { return [] }
     let pool = CloudAI.isReady ? all + cloud : all
-    return pool.filter { $0.kinds.contains(clip.kind) }
+    return pool.filter {
+      $0.kinds.contains(clip.kind)
+        && ($0.id != splitId || PasteQueue.canSplit(clip.text ?? ""))
+    }
   }
 }
 

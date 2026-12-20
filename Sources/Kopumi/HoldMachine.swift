@@ -1,4 +1,7 @@
 // The Cmd+V tap-vs-hold state machine and the replay queue: pure, so `--check` can drive them.
+// Also the tap's small helpers CleanGate and TapFuse.
+import Foundation
+import Synchronization
 
 /// Cmd+V: quick tap = native paste, hold = open the panel. Pure state machine so it can be checked.
 /// The trigger is ⌘V, or ⌥⌘V in native mode (`KeyTap.shouldIntercept` decides `trigger`).
@@ -160,5 +163,25 @@ struct ReplayQueue<E> {
   mutating func flush() -> [Step] {
     defer { (events, due) = ([], false) }
     return armed ? [.paste] + events.map { .replay($0) } : []
+  }
+}
+
+/// T21: whoever takes it first (main writing the cleaned link, or the tap's 150 ms fallback) pastes.
+final class CleanGate: Sendable {
+  private let taken = Atomic<Bool>(false)
+  func take() -> Bool { !taken.exchange(true, ordering: .acquiringAndReleasing) }
+}
+
+/// Safety fuse: if macOS times the tap out `limit` times within `window` seconds, something keeps
+/// it from answering, so Kopumi stops re-enabling it rather than stalling input again and again.
+struct TapFuse {
+  var limit = 3
+  var window: TimeInterval = 60
+  private var hits: [TimeInterval] = []
+
+  /// Records a timeout; true when the tap should stay off.
+  mutating func trip(at t: TimeInterval) -> Bool {
+    hits = hits.filter { t - $0 < window } + [t]
+    return hits.count >= limit
   }
 }

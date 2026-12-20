@@ -258,7 +258,7 @@ enum KeyTap {
       cancelHoldTimer()
       endTapSpan("reset")
       setCmdDown(false)  // the ⌘ key-up may have been missed too
-      afterCallback { flushReplay() }  // keys typed behind a ⌘V are never lost
+      afterCallback { flushReplay(paste: !queuedGate) }  // keys typed behind a ⌘V are never lost
       // An untrusted process (permission revoked, bundle replaced) can never answer in time:
       // re-enabling would only stall input again.
       if type == .tapDisabledByTimeout,
@@ -277,7 +277,8 @@ enum KeyTap {
     }
     guard event.getIntegerValueField(.eventSourceUserData) != marker else { return pass }
     if replay.armed, type == .keyDown || type == .keyUp, let copy = event.copy() {
-      if replay.hold(copy) { afterCallback { flushReplay() } }  // full: don't wait
+      // full: don't wait (a queued paste waits for main: an early ⌘V would paste a stale item)
+      if replay.hold(copy), !queuedGate { afterCallback { flushReplay() } }
       return nil  // goes out after the paste, in order
     }
     if type == .flagsChanged { setCmdDown(event.flags.contains(.maskCommand)) }
@@ -293,6 +294,8 @@ enum KeyTap {
       toMain { onUndo() }
       return nil
     }
+    // T30: the queue chord, Esc, ⌘Z (observed only)
+    if type == .keyDown { observeQueueKey(event, panel: machine.panelVisible) }
     guard let e = Self.event(type, event) else { return pass }
     if type == .keyDown, isPlainCmd(cKeyCode, event) || isPlainCmd(xKeyCode, event) {
       let at = ProcessInfo.processInfo.systemUptime
@@ -363,7 +366,9 @@ enum KeyTap {
         // a near-miss hold isn't a tap: counting it would ratchet Auto up to its 400 ms clamp
         if ms < holdDelayMs.load(ordering: .relaxed) - 30 { tapDurations.add(ms) }
       }
-      if Paster.cleanPending.withLock({ $0 != nil }) {
+      if queueOn {
+        pasteCleaned(queued: true)  // T30: the next queued item, then ⌘V
+      } else if Paster.cleanPending.withLock({ $0 != nil }) {
         pasteCleaned()
       } else {
         afterCallback { postTapPaste() }  // never post while macOS waits on us
@@ -371,8 +376,13 @@ enum KeyTap {
     // ponytail: keys typed behind the ⌘V paste natively, uncleaned (rare); clean there too if missed
     case .pasteNativeThenReplay:
       toMain { onCancelPrewarm() }
+      if queueOn, let copy = event?.copy() {  // T30: main writes the item first, the key waits
+        pasteCleaned(queued: true)
+        _ = replay.hold(copy)
+        break
+      }
       if let copy = event?.copy() { replay.arm(copy) }
-      afterCallback { replay.armed ? flushReplay() : postTapPaste() }
+      afterCallback { if replay.armed { flushReplay() } else { postTapPaste() } }
     case .openPanel:
       endTapSpan("hold")
       vDownAt = 0
@@ -462,40 +472,53 @@ enum KeyTap {
   }
 
   /// Tap thread only: the paste, then the keys typed behind it, tagged so the tap lets them pass.
-  /// Copies keep their original flags (⌘ neither added nor stripped).
-  private static func flushReplay() {
+  /// Copies keep their original flags (⌘ neither added nor stripped). True if it pasted.
+  @discardableResult private static func flushReplay(paste: Bool = true) -> Bool {
     if let g = cleanGate {  // a paste going out now: main mustn't write the clipboard after it
-      cleanGate = nil
+      (cleanGate, queuedGate) = (nil, false)
       _ = g.take()
     }
-    for step in replay.flush() {
+    let steps = replay.flush()
+    for step in steps {
       switch step {
-      case .paste: postTapPaste()
+      case .paste: if paste { postTapPaste() }
       case .replay(let e):
         e.setIntegerValueField(.eventSourceUserData, value: marker)
         e.post(tap: .cgSessionEventTap)
       }
     }
+    return paste && !steps.isEmpty  // a flush starts with the paste whenever it has steps
   }
 
   /// T21's quick ⌘V on a copied link with trackers (matched at capture): main writes the cleaned
   /// string, then ⌘V goes out from this thread, keys typed meanwhile behind it. The tap never waits
   /// on main: if main hasn't answered in 150 ms, the copy as it is gets pasted instead.
-  private static func pasteCleaned() {
+  /// T30 `queued`: main writes the next queued item; if it stalls 500 ms, that ⌘V is dropped
+  /// rather than pasting a stale item.
+  private static func pasteCleaned(queued: Bool = false) {
     let gate = CleanGate()
-    cleanGate = gate
+    (cleanGate, queuedGate) = (gate, queued)
     replay.armEmpty()
     toMain {
+      if queued {  // T30: gate taken after the pop gap; a Tab only after a ⌘V that went out
+        return PasteQueue.shared.tapPaste(take: gate.take) { tab in
+          onTapThread {
+            guard flushReplay(), tab else { return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { postTab() }
+          }
+        }
+      }
       guard gate.take() else { return }
       Paster.writeCleanPending()
       onTapThread { flushReplay() }
     }
     let fallback = CFRunLoopTimerCreateWithHandler(
-      nil, CFAbsoluteTimeGetCurrent() + 0.15, 0, 0, 0
-    ) { _ in if gate.take() { flushReplay() } }
+      nil, CFAbsoluteTimeGetCurrent() + (queued ? 0.5 : 0.15), 0, 0, 0
+    ) { _ in if gate.take() { flushReplay(paste: !queued) } }
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), fallback, .commonModes)
   }
   nonisolated(unsafe) private static var cleanGate: CleanGate?
+  nonisolated(unsafe) private static var queuedGate = false  // that gate is a queued paste (T30)
 
   /// Called when the panel closes, so a lost V key-up can never leave Cmd+V stuck.
   @MainActor static func reset() { onTapThread { machine.reset() } }
@@ -548,6 +571,7 @@ enum KeyTap {
     nativeApps.withLock { $0 = native }
     nativeMode.store(Prefs.nativeMode, ordering: .relaxed)
     holdDelayMs.store(Prefs.holdDelayMs, ordering: .relaxed)
+    queueChord.store(Prefs.queueChord, ordering: .relaxed)
   }
 
   /// A fresh, private event source for our synthetic paste. A default source reports a 0.25 s
@@ -571,25 +595,5 @@ enum KeyTap {
     let current = CFRunLoopGetCurrent()
     CFRunLoopPerformBlock(current, CFRunLoopMode.commonModes.rawValue, work)
     CFRunLoopWakeUp(current)
-  }
-}
-
-/// T21: whoever takes it first (main writing the cleaned link, or the tap's 150 ms fallback) pastes.
-final class CleanGate: Sendable {
-  private let taken = Atomic<Bool>(false)
-  func take() -> Bool { !taken.exchange(true, ordering: .acquiringAndReleasing) }
-}
-
-/// Safety fuse: if macOS times the tap out `limit` times within `window` seconds, something keeps
-/// it from answering, so Kopumi stops re-enabling it rather than stalling input again and again.
-struct TapFuse {
-  var limit = 3
-  var window: TimeInterval = 60
-  private var hits: [TimeInterval] = []
-
-  /// Records a timeout; true when the tap should stay off.
-  mutating func trip(at t: TimeInterval) -> Bool {
-    hits = hits.filter { t - $0 < window } + [t]
-    return hits.count >= limit
   }
 }

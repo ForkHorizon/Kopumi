@@ -156,6 +156,9 @@ struct SettingsView: View {
   @AppStorage(Prefs.tapLatencyKey) private var tapLatency = ""
   @AppStorage(Prefs.tapDurationsKey) private var tapDurations = ""
   @AppStorage(CloudAI.commandKey) private var cloudCommand = ""
+  @AppStorage(Prefs.queueChordKey) private var queueChord = "shiftCmdC"  // T30
+  @AppStorage(Prefs.queueIdleKey) private var queueIdle = 60
+  @AppStorage(Prefs.queueTabKey) private var queueTab = false
   @StateObject private var model = SettingsModel()
 
   private var apps: [String] { lines(ignoredApps) }
@@ -184,6 +187,18 @@ struct SettingsView: View {
         .onChange(of: maxAgeDays) { Task { await Capturer.shared?.prune() } }
         HistoryLimitRows()
         holdRows
+        Picker("Paste queue shortcut", selection: $queueChord) {  // T30
+          Text("⇧⌘C").tag("shiftCmdC")
+          Text("⌃⌥⌘C").tag("ctrlOptCmdC")
+          Text("Off").tag("off")
+        }
+        Picker("End an idle queue after", selection: $queueIdle) {
+          ForEach([30, 60, 180], id: \.self) { Text("\($0) s") }
+        }
+        Toggle("Press Tab after each queued paste", isOn: $queueTab)
+        note(
+          "The shortcut starts a queue: copy a few things, then each ⌘V pastes the next one. "
+            + "The app still gets the shortcut (⇧⌘C is Chrome's inspect tool).")
         if let hook = HookMonitor.shared { HookRow(hook: hook) }
         ForEach(lines(passthroughApps), id: \.self) { id in
           LabeledContent(appDisplayName(id) ?? id) {
