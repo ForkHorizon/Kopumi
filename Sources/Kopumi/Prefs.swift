@@ -29,6 +29,9 @@ enum Prefs {
   static let queueChordKey = "queueChord"  // T30: "shiftCmdC" (default), "ctrlOptCmdC" or "off"
   static let queueTabKey = "queueTab"  // T30: press Tab after each queued paste; default off
   static let queueIdleKey = "queueIdleSeconds"  // T30: an idle queue ends after 30, 60 or 180 s
+  static let chordPlainKey = "chordPlain"  // T31: ⌥⇧⌘V pastes plain text everywhere; default off
+  static let chordSmartKey = "chordSmart"  // T31: smart paste chord, keyCode | modifiers; 0 = none
+  static let chordSmartLabelKey = "chordSmartLabel"  // T31: how that chord reads, e.g. "⌃⌥⌘V"
 
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The tap's code for the queue chord (`QueueKey.classify`): 0 off, 1 ⇧⌘C, 2 ⌃⌥⌘C.
@@ -39,6 +42,8 @@ enum Prefs {
     default: 1
     }
   }
+  static var chordPlain: Bool { UserDefaults.standard.bool(forKey: chordPlainKey) }
+  static var chordSmart: Int { UserDefaults.standard.integer(forKey: chordSmartKey) }
   static var queueTab: Bool { UserDefaults.standard.bool(forKey: queueTabKey) }
   static var queueIdleSeconds: Int { max(5, int(queueIdleKey, 60)) }
   static var maxAgeDays: Int { int(maxAgeDaysKey, 0) }

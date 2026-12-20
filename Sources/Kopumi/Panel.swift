@@ -164,6 +164,7 @@ final class PanelController {
     Enricher.paused = true
     KeyTap.panelOpen = true
     KeyTap.setPanelVisible(true)
+    model.plainTip = ChordPaste.takeTip()  // T31: once, after 5 ⌥↩
     Maintenance.panelOpen.store(true, ordering: .relaxed)
     let frame = prepare()
     panel.sharingType = Prefs.sharingType

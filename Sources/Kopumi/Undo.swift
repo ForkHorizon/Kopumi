@@ -280,8 +280,9 @@ extension NSPasteboard {
     return out
   }
 
-  /// Puts `items` back and marks the write as Kopumi's own (never re-captured).
-  @MainActor func restore(_ items: PasteboardItems) {
+  /// Puts `items` back and marks the write as Kopumi's own (never re-captured). `echo`: false only
+  /// skips the echo ring (T31: the user's own copy, so a real re-copy of it soon after counts).
+  @MainActor func restore(_ items: PasteboardItems, echo: Bool = true) {
     clearContents()
     writeObjects(
       items.map { types in
@@ -289,7 +290,7 @@ extension NSPasteboard {
         for (t, d) in types { item.setData(d, forType: t) }
         return item
       })
-    Paster.remember(self, id: nil)
+    if echo { Paster.remember(self, id: nil) } else { Paster.lastWrite = changeCount }
   }
 }
 

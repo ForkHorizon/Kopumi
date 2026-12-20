@@ -215,9 +215,13 @@ final class PasteQueue: ObservableObject {
       })
   }
 
+  /// T31: a chord runs a waiting restore first (the pre-queue clipboard is the one to keep).
+  func flushRestore() { pendingRestore?() }
+
   private func begin(collecting: Bool) {
     if !running {
       pendingRestore?()  // a restore still waiting goes first: that's the clipboard to keep
+      ChordPaste.flushRestore()  // T31: likewise a chord's
       let pb = Paster.pasteboard
       // a password manager's secret is never put back (its own auto-clear would be undone)
       let concealed = !Watcher.skipTypes.isDisjoint(with: pb.types ?? [])

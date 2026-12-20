@@ -81,7 +81,7 @@ enum KeyTap {
   nonisolated(unsafe) private static var holdSpan: OSSignpostIntervalState?
   /// Whether ⌘ is down, as last seen by the tap.
   nonisolated(unsafe) private static var cmdDown = false
-  nonisolated(unsafe) private static var replay = ReplayQueue<CGEvent>()
+  nonisolated(unsafe) static var replay = ReplayQueue<CGEvent>()
   /// The chord of the pending decision (⌘ or ⌥⌘), and its V-down time (ns, CLOCK_UPTIME_RAW).
   nonisolated(unsafe) private static var pendingTrigger = CGEventFlags.maskCommand
   nonisolated(unsafe) private static var vDownAt: UInt64 = 0
@@ -93,7 +93,7 @@ enum KeyTap {
   nonisolated(unsafe) private static var persistTimer: CFRunLoopTimer?
   /// Frontmost app (bundle id, pid), written on the main thread by a workspace notification, read
   /// on the tap thread.
-  private static let frontmost = Mutex<(bundle: String?, pid: pid_t)>((nil, 0))
+  static let frontmost = Mutex<(bundle: String?, pid: pid_t)>((nil, 0))
   nonisolated(unsafe) private static var fuse = TapFuse()
   /// Set once macOS keeps timing the tap out: Kopumi stops intercepting so input stays native.
   static let gaveUp = Atomic<Bool>(false)
@@ -294,8 +294,9 @@ enum KeyTap {
       toMain { onUndo() }
       return nil
     }
-    // T30: the queue chord, Esc, ⌘Z (observed only)
+    // T30: the queue chord, Esc, ⌘Z (observed only); T31: transform chords (swallowed)
     if type == .keyDown { observeQueueKey(event, panel: machine.panelVisible) }
+    if chordKey(type, event, busy: machine.panelVisible || machine.state != .idle) { return nil }
     guard let e = Self.event(type, event) else { return pass }
     if type == .keyDown, isPlainCmd(cKeyCode, event) || isPlainCmd(xKeyCode, event) {
       let at = ProcessInfo.processInfo.systemUptime
@@ -473,7 +474,7 @@ enum KeyTap {
 
   /// Tap thread only: the paste, then the keys typed behind it, tagged so the tap lets them pass.
   /// Copies keep their original flags (⌘ neither added nor stripped). True if it pasted.
-  @discardableResult private static func flushReplay(paste: Bool = true) -> Bool {
+  @discardableResult static func flushReplay(paste: Bool = true) -> Bool {
     if let g = cleanGate {  // a paste going out now: main mustn't write the clipboard after it
       (cleanGate, queuedGate) = (nil, false)
       _ = g.take()
@@ -517,8 +518,8 @@ enum KeyTap {
     ) { _ in if gate.take() { flushReplay(paste: !queued) } }
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), fallback, .commonModes)
   }
-  nonisolated(unsafe) private static var cleanGate: CleanGate?
-  nonisolated(unsafe) private static var queuedGate = false  // that gate is a queued paste (T30)
+  nonisolated(unsafe) static var cleanGate: CleanGate?
+  nonisolated(unsafe) static var queuedGate = false  // that gate is a queued paste (T30)
 
   /// Called when the panel closes, so a lost V key-up can never leave Cmd+V stuck.
   @MainActor static func reset() { onTapThread { machine.reset() } }
@@ -535,7 +536,7 @@ enum KeyTap {
 
   /// `@Sendable` keeps the block nonisolated even when the caller is on the main actor.
   /// A no-op until the tap thread has started (that thread enables the tap itself).
-  private static func onTapThread(_ work: @escaping @Sendable () -> Void) {
+  static func onTapThread(_ work: @escaping @Sendable () -> Void) {
     guard let loop else { return }
     CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, work)
     CFRunLoopWakeUp(loop)
