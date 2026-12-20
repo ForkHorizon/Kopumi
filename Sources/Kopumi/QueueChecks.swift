@@ -350,7 +350,7 @@ private func checkQueueMerge(_ w: Watcher, _ store: Store, _ pb: NSPasteboard) a
 }
 
 /// In a passthrough app (VM, remote desktop) ⌘V is never intercepted, so the queue can't pop.
-@MainActor private func checkQueuePassthrough(_ q: PasteQueue, _ c: Clock, _ pb: NSPasteboard) {
+@MainActor private func checkQueuePassthrough(_ q: PasteQueue, _: Clock, _ pb: NSPasteboard) {
   q.start(items: [(qclip("a", id: "a"), [])])
   expect(PasteQueue.isActive.load(ordering: .relaxed), "passthrough: a queue is active")
   let utm = KeyTap.shouldIntercept(
