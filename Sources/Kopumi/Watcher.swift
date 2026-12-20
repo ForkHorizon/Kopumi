@@ -327,6 +327,9 @@ final class Watcher {
           changeCount: snap.changeCount, id: id, storedAt: at, sourceApp: clip.sourceApp,
           sensitive: clip.sensitive)
       ]).suffix(4)
+    if PasteQueue.shared.collecting, let c = try? self.store.clip(id: id) {  // T30: queue it too
+      PasteQueue.shared.append(c, blobs: (try? self.store.blobs(id: id)) ?? [])
+    }
     onChange()
     if clip.kind == .image, let data = pictureData(clip.blobs) {
       Toast.show(picture: data)  // screenshots to the clipboard get no other feedback

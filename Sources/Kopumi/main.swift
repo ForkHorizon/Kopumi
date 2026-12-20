@@ -13,6 +13,7 @@ if CommandLine.arguments.contains("--check") {
       try checkOTP()  // T23
       try await checkSuggestions()  // T24
       try await checkDoubleCopyMerge()
+      try await checkQueueCapture()  // T30 (QueueChecks.swift)
       try checkUndo()
       try await checkForget()  // T27
       try await checkClearCommitOnQuit()
@@ -536,6 +537,10 @@ KeyTap.onUndo = {
 }
 UndoCenter.shared.commitOnQuitAndSleep()
 Toast.avoid = { panelController.visibleFrame }  // a HUD shown from the panel goes beside it
+PasteQueue.shared.onBadge = { n in  // T30: items left in the paste queue, next to the icon
+  statusItem.button?.title = n.map { " \($0)" } ?? ""
+  statusItem.button?.imagePosition = .imageLeading
+}
 
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
 // Without Accessibility access, explain why and keep retrying until it's granted.

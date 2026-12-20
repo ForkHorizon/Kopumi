@@ -246,10 +246,17 @@ final class PanelController {
   /// Returns true when the key was ours (not typed into the search field).
   private func handleKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String) -> Bool {
     switch code {
+    // T30: ⇧↑/⇧↓ pick rows for a queue, ⌥↑/⌥↓ reorder a running one
+    case 125 where flags.contains(.shift): model.pickMove(1)
+    case 126 where flags.contains(.shift): model.pickMove(-1)
+    case 125 where flags.contains(.option): model.queueReorder(1)
+    case 126 where flags.contains(.option): model.queueReorder(-1)
     case 125: Latency.measure("arrowToPreview") { model.move(1) }  // ↓
     case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
     case 48 where model.result != nil: model.cycleView()  // ⇥ on a result: Diff/Result/Original
     case 48: if !model.acceptGhost() { model.toggleActions() }  // ⇥: the ghost filter (T25)
+    case 36 where flags.contains(.command), 76 where flags.contains(.command):  // T30: ⌘↩ Queue
+      model.queueReturn(option: flags.contains(.option), shift: flags.contains(.shift))
     case 36, 76:
       Latency.measure("enterToPost") {
         model.enter(forcePlain: flags.contains(.option), shift: flags.contains(.shift))  // ⇧↩ T28

@@ -55,6 +55,7 @@ final class PanelModel: ObservableObject {
   var whyById: [String: Suggestion.Why] = [:]
   var secureField = false
   @Published var filter = FilterState()  // T25: pills, implicit kind, facets (PanelFilters.swift)
+  @Published var picked: [String] = []  // T30: multi-select, in pick order (QueuePanel.swift)
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
   var isOpen: () -> Bool = { false }
@@ -122,6 +123,7 @@ final class PanelModel: ObservableObject {
       unread = missing.map(\.id)
     }
     resetFilters()  // T25: no pill survives a reopen
+    picked = []
     resetting = true
     query = ""
     resetting = false
@@ -399,6 +401,7 @@ final class PanelModel: ObservableObject {
     guard let clip = selected, let text = clip.text, actions.indices.contains(actionSelection)
     else { return }
     let action = actions[actionSelection]
+    if action.id == ClipAction.splitId { return splitIntoQueue(clip) }  // T30
     actionClip = clip.id
     diffSource = action.diffable ? text : nil
     switch action.engine {

@@ -171,6 +171,7 @@ struct PanelView: View {
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
       + (model.chips.isEmpty ? [] : [("⌥1–3", "Paste part")])
       + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
+      + (model.picked.isEmpty ? [] : [("⌘↩", "Queue \(model.picked.count)")])  // T30
       + [
         (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
         ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌃P ⌃T", "Pinned, Today"),
@@ -216,6 +217,7 @@ struct PanelView: View {
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(spacing: 2) {
+            QueueSection()  // T30: a running paste queue, pinned on top
             ForEach(0..<model.pending, id: \.self) { _ in SavingRow() }
             if model.query.isEmpty, let access = model.access { GhostRows(access: access) }
             ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, c in
@@ -229,12 +231,15 @@ struct PanelView: View {
                 risky: i == model.selection && model.risk != nil,
                 outlined: model.focus == .actions, hovered: model.hovered == c.id,
                 thumb: model.cloudThumb(c),
-                armedLabel: model.armed && c.id == model.armedId ? armedLabel : nil,
+                armedLabel: model.armed && c.id == model.armedId
+                  ? armedLabel : model.pickLabel(c.id),
                 why: model.why(c)
               )
               .hoverTracked(c.id, model)
               .onTapGesture(count: 2) { model.paste(i) }
               .onTapGesture {
+                // T30: ⌘-click picks rows for a queue
+                if NSEvent.modifierFlags.contains(.command) { return model.togglePick(c.id) }
                 model.disarm()  // ⌘ up must paste what's highlighted, never an older step
                 // by id: disarm may have re-sorted the list
                 model.selection = model.clips.firstIndex { $0.id == c.id } ?? i

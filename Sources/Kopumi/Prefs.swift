@@ -26,8 +26,21 @@ enum Prefs {
   static let ignoreNextKey = "ignoreNextChange"  // T27: skip the next outside copy, once
   static let maxAgeDaysKey = "maxAgeDays"  // T27: keep clips for 1, 7 or 30 days; 0 = forever
   static let forgottenCountKey = "forgottenChangeCount"  // T27: pasteboard count at a forget
+  static let queueChordKey = "queueChord"  // T30: "shiftCmdC" (default), "ctrlOptCmdC" or "off"
+  static let queueTabKey = "queueTab"  // T30: press Tab after each queued paste; default off
+  static let queueIdleKey = "queueIdleSeconds"  // T30: an idle queue ends after 30, 60 or 180 s
 
   static var maxItems: Int { int(maxItemsKey, 500) }
+  /// The tap's code for the queue chord (`QueueKey.classify`): 0 off, 1 ⇧⌘C, 2 ⌃⌥⌘C.
+  static var queueChord: UInt8 {
+    switch UserDefaults.standard.string(forKey: queueChordKey) {
+    case "off": 0
+    case "ctrlOptCmdC": 2
+    default: 1
+    }
+  }
+  static var queueTab: Bool { UserDefaults.standard.bool(forKey: queueTabKey) }
+  static var queueIdleSeconds: Int { max(5, int(queueIdleKey, 60)) }
   static var maxAgeDays: Int { int(maxAgeDaysKey, 0) }
   static var forgottenChangeCount: Int {
     get { UserDefaults.standard.object(forKey: forgottenCountKey) as? Int ?? -1 }
