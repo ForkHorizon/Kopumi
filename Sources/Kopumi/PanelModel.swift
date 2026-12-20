@@ -38,6 +38,7 @@ final class PanelModel: ObservableObject {
   var cloudSeam: (@Sendable (String) async throws -> String)?
   /// ⌥ held while the panel is open: the preview shows a secret's value (never the list or menu).
   @Published var peek = false
+  @Published var plainTip = false  // T31: the one-time ⌥⇧⌘V tip in the hint bar
   /// Hold-to-cycle (T15): a step was taken with ⌘ held, so releasing ⌘ pastes `armedId`. The list
   /// is frozen meanwhile: late meaning-based results wait for `disarm()`.
   @Published private(set) var armed = false

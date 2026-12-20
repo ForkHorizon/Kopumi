@@ -213,6 +213,7 @@ struct SettingsView: View {
             + "from the menu-bar history only fills the clipboard.")
       }
       nativeSection
+      ChordSection()  // T31
       Section("Privacy") {
         Picker("Delete secrets after", selection: $secretMinutes) {
           ForEach([1, 5, 10, 30, 60], id: \.self) { Text("\($0) min") }

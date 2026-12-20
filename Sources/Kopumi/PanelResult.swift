@@ -24,6 +24,7 @@ extension PanelModel {
     } else if focus == .actions {
       runAction()
     } else {
+      if forcePlain { ChordPaste.countPlainEnter() }  // T31: the tip after 5
       paste(forcePlain: forcePlain)
     }
   }

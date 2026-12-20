@@ -159,6 +159,9 @@ struct ReplayQueue<E> {
     return events.count >= Self.limit
   }
 
+  /// T31: takes out the waiting keys `gone` says (asked once each, in arrival order).
+  mutating func drop(where gone: (E) -> Bool) { events = events.filter { !gone($0) } }
+
   /// Paste first, then every waiting key in arrival order; empties the queue.
   mutating func flush() -> [Step] {
     defer { (events, due) = ([], false) }

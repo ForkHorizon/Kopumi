@@ -169,6 +169,7 @@ struct PanelView: View {
     }
     return [("↩", plans.map { pasteHint(app: model.targetName, $0.main) } ?? "Paste")]
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
+      + (model.plainTip ? [ChordPaste.tip] : [])  // T31
       + (model.chips.isEmpty ? [] : [("⌥1–3", "Paste part")])
       + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
       + (model.picked.isEmpty ? [] : [("⌘↩", "Queue \(model.picked.count)")])  // T30

@@ -14,6 +14,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkSuggestions()  // T24
       try await checkDoubleCopyMerge()
       try await checkQueueCapture()  // T30 (QueueChecks.swift)
+      try await checkChordPaste()  // T31 (ChordChecks.swift)
       try checkUndo()
       try await checkForget()  // T27
       try await checkClearCommitOnQuit()
@@ -546,6 +547,8 @@ PasteQueue.shared.onBadge = { n in  // T30: items left in the paste queue, next 
 // Without Accessibility access, explain why and keep retrying until it's granted.
 KeyLayout.track()  // the tap must see this layout's V/C from its first event
 KeyTap.trackTapPrefs()
+ChordPaste.track()  // T31
+ChordPaste.beforeWrite = { watcher.tick() }
 let tapStarted = KeyTap.start()
 hook.start()
 print(

@@ -162,6 +162,9 @@ private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) th
   model.reset()
   model.selection = model.clips.firstIndex { $0.text == link } ?? 0
   try render(panel(model), "\(dir)/panel-link-light.png", .aqua)
+  model.plainTip = true  // T31: the one-time ⌥⇧⌘V tip
+  try render(panel(model), "\(dir)/panel-tip-dark.png", .darkAqua)
+  model.plainTip = false
   try snapshotDiff(store, model, dir)  // T28 (resets the panel)
 }
 
