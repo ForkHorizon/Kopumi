@@ -138,8 +138,13 @@ struct ClipAction: Identifiable {
     .init(
       id: splitId, title: "Split into queue", symbol: "list.number", kinds: [.text, .table],
       engine: .local { _ in nil }),
+    // T32: reads the clip's HTML/RTF, so PanelModel.runAction runs it (copyAsMarkdown)
+    .init(
+      id: markdownId, title: "Copy as Markdown", symbol: "number.square", kinds: [.text, .table],
+      engine: .local { _ in nil }),
   ]
   static let splitId = "queue.split"
+  static let markdownId = "markdown.copy"
 
   static let cloud: [ClipAction] = [
     .init(
@@ -180,6 +185,7 @@ struct ClipAction: Identifiable {
     return pool.filter {
       $0.kinds.contains(clip.kind)
         && ($0.id != splitId || PasteQueue.canSplit(clip.text ?? ""))
+        && ($0.id != markdownId || canCopyAsMarkdown(clip))
     }
   }
 }

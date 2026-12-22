@@ -165,6 +165,7 @@ private func snapshotLink(_ store: Store, _ model: PanelModel, _ dir: String) th
   model.plainTip = true  // T31: the one-time ⌥⇧⌘V tip
   try render(panel(model), "\(dir)/panel-tip-dark.png", .darkAqua)
   model.plainTip = false
+  try snapshotMarkdown(store, model, dir)  // T32 (MarkdownChecks.swift)
   try snapshotDiff(store, model, dir)  // T28 (resets the panel)
 }
 
@@ -306,7 +307,7 @@ private func snapshotAccess(_ model: PanelModel, to dir: String) throws {
 }
 
 @MainActor
-private func render(_ root: some View, _ file: String, _ appearance: NSAppearance.Name) throws {
+func render(_ root: some View, _ file: String, _ appearance: NSAppearance.Name) throws {
   try capture(host(root, appearance), file)
 }
 
@@ -461,7 +462,7 @@ private func snapshotCode(_ store: Store, _ model: PanelModel, _ window: NSWindo
 
 /// The panel at its default size: the layout fills whatever frame the window gives it.
 @MainActor
-private func panel(_ model: PanelModel) -> some View {
+func panel(_ model: PanelModel) -> some View {
   PanelView(model: model).frame(width: 720, height: 400)
 }
 

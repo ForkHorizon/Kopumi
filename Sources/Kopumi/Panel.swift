@@ -275,6 +275,8 @@ final class PanelController {
     case KeyLayout.kKey where flags.contains(.command): model.keepCode()  // T23: a code stays
     case KeyLayout.pKey where flags.contains(.control): model.togglePill("pinned")  // T25
     case KeyLayout.tKey where flags.contains(.control): model.togglePill("today")
+    case KeyLayout.mKey where flags.contains(.option) && !flags.contains(.command):
+      return model.toggleMarkdown()  // T32
     default:
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed
         return k.copy ? model.copySub(k.n) : model.pasteSub(k.n)
