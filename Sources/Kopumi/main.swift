@@ -15,6 +15,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkDoubleCopyMerge()
       try await checkQueueCapture()  // T30 (QueueChecks.swift)
       try await checkChordPaste()  // T31 (ChordChecks.swift)
+      try await checkMarkdownOffMain()  // T32 (MarkdownChecks.swift)
       try checkUndo()
       try await checkForget()  // T27
       try await checkClearCommitOnQuit()

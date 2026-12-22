@@ -97,6 +97,17 @@ extension PanelModel {
   var pastePlans: (main: PastePlan, plain: PastePlan?)? {
     guard let c = selected else { return nil }
     let bundle = targetBundle
+    // T32: ⌥M's paste (its links already cleaned); ⌥↩ stays the plain original
+    if let m = markdown, m.on {
+      let (v, blobs) = markdownVariant(c, m.result)
+      var main = pastePlan(
+        for: v, blobTypes: Set(blobs.map(\.uti)), target: bundle, forcePlain: false)
+      if m.offer == .toMarkdown {
+        main.label =
+          main.style == .terminal ? main.label.replacing("plain", with: "Markdown") : "Markdown"
+      }
+      return (main, pastePlan(for: c, blobTypes: [], target: bundle, forcePlain: true))
+    }
     // T21: a cleaned paste is the string alone (the rich copy holds the dirty link); ⌥↩ = original
     if trackers(c) > 0 {
       var main = pastePlan(for: c, blobTypes: [], target: bundle, forcePlain: false)
@@ -123,4 +134,20 @@ extension PanelModel {
 
   /// A clip first stored on another device (names come with the device registry, T39).
   func fromElsewhere(_ clip: Clip) -> Bool { clip.deviceId.map { $0 != store.deviceId } ?? false }
+}
+
+/// T19: while ⌘ or ⌥ is held alone, only its chords (nil: the full bar, also when ⌥ has none).
+func heldHints(
+  _ held: NSEvent.ModifierFlags?, plain: PastePlan?, chips: Bool = false, markdown: String? = nil
+) -> [(String, String)]? {
+  if held == .command {
+    return [
+      ("⌘1–9", "Quick"), ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌘,", "Settings"),
+    ]
+  }
+  guard held == .option else { return nil }
+  let parts =
+    (chips ? [("⌥1–3", "Paste part")] : []) + (markdown.map { [("⌥M", $0)] } ?? [])  // T32
+  if let plain { return [("⌥↩", plain.label.capitalizedFirst)] + parts }
+  return parts.isEmpty ? nil : parts
 }

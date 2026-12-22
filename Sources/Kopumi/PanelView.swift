@@ -163,7 +163,9 @@ struct PanelView: View {
     let plain =
       model.risk != nil ? PastePlan(style: .terminal, label: "paste as comment") : plans?.plain
     if !model.armed,
-      let held = heldHints(model.trust.heldModifier, plain: plain, chips: !model.chips.isEmpty)
+      let held = heldHints(
+        model.trust.heldModifier, plain: plain, chips: !model.chips.isEmpty,
+        markdown: model.markdownHint)
     {
       return held
     }
@@ -171,6 +173,7 @@ struct PanelView: View {
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
       + (model.plainTip ? [ChordPaste.tip] : [])  // T31
       + (model.chips.isEmpty ? [] : [("⌥1–3", "Paste part")])
+      + (model.markdownHint.map { [("⌥M", $0)] } ?? [])  // T32
       + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
       + (model.picked.isEmpty ? [] : [("⌘↩", "Queue \(model.picked.count)")])  // T30
       + [
@@ -323,21 +326,6 @@ func remoteBadge(_ clip: Clip, now: Int64) -> String? {
     clip.kind == .image && appearedSources.contains(src)
     ? (src == "Saved image" ? "Saved image · " : "Screenshot · ") : ""
   return "New from \(deviceLabel(nil)) · \(what)\(ago)"
-}
-
-/// T19: while ⌘ or ⌥ is held alone, only its chords (nil: the full bar, also when ⌥ has none).
-func heldHints(_ held: NSEvent.ModifierFlags?, plain: PastePlan?, chips: Bool = false) -> [(
-  String, String
-)]? {
-  if held == .command {
-    return [
-      ("⌘1–9", "Quick"), ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌘,", "Settings"),
-    ]
-  }
-  guard held == .option else { return nil }
-  let parts = chips ? [("⌥1–3", "Paste part")] : []
-  if let plain { return [("⌥↩", plain.label.capitalizedFirst)] + parts }
-  return parts.isEmpty ? nil : parts
 }
 
 /// A colour clip's swatch colour (hex only, like the preview's).
@@ -516,6 +504,7 @@ private struct Preview: View {
     section(meta) {
       content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
+    .task(id: "\(clip.id) \(model.shown)") { model.prepareMarkdown() }  // T32
   }
 
   private var meta: String {
@@ -582,9 +571,13 @@ private struct Preview: View {
             .frame(width: 72, height: 72)
             .overlay(Rectangle().strokeBorder(Theme.hairline))
         }
+        let md = model.markdown.flatMap { $0.on ? $0.result : nil }  // T32: exactly what lands
+        if let md {
+          Label(md.note, systemImage: "number").font(.system(size: 11)).foregroundStyle(Theme.muted)
+        }
         MatchText(  // T26: the match bold and in view
-          text: clip.text ?? "", query: SearchQuery(model.query).text,
-          font: [.code, .json, .table].contains(clip.kind)
+          text: md?.preview ?? clip.text ?? "", query: SearchQuery(model.query).text,
+          font: md?.preview != nil || [.code, .json, .table].contains(clip.kind)
             ? .system(size: 12, design: .monospaced) : .system(size: 13))
       }
     }

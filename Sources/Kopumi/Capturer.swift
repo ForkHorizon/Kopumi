@@ -61,6 +61,12 @@ actor Capturer {
 
   /// An image clip's picture, read on this connection, not the main one (panel previews, T13).
   func picture(id: String) -> Data? { pictureData((try? store.blobs(id: id)) ?? []) }
+  /// T32: the HTML/RTF a Markdown conversion reads.
+  func richBlobs(id: String) -> [Blob] {
+    ((try? store.blobs(id: id)) ?? []).filter {
+      richTypes.contains($0.uti) && $0.data.count <= markdownMaxBytes
+    }
+  }
 
   /// Clear History's commit (T18), off the main thread.
   func clearHistory(upToRowid: Int64, usedUpTo: Int64) {

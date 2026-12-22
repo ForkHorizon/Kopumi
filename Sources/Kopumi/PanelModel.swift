@@ -57,6 +57,7 @@ final class PanelModel: ObservableObject {
   var secureField = false
   @Published var filter = FilterState()  // T25: pills, implicit kind, facets (PanelFilters.swift)
   @Published var picked: [String] = []  // T30: multi-select, in pick order (QueuePanel.swift)
+  @Published var md = MarkdownState()  // T32: ⌥M (MarkdownPanel.swift)
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
   var isOpen: () -> Bool = { false }
@@ -125,11 +126,13 @@ final class PanelModel: ObservableObject {
     }
     resetFilters()  // T25: no pill survives a reopen
     picked = []
+    md = MarkdownState()
     resetting = true
     query = ""
     resetting = false
     refresh(prefetched: p?.clips, suggested: p?.suggested)
     shown += 1
+    readWebHost()
     if let index {  // T17: load the vectors and the embedding models off the main thread
       Task.detached(priority: .userInitiated) { [embedder] in await index.warm(embedder) }
     }
@@ -301,10 +304,12 @@ final class PanelModel: ObservableObject {
       fetchThenPaste(clip, forcePlain: forcePlain)
       return
     }
+    let (out, outBlobs) = forcePlain ? (clip, blobs) : markdownPaste(clip, blobs)  // T32: ⌥M
     close()
     used(clip)  // T23: a code also goes within 60 s
     Paster.paste(
-      clip, blobs: blobs, target: target?.bundleIdentifier, forcePlain: forcePlain, post: postPaste)
+      out, blobs: outBlobs, target: target?.bundleIdentifier, forcePlain: forcePlain,
+      post: postPaste)
     learn(clip, skips: true)  // T24, off the ⌘V path
   }
 
@@ -403,6 +408,7 @@ final class PanelModel: ObservableObject {
     else { return }
     let action = actions[actionSelection]
     if action.id == ClipAction.splitId { return splitIntoQueue(clip) }  // T30
+    if action.id == ClipAction.markdownId { return copyAsMarkdown(clip) }  // T32
     actionClip = clip.id
     diffSource = action.diffable ? text : nil
     switch action.engine {

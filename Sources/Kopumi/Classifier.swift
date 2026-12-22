@@ -48,7 +48,8 @@ enum PasteStyle: Equatable {
   case terminal  // string only, trailing newlines dropped so a paste never runs a command
 }
 
-// ponytail: no rich→Markdown conversion; Notion/Slack handle pasted HTML themselves. Add if a target needs it.
+// Rich apps (Slack, Notion, Mail…) take the rich copy as is; Markdown (T32) is never automatic there:
+// it is ⌥M in the panel, on by default only where `markdownOffer` says so (Markdown.swift).
 func pasteStyle(for bundle: String?, forcePlain: Bool) -> PasteStyle {
   guard let bundle else { return forcePlain ? .plain : .asCopied }
   if terminalApps.contains(bundle) { return .terminal }
@@ -86,7 +87,6 @@ func pastePlan(
     let n = paths.split(separator: "\n").count
     return .init(style: style, label: n == 0 ? "" : n == 1 ? "file" : "\(n) files")
   }
-  // TODO(T32): say "Markdown" here once rich→Markdown conversion produces it.
   return .init(style: style, label: blobTypes.isDisjoint(with: richTypes) ? "" : "formatted")
 }
 
