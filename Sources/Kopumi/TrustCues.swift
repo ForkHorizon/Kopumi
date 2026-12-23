@@ -138,16 +138,18 @@ extension PanelModel {
 
 /// T19: while ⌘ or ⌥ is held alone, only its chords (nil: the full bar, also when ⌥ has none).
 func heldHints(
-  _ held: NSEvent.ModifierFlags?, plain: PastePlan?, chips: Bool = false, markdown: String? = nil
+  _ held: NSEvent.ModifierFlags?, plain: PastePlan?, chips: Bool = false, markdown: String? = nil,
+  source: [(String, String)] = []  // T33: `sourceHints`
 ) -> [(String, String)]? {
   if held == .command {
     return [
       ("⌘1–9", "Quick"), ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌘,", "Settings"),
-    ]
+    ] + source.filter { $0.0.hasPrefix("⌘") }
   }
   guard held == .option else { return nil }
   let parts =
     (chips ? [("⌥1–3", "Paste part")] : []) + (markdown.map { [("⌥M", $0)] } ?? [])  // T32
+    + source.filter { $0.0.hasPrefix("⌥") }
   if let plain { return [("⌥↩", plain.label.capitalizedFirst)] + parts }
   return parts.isEmpty ? nil : parts
 }

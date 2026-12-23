@@ -375,7 +375,7 @@ final class PanelModel: ObservableObject {
 
   static let pasteDeadline = 8.0  // s before a paste says it will paste when ready
 
-  private func cancelDownload() {
+  func cancelDownload() {
     downloadTask?.cancel()
     downloadTask = nil
     download = nil

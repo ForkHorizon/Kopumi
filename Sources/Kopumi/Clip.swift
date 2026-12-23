@@ -25,6 +25,8 @@ struct Clip {
   /// T23: when a secret or a one-time code deletes itself; `pasted`: a code pasted already (faded).
   var expiresAt: Int64?
   var pasted = false
+  /// The stored meta (without a picture's thumbnail): the source keys (T33, SourceContext.swift).
+  var meta: [String: String] = [:]
 
   /// One-line title for menus and lists.
   var label: String {

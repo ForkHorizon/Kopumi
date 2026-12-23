@@ -48,6 +48,10 @@ The picture of an `image` clip, or the contents of a single copied file (`files`
 
 Readers treat all of them as optional (older records have none) and never show or index them as text. A device that has the record but not the blob shows the thumbnail with a cloud badge. The thumbnail counts against the account's 50 MB record budget (~22 KB of base64 per image record).
 
+**Source in `meta` (T33).** Where a clip was copied, inside the sealed `meta`, all optional strings: `src` (a web page without fragment, login or tracking query, or a `file://` URL), `srcLabel` (readable: "github.com › apple/swift › PR #123") and `srcTitle` (the window title, ≤ 200 characters). Never on a sensitive clip.
+- A sender may hold them back: by default the Mac never sends `srcTitle`, nor a `file://` `src` with its label, and rebuilds `srcLabel` from the URL alone. So the same version of a clip can carry less elsewhere than on the Mac that made it.
+- Before merging, the Mac puts its own values of these three keys back into the incoming record (unless either side is deleted). Without that a held-back title would count as a difference and be pushed back and forth, or be lost to an edit made elsewhere. Devices that hold nothing back (Android) merge `meta` whole, as below: they keep and re-send the keys they receive.
+
 **Downloading (T14).** Receivers apply and push records first; blob downloads run beside sync, never inside it (Mac: at most 3 at once, Android: 2; never two for the same id), so text is never held up by a picture. Fresh clips (used in the last 2 min) go first. A 404 is retried with a growing delay (Mac: 30 s doubling to 1 h). Policy: download on its own when `meta.bytes` ≤ 2 MB, the network is not metered (Mac: also not Low Data Mode), or the clip is fresh; a record without `meta.bytes` downloads as before. The rest download when the user pastes or asks.
 
 Sealed record = base64( nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16) ), key `encKey`, AAD = UTF-8 bytes of the clip `id` (the relay can't move a record to another id).

@@ -39,6 +39,7 @@ struct SyncSection: View {
   @AppStorage("syncRelay") private var relay = "https://kopumi.forkhorizon.com"
   @StateObject private var form = SyncForm()
   @AppStorage(Prefs.remoteReplacesKey) private var remoteReplaces = true
+  @AppStorage(Prefs.syncSourceTitlesKey) private var sourceTitles = false
 
   var body: some View {
     Section("Sync") {
@@ -131,6 +132,10 @@ struct SyncSection: View {
       note(
         "Only a copy made in the last 2 minutes that arrives live replaces the clipboard. Anything "
           + "older, or caught up after sleep, waits in Kopumi's list.")
+      Toggle("Sync source window titles", isOn: $sourceTitles)
+      note(
+        "Where a clip was copied (a web page) syncs encrypted with it. Window titles and file "
+          + "locations can name people and documents, so they stay on this Mac unless this is on.")
       if let skew = form.skew { note(skew) }
       RelayLimitRows(sync: sync)
       HStack {

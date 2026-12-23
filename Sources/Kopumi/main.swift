@@ -16,6 +16,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkQueueCapture()  // T30 (QueueChecks.swift)
       try await checkChordPaste()  // T31 (ChordChecks.swift)
       try await checkMarkdownOffMain()  // T32 (MarkdownChecks.swift)
+      try await checkSourceCapture()  // T33 (SourceChecks.swift)
       try checkUndo()
       try await checkForget()  // T27
       try await checkClearCommitOnQuit()
@@ -50,6 +51,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     try snapshotLivePanel(to: CommandLine.arguments[i + 1])
     try snapshotLossyImage(to: CommandLine.arguments[i + 1])
     try snapshotCloudImage(to: CommandLine.arguments[i + 1])
+    try snapshotSource(to: CommandLine.arguments[i + 1])  // T33
     exit(0)
   } catch {
     print("snapshot failed:", error)

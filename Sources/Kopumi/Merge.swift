@@ -79,6 +79,8 @@ extension Watcher {
     let text = a + joiner(a, b) + b
     return NewClip(
       kind: classify(text).kind, text: text, sourceApp: new.sourceApp,
+      meta: new.meta["src"] != nil && new.meta["src"] == previous.meta["src"]  // T33: one page
+        ? new.meta.filter { SourceContext.keys.contains($0.key) } : [:],
       contentHash: hash("text", Data(text.utf8)), derivedFrom: previous.id)
   }
 }

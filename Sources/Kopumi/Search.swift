@@ -18,6 +18,8 @@ struct SearchQuery: Equatable {
   var day: Day?
   var notDay: Day?
   var pinned: Bool?  // true: pinned only, false: `-pinned`
+  var from: String?  // T33: words of the source's label, URL or window title
+  var notFrom: String?
 
   init(_ raw: String) {
     var words: [Substring] = []
@@ -36,6 +38,8 @@ struct SearchQuery: Equatable {
       if neg { notKinds.insert(k) } else { kind = k }
     } else if f.hasPrefix("app:"), f.count > 4 {
       if neg { notApp = String(f.dropFirst(4)) } else { app = String(f.dropFirst(4)) }
+    } else if f.hasPrefix("from:"), f.count > 5 {
+      if neg { notFrom = String(f.dropFirst(5)) } else { from = String(f.dropFirst(5)) }
     } else if let d = Day(rawValue: f.hasPrefix("is:") ? String(f.dropFirst(3)) : f) {
       if neg { notDay = d } else { day = d }
     } else if f == "pinned" || f == "is:pinned" {
@@ -77,12 +81,16 @@ struct SearchQuery: Equatable {
       let (a, b) = Self.range(d, startOfToday: startOfToday)
       return c.lastUsedAt >= a && b.map { c.lastUsedAt < $0 } != false
     }
-    func from(_ a: String) -> Bool {
+    func source(_ w: String) -> Bool {
+      SourceContext.keys.contains { c.meta[$0]?.lowercased().contains(w) == true }
+    }
+    func inApp(_ a: String) -> Bool {
       let id = c.sourceApp ?? ""
       return id.lowercased().contains(a) || AppNames.name(id)?.lowercased().contains(a) == true
     }
     return (kind == nil || c.kind == kind) && !notKinds.contains(c.kind)
-      && (app.map(from) ?? true) && !(notApp.map(from) ?? false)
+      && (app.map(inApp) ?? true) && !(notApp.map(inApp) ?? false)
+      && (from.map(source) ?? true) && !(notFrom.map(source) ?? false)
       && (day.map(on) ?? true) && !(notDay.map(on) ?? false)
       && (pinned.map { $0 == c.pinned } ?? true)
   }
@@ -200,6 +208,14 @@ extension Store {
       let match = "(\(app) LIKE ? ESCAPE '\\' OR \(app) IN (\(marks(ids.count))))"
       conds.append(neg ? "NOT \(match)" : match)
       args += ["%\(SearchQuery.likeEscaped(a))%"] + ids
+    }
+    for (w, neg) in [(q.from, false), (q.notFrom, true)] {  // T33
+      guard let w else { continue }
+      let any = SourceContext.keys.map {
+        "has_ci(json_extract(clips.meta, '$.\($0)'), ?)"
+      }.joined(separator: " OR ")
+      conds.append("\(neg ? "NOT " : "")(CASE WHEN json_valid(clips.meta) THEN \(any) ELSE 0 END)")
+      args += SourceContext.keys.map { _ in w }
     }
     for (d, neg) in [(q.day, false), (q.notDay, true)] {
       guard let d else { continue }
@@ -319,7 +335,8 @@ extension Store {
     return String(s.unicodeScalars[..<end])
   }
 
-  /// Recomputes one clip's searchText after a write of its text, title, OCR or secret flag.
+  /// Recomputes one clip's searchText after a write of its text, title, OCR or secret flag. A clip
+  /// that became a secret on the way (a re-copy, a synced record) loses its source here too (T33).
   func refreshSearchText(id: String) throws {
     var st: String?
     try run("SELECT text, title, ocr, sensitive OR deleted FROM clips WHERE id=?", [id]) {
@@ -328,6 +345,9 @@ extension Store {
         sensitive: sqlite3_column_int($0, 3) != 0)
     }
     try run("UPDATE clips SET searchText=?1 WHERE id=?2 AND searchText IS NOT ?1", [st, id])
+    try run(
+      "UPDATE clips SET meta=\(Self.metaWithoutSource) WHERE id=? AND sensitive=1 AND instr(meta, '\"src')",
+      [id])
   }
 
   /// At open: fills searchText once after the migration that added it (v10 leaves a kv flag, so a

@@ -37,8 +37,6 @@
     { "q": "pinned -pinned", "text": "", "pinned": false },
     { "q": "foo type:url Bar today", "text": "foo Bar", "kind": "url", "day": "today" },
     { "q": "   foo    app:Xcode   ", "text": "foo", "app": "xcode" },
-    { "q": "from:mac x", "text": "from:mac x" },
-    { "q": "-from:mac", "text": "-from:mac" },
     { "q": "-foo - --pinned -\"x\"", "text": "-foo - --pinned -\"x\"" },
     { "q": "is:bogus", "text": "is:bogus" },
     { "q": "today yesterday", "text": "", "day": "yesterday" },

@@ -23,6 +23,8 @@ extension PanelModel {
       pasteResult(forcePlain: forcePlain)
     } else if focus == .actions {
       runAction()
+    } else if forcePlain, shift, pasteWithSource() {  // T33: ⌥⇧↩
+      return
     } else {
       if forcePlain { ChordPaste.countPlainEnter() }  // T31: the tip after 5
       paste(forcePlain: forcePlain)

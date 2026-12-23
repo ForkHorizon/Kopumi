@@ -49,13 +49,14 @@ extension Store {
         out = uuidv7(now: now)
         let title = secretTitle(
           kind: secretKind(text, sourceApp: row.app), app: appDisplayName(row.app))
-        // Copy (pin, meta, derivedFrom kept), then tombstone the old id: drops blobs, frees the hash.
+        // Copy (pin, derivedFrom, meta but its source kept), then tombstone the old id: drops blobs, frees the hash.
         try run(
           """
           INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text,
                             title, meta, contentHash, pinned, sensitive, expiresAt, derivedFrom, dirty,
                             pinnedAt, lastUsedBy, copiedAt)
-          SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, text, ?, meta, 'rekey:' || ?,
+          SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, text, ?,
+                 \(Self.metaWithoutSource), 'rekey:' || ?,
                  pinned, 1, ?, derivedFrom, 1, pinnedAt, lastUsedBy, copiedAt FROM clips WHERE id=?
           """, [out, hlc.next(now), deviceId, title, out, now + Self.sensitiveTTL, id])
         try tombstone(where: "id=?", [id], now: now)
