@@ -97,6 +97,12 @@ extension PanelModel {
   var pastePlans: (main: PastePlan, plain: PastePlan?)? {
     guard let c = selected else { return nil }
     let bundle = targetBundle
+    if pastesText(c) {  // T34: a picture into a terminal or an editor
+      return (
+        PastePlan(style: .plain, label: "text in the picture"),
+        PastePlan(style: .asCopied, label: "picture")
+      )
+    }
     // T32: ⌥M's paste (its links already cleaned); ⌥↩ stays the plain original
     if let m = markdown, m.on {
       let (v, blobs) = markdownVariant(c, m.result)

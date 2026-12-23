@@ -256,6 +256,7 @@ enum KeyTap {
       toMain { onCancelPrewarm() }  // a half-seen hold won't open the panel
       machine.reset(lostEvents: true)
       cancelHoldTimer()
+      resetCopyHold()
       endTapSpan("reset")
       setCmdDown(false)  // the ⌘ key-up may have been missed too
       afterCallback { flushReplay(paste: !queuedGate) }  // keys typed behind a ⌘V are never lost
@@ -296,12 +297,15 @@ enum KeyTap {
     }
     // T30: the queue chord, Esc, ⌘Z (observed only); T31: transform chords (swallowed)
     if type == .keyDown { observeQueueKey(event, panel: machine.panelVisible) }
-    if chordKey(type, event, busy: machine.panelVisible || machine.state != .idle) { return nil }
+    let busy = machine.panelVisible || machine.state != .idle
+    if copyHold(type, event, busy: busy) { return nil }  // T34: a held ⌘C's autorepeats
+    if chordKey(type, event, busy: busy) { return nil }
     guard let e = Self.event(type, event) else { return pass }
     if type == .keyDown, isPlainCmd(cKeyCode, event) || isPlainCmd(xKeyCode, event) {
       let at = ProcessInfo.processInfo.systemUptime
       let app = frontmost.withLock { $0.bundle }
       let double = isPlainCmd(cKeyCode, event) && copyTap.press(at: at)
+      if double { mergeCopyHold() }  // no actions on top
       // observe only: the copy itself always goes through, and nothing here waits on main
       Task { @MainActor in onCopy(app, at, double) }
     }
@@ -573,22 +577,7 @@ enum KeyTap {
     nativeMode.store(Prefs.nativeMode, ordering: .relaxed)
     holdDelayMs.store(Prefs.holdDelayMs, ordering: .relaxed)
     queueChord.store(Prefs.queueChord, ordering: .relaxed)
-  }
-
-  /// A fresh, private event source for our synthetic paste. A default source reports a 0.25 s
-  /// suppression interval with nothing permitted (Apple's header says local events aren't
-  /// suppressed by default, so it's unclear which wins); set it explicitly so a paste can never
-  /// swallow your typing or clicks. Private state: it never mixes in the keys you hold.
-  static func pasteSource() -> CGEventSource? {
-    let source = CGEventSource(stateID: .privateState)
-    source?.localEventsSuppressionInterval = 0
-    source?.setLocalEventsFilterDuringSuppressionState(
-      [.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents],
-      state: .eventSuppressionStateSuppressionInterval)
-    source?.setLocalEventsFilterDuringSuppressionState(
-      [.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents],
-      state: .eventSuppressionStateRemoteMouseDrag)
-    return source
+    copyHoldMs.store(Prefs.copyHoldDelayMs, ordering: .relaxed)
   }
 
   /// Runs `work` on the tap thread right after the current callback has returned.

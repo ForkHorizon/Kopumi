@@ -28,6 +28,16 @@ log stream --predicate 'subsystem == "com.daliys.kopumi" AND category == "captur
 
 Idle (no copies, panel closed), Activity Monitor's Energy tab should show "Preventing App Nap: No". The `.latencyCritical` activity runs only while ⌘ is down or the panel is open.
 
+### Hold ⌘C, QR codes and text in pictures
+
+⌘C always copies at once. Held for 400 ms (Settings → "Hold ⌘C for actions") it opens the panel on that copy with its actions: 1–9 or ↩ runs one. ↩ on a result replaces the selection it was copied from, but only while the same selection in the same window still has the keyboard; otherwise nothing is pasted and the result stays on screen. If the app copied nothing within 150 ms more (`defaults write com.daliys.kopumi copyLandMs -int 300` for a slow app), the panel stays closed.
+
+QR, Aztec and Data Matrix codes in pictures are read on this Mac and found by search; their content is never synced as text or shown in the title.
+
+Kopumi has no Screen Recording permission. To copy text off the screen, take a screenshot to the clipboard (⌃⌘⇧4) and press ⌘⇧T within 4 seconds. A picture picked in the panel for a terminal or a code editor pastes its text; ⌥↩ pastes the picture.
+
+Why there is no "Copy Text from Screen Region…" menu item: tested on macOS 27.2.1 (2026-12-23) with a throwaway app that had no Screen Recording permission. Its `screencapture -x -R…` child failed ("could not create image from rect"; the log says "The user declined TCCs for application, window, display capture"). `screencapture` has macOS check Screen Recording for the app that started it (its `check-allow-on-responsible-process` entitlement), so Kopumi would need the permission itself. The interactive `-i -c` form was started twice, but no region was captured, so it wasn't tested by itself; the same entitlement applies to it.
+
 ### Where a clip came from
 
 At ⌘C Kopumi reads the front window through Accessibility, off the main thread and for at most 50 ms of the copy's time: the page (or the document) and the window title. They are kept in the clip's `meta` (`src`, `srcTitle`, `srcLabel`) and shown in the preview. In the panel ⌘O opens the source, a web page at the passage; ⌥⇧↩ pastes the clip with a citation (a Markdown quote, a formatted quote, or a comment in editors and terminals); `from:github` finds clips by source.

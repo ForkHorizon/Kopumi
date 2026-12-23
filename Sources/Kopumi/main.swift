@@ -17,6 +17,10 @@ if CommandLine.arguments.contains("--check") {
       try await checkChordPaste()  // T31 (ChordChecks.swift)
       try await checkMarkdownOffMain()  // T32 (MarkdownChecks.swift)
       try await checkSourceCapture()  // T33 (SourceChecks.swift)
+      checkCopyHoldMachine()  // T34 (CopyChecks.swift)
+      checkActionsForKinds()
+      try checkQRSearch()
+      try await checkCopyActionsFlow()
       try checkUndo()
       try await checkForget()  // T27
       try await checkClearCommitOnQuit()
@@ -52,6 +56,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     try snapshotLossyImage(to: CommandLine.arguments[i + 1])
     try snapshotCloudImage(to: CommandLine.arguments[i + 1])
     try snapshotSource(to: CommandLine.arguments[i + 1])  // T33
+    try snapshotCopyActions(to: CommandLine.arguments[i + 1])  // T34
     exit(0)
   } catch {
     print("snapshot failed:", error)
@@ -535,6 +540,9 @@ panelController.model.openSettings = {
   menuController.openSettings()
 }
 KeyTap.onCopy = { app, at, double in watcher.copied(app: app, at: at, double: double) }
+KeyTap.onCopyHold = { pid, at in  // T34 (CopyHold.swift)
+  Task { await CopyHold.open(pid: pid, pressAt: at, watcher: watcher, panel: panelController) }
+}
 KeyTap.onUndo = {
   UndoCenter.shared.undo()
   panelController.model.refresh()

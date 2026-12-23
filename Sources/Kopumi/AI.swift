@@ -177,15 +177,20 @@ struct ClipAction: Identifiable {
       ?? "English"
   }()
 
-  /// Secrets never get actions, so their text can't reach a model or a CLI. Cloud actions only
-  /// when the chosen CLI is installed (T29: no exit 127 on the first click).
+  /// Secrets get only "Paste once" and "Forget" (T34), so their text can't reach a model or a CLI.
+  /// Cloud actions only when the chosen CLI is installed (T29: no exit 127 on the first click).
   @MainActor static func available(for clip: Clip) -> [ClipAction] {
-    guard !clip.sensitive, clip.text != nil else { return [] }
-    let pool = CloudAI.isReady ? all + cloud : all
+    guard !clip.sensitive else { return clip.text == nil ? [] : secret }
+    if clip.kind == .image {  // a picture not downloaded yet can't be read
+      return clip.cloud ? [] : picture.filter { $0.id != "image.qr" || clip.hasQR }
+    }
+    guard clip.text != nil else { return [] }
+    let pool = link + all + local + (CloudAI.isReady ? cloud : [])
     return pool.filter {
       $0.kinds.contains(clip.kind)
         && ($0.id != splitId || PasteQueue.canSplit(clip.text ?? ""))
         && ($0.id != markdownId || canCopyAsMarkdown(clip))
+        && ($0.id != "json.validate" || looksLikeJSON(clip.text ?? ""))
     }
   }
 }

@@ -20,7 +20,7 @@ extension PanelModel {
     } else if result != nil, shift {
       if selected?.id == actionClip { paste(forcePlain: forcePlain) }
     } else if result != nil {
-      pasteResult(forcePlain: forcePlain)
+      acceptResult(forcePlain: forcePlain)  // T34: over the selection, or pasted
     } else if focus == .actions {
       runAction()
     } else if forcePlain, shift, pasteWithSource() {  // T33: ⌥⇧↩
@@ -33,11 +33,7 @@ extension PanelModel {
 
   /// Saves the result as a new clip (linked to its source) and pastes it.
   func pasteResult(forcePlain: Bool) {
-    guard let r = result, let source = selected, source.id == actionClip else { return }
-    let new = NewClip(
-      kind: classify(r).kind, text: r, sourceApp: source.sourceApp,
-      contentHash: Watcher.hash("text", Data(r.utf8)), derivedFrom: source.id)
-    guard let id = try? store.upsert(new), let clip = try? store.clip(id: id) else { return }
+    guard let clip = saveResult() else { return }
     close()
     undoCenter.pastedAI {
       Paster.paste(
@@ -45,8 +41,18 @@ extension PanelModel {
     }
   }
 
+  func saveResult() -> Clip? {
+    guard let r = result, let source = selected, source.id == actionClip else { return nil }
+    let new = NewClip(
+      kind: classify(r).kind, text: r, sourceApp: source.sourceApp,
+      contentHash: Watcher.hash("text", Data(r.utf8)), derivedFrom: source.id)
+    return (try? store.upsert(new)).flatMap { try? store.clip(id: $0) }
+  }
+
   func clearResultView() {
     (resultView, diff, diffNote) = (.result, nil, nil)
+    note = nil
+    justCopied.moved = false
   }
 
   /// T28: diffs off the main actor; lands only while this action's result is still the one shown.
@@ -80,6 +86,13 @@ struct ResultPane: View {
   var body: some View {
     let original = model.selected.flatMap { $0.id == model.actionClip ? $0.text : nil }
     section(model.resultView.title) {
+      if model.justCopied.moved {  // T34
+        Label(
+          "The selection changed, so nothing was pasted. ↩ copies the result.",
+          systemImage: "exclamationmark.triangle.fill"
+        )
+        .font(.system(size: 11)).foregroundStyle(Theme.warn)
+      }
       let d = model.resultView == .diff ? model.diff : nil
       if let d {
         diffHeader(d)

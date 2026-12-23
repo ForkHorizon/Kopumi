@@ -58,6 +58,9 @@ final class PanelModel: ObservableObject {
   @Published var filter = FilterState()  // T25: pills, implicit kind, facets (PanelFilters.swift)
   @Published var picked: [String] = []  // T30: multi-select, in pick order (QueuePanel.swift)
   @Published var md = MarkdownState()  // T32: ⌥M (MarkdownPanel.swift)
+  @Published var justCopied = JustCopied()  // T34: a held ⌘C (ReplaceSelection.swift)
+  @Published var note: ActionNote?  // T34: a QR code, a check's outcome (CopyActions.swift)
+  var readEdit: @Sendable (EditTarget) -> EditTarget? = EditTarget.now  // checks swap it
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
   var isOpen: () -> Bool = { false }
@@ -127,6 +130,7 @@ final class PanelModel: ObservableObject {
     resetFilters()  // T25: no pill survives a reopen
     picked = []
     md = MarkdownState()
+    justCopied = JustCopied()
     resetting = true
     query = ""
     resetting = false
@@ -282,11 +286,11 @@ final class PanelModel: ObservableObject {
       cancelDownload()
       return true
     }
-    if running != nil || result != nil || error != nil || consent != nil {
+    if running != nil || result != nil || error != nil || consent != nil || note != nil {
       resetAction()
       return true
     }
-    if focus == .actions {
+    if focus == .actions, justCopied.id == nil {  // T34: opened on the actions, so Esc closes
       focus = .clips
       return true
     }
@@ -304,7 +308,11 @@ final class PanelModel: ObservableObject {
       fetchThenPaste(clip, forcePlain: forcePlain)
       return
     }
-    let (out, outBlobs) = forcePlain ? (clip, blobs) : markdownPaste(clip, blobs)  // T32: ⌥M
+    let (out, outBlobs) =
+      forcePlain
+      ? (clip, blobs)
+      : textOfPicture(clip).map { ($0, []) }  // T34: into a terminal
+        ?? markdownPaste(clip, blobs)  // T32: ⌥M
     close()
     used(clip)  // T23: a code also goes within 60 s
     Paster.paste(
@@ -404,11 +412,10 @@ final class PanelModel: ObservableObject {
       actionSelection = index
       focus = .actions
     }
-    guard let clip = selected, let text = clip.text, actions.indices.contains(actionSelection)
-    else { return }
+    guard let clip = selected, actions.indices.contains(actionSelection) else { return }
     let action = actions[actionSelection]
-    if action.id == ClipAction.splitId { return splitIntoQueue(clip) }  // T30
-    if action.id == ClipAction.markdownId { return copyAsMarkdown(clip) }  // T32
+    if runSpecial(action, clip) { return }  // T30, T32, T34 (CopyActions.swift)
+    guard let text = clip.text else { return }
     actionClip = clip.id
     diffSource = action.diffable ? text : nil
     switch action.engine {
@@ -417,7 +424,7 @@ final class PanelModel: ObservableObject {
       actionGen += 1
       (running, error) = (nil, nil)  // its task never clears them once cancelled
       clearResultView()
-      if let r = transform(text) {
+      if let r = action.id == ClipAction.linkId ? markdownLink(clip) : transform(text) {
         result = r
       } else {
         error = "Couldn't apply “\(action.title)” to this clip."
@@ -480,7 +487,7 @@ final class PanelModel: ObservableObject {
     }
   }
 
-  private func resetAction() {
+  func resetAction() {
     actionTask?.cancel()
     actionTask = nil
     running = nil
@@ -577,6 +584,11 @@ final class PanelModel: ObservableObject {
     landed.insert(id)
     if let i = clips.firstIndex(where: { $0.id == id }) { clips[i].cloud = false }
     thumbsLoaded += 1
+  }
+
+  /// T34: a code found in a picture the enricher hasn't read yet.
+  func markQR(_ id: String) {
+    if let i = clips.firstIndex(where: { $0.id == id }) { clips[i].hasQR = true }
   }
 
   /// Preview loads in flight (snapshots render once they're in).

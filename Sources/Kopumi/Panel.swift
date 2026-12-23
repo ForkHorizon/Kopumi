@@ -279,6 +279,7 @@ final class PanelController {
     case KeyLayout.mKey where flags.contains(.option) && !flags.contains(.command):
       return model.toggleMarkdown()  // T32
     default:
+      if model.actionKey(code, flags) { return true }  // T34: 1–9 run an action
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed
         return k.copy ? model.copySub(k.n) : model.pasteSub(k.n)
       }

@@ -141,7 +141,9 @@ private func checkCloudPanel() async throws {
   precondition(fix.badge(for: long) == "cat ↗" && !fix.isDisabled(for: long), "escalates, asks")
   let secret = Clip(
     id: "s", kind: .text, text: "sk-x", title: nil, sourceApp: nil, sensitive: true, lastUsedAt: 0)
-  precondition(ClipAction.available(for: secret).isEmpty, "secrets never get actions")
+  precondition(
+    ClipAction.available(for: secret).map(\.id) == ["secret.once", "secret.forget"],
+    "secrets never get an action that reads them")
 
   let path = NSTemporaryDirectory() + "kopumi-cloud-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }

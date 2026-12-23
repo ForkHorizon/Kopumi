@@ -6,7 +6,7 @@ import Synchronization
 
 /// HUD allowlist (keep it strict: a noisy HUD breaks "quiet"). With Undo: delete (⌘⌫), Clear
 /// History, double ⌘C merge, AI result pasted, Forget Last/Recent (T27). Text only: failures (download, secure input,
-/// history repaired, …). Never: a plain ⌘V, a paste from history, a copy (an image copy keeps its
+/// history repaired, …), and T34's answers to a held ⌘C, "Replaced" and a copied picture text. Never: a plain ⌘V, a paste from history, a copy (an image copy keeps its
 /// thumbnail toast).
 @MainActor
 final class UndoCenter {

@@ -32,6 +32,8 @@ enum Prefs {
   static let chordPlainKey = "chordPlain"  // T31: ⌥⇧⌘V pastes plain text everywhere; default off
   static let chordSmartKey = "chordSmart"  // T31: smart paste chord, keyCode | modifiers; 0 = none
   static let chordSmartLabelKey = "chordSmartLabel"  // T31: how that chord reads, e.g. "⌃⌥⌘V"
+  static let copyHoldDelayKey = "copyHoldDelayMs"  // T34: hold ⌘C this long for actions
+  static let copyLandKey = "copyLandMs"  // T34: then wait this long for a slow copy (no UI)
   static let syncSourceTitlesKey = "syncSourceTitles"  // T33: window titles sync too; default off
 
   static var syncSourceTitles: Bool { UserDefaults.standard.bool(forKey: syncSourceTitlesKey) }
@@ -66,6 +68,9 @@ enum Prefs {
   static func holdFloor(keyRepeatMs: Double) -> Int {
     min(300, max(200, Int((keyRepeatMs / 50).rounded(.up)) * 50))
   }
+  /// T34: 250 ms at least, so a slow tap of ⌘C is still a tap.
+  static var copyHoldDelayMs: Int { min(1000, max(250, int(copyHoldDelayKey, 400))) }
+  static var copyLandSeconds: Double { Double(min(1000, max(0, int(copyLandKey, 150)))) / 1000 }
   static var holdAuto: Bool { UserDefaults.standard.bool(forKey: holdAutoKey) }
   /// The hold delay in force: Auto (once learned) or the slider.
   static var holdDelayMs: Int {

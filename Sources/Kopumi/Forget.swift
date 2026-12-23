@@ -115,7 +115,7 @@ extension UndoCenter {
 
   /// Hidden now (out of lists, search and sync), tombstoned with sync after the window. A re-copy
   /// inside it un-hides its row (Store.kept) and the commit leaves that row alone.
-  private func forget(_ ids: Set<String>, what: String, store: Store, now: Int64) {
+  func forget(_ ids: Set<String>, what: String, store: Store, now: Int64) {
     guard !ids.isEmpty else { return }
     Store.updateHidden { $0.ids.formUnion(ids) }
     let count = NSPasteboard.general.changeCount
@@ -144,7 +144,7 @@ extension UndoCenter {
     Sync.shared?.account == nil ? "Forgotten on this Mac" : "Forgotten on all your devices"
   }
 
-  /// Only from the HUD's explicit button: Kopumi never clears the clipboard on its own.
+  /// Only from the HUD's explicit button or a "Paste once" (T34): never on Kopumi's own accord.
   static func clearClipboard(_ pb: NSPasteboard = .general) {
     pb.clearContents()
     Paster.remember(pb, id: nil)  // our own write: not a copy (no capture, no "unreadable")

@@ -27,6 +27,9 @@ struct Clip {
   var pasted = false
   /// The stored meta (without a picture's thumbnail): the source keys (T33, SourceContext.swift).
   var meta: [String: String] = [:]
+  /// T34: a picture with a QR code or text in it, as the enricher found (QR.swift).
+  var hasQR = false
+  var hasText = false
 
   /// One-line title for menus and lists.
   var label: String {

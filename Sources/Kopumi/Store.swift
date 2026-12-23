@@ -520,8 +520,8 @@ final class Store: @unchecked Sendable {
     + ", clips.deviceId, (SELECT group_concat(uti, ' ') FROM blobs WHERE blobs.clipId=clips.id)"
     // T23: 13, 14
     + ", clips.expiresAt, coalesce(instr(clips.meta, '\"pasted\":\"1\"'), 0) > 0"
-    // T33: 15
-    + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END"
+    // T33: 15, T34: 16
+    + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END, " + ocrBits
 
   func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
@@ -535,7 +535,8 @@ final class Store: @unchecked Sendable {
       thumb: cloud?.t, bytes: cloud?.b.flatMap { Int($0) }, deviceId: text(st, 11),
       blobTypes: Set((text(st, 12) ?? "").split(separator: " ").map(String.init)),
       expiresAt: sqlite3_column_type(st, 13) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 13),
-      pasted: sqlite3_column_int(st, 14) != 0, meta: meta(st, 15))
+      pasted: sqlite3_column_int(st, 14) != 0, meta: meta(st, 15),
+      hasQR: sqlite3_column_int(st, 16) & 1 != 0, hasText: sqlite3_column_int(st, 16) & 2 != 0)
   }
 
   /// Rows the last statement changed.

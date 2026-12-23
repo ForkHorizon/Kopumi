@@ -246,7 +246,11 @@ private func checkQueueHelpers() {
   expect(
     !ClipAction.available(for: qclip("one line")).contains { $0.id == ClipAction.splitId },
     "one line")
-  expect(ClipAction.available(for: qclip("1\n2", secret: true)).isEmpty, "secrets: no actions")
+  expect(
+    !ClipAction.available(for: qclip("1\n2", secret: true)).contains {
+      $0.id == ClipAction.splitId
+    },
+    "secrets: no split")
 }
 
 /// Panel picks, the Watcher feeding a collecting queue, no queue write ever captured or stored,

@@ -151,6 +151,7 @@ struct SettingsView: View {
   @AppStorage(Prefs.passthroughAppsKey) private var passthroughApps = ""
   @AppStorage(Prefs.screenshotsKey) private var screenshots = true
   @AppStorage(Prefs.holdAutoKey) private var holdAuto = false
+  @AppStorage(Prefs.copyHoldDelayKey) private var copyHoldDelay = 400  // T34
   @AppStorage(Prefs.nativeModeKey) private var nativeMode = false
   @AppStorage(Prefs.nativePasteAppsKey) private var nativeApps = ""
   @AppStorage(Prefs.tapLatencyKey) private var tapLatency = ""
@@ -277,6 +278,13 @@ struct SettingsView: View {
       note("Learning: \(taps.count) of 30 taps. Until then the slider value is used.")
     }
     if let line = TapStats.latencyLine(ints(tapLatency)) { note(line + ", measured on this Mac.") }
+    LabeledContent("Hold ⌘C for actions") {  // T34
+      Slider(
+        value: Binding(get: { Double(copyHoldDelay) }, set: { copyHoldDelay = Int($0) }),
+        in: 250...1000, step: 50)
+      Text("\(copyHoldDelay) ms").monospacedDigit().frame(width: 56, alignment: .trailing)
+    }
+    note("⌘C itself always copies at once; keep holding it for actions on what you just copied.")
   }
 
   private var nativeSection: some View {
