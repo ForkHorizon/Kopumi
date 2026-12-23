@@ -61,6 +61,8 @@ enum KeyTap {
   /// prewarm the panel. A tap (or another key) ending the hold cancels it.
   @MainActor static var onPrewarm: (_ pid: pid_t, _ vDownNs: UInt64) -> Void = { _, _ in }
   @MainActor static var onCancelPrewarm: () -> Void = {}
+  /// T35: a hold began, or was decided (tap or hold). Observes only (Practice.swift).
+  @MainActor static var onGesture: (HoldGesture) -> Void = { _ in }
   /// Hold-to-cycle (T15): move the highlight by n (0 = arm on the current row), paste it
   /// (`true` = plain), or forget the arm. Sent in order (main queue FIFO), never awaited.
   @MainActor static var onStep: (Int) -> Void = { _ in }
@@ -353,6 +355,7 @@ enum KeyTap {
   /// Tap thread only. Returns whether to swallow the event.
   private static func feed(_ e: HoldMachine.Event, _ event: CGEvent? = nil) -> Bool {
     let (swallow, effect) = machine.handle(e, at: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+    if let g = HoldGesture(effect) { toMain { onGesture(g) } }
     switch effect {
     case .none: break
     case .startTimer:

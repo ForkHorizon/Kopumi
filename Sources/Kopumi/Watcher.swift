@@ -511,7 +511,9 @@ final class Watcher {
   /// No pasteboard, no main actor: runs on the Capturer. Nil also for Kopumi's own write coming back
   /// (its hash in the echo ring, T11): no upsert, no restamp, no push.
   nonisolated static func build(_ s: PasteSnapshot) -> NewClip? {
-    guard var clip = buildClip(s), !s.echoes.contains(echoHash(clip, s)) else { return nil }
+    guard var clip = buildClip(s), !s.echoes.contains(echoHash(clip, s)),
+      !Practice.isDemo(clip.text, from: s.sourceApp)  // T35
+    else { return nil }
     if let via = s.via { clip.meta["via"] = via }
     if let source = SourceContext.of(s, clip) { clip.meta.merge(source.meta) { own, _ in own } }
     return clip

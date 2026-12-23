@@ -166,6 +166,9 @@ struct PanelView: View {
 
   /// T19: ↩ says where and how it pastes; ⌥↩ only when it changes that; a held ⌘ or ⌥ filters.
   private var clipHints: [(String, String)] {
+    if model.demo != nil {  // T35: only what the practice takes
+      return [("↩", "Paste"), ("⌘1–3", "Quick"), ("esc", "Close")]
+    }
     let plans = model.pastePlans
     // T20: on a badged clip ⌥↩ pastes it commented out
     let plain =
@@ -232,9 +235,12 @@ struct PanelView: View {
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(spacing: 2) {
-            QueueSection()  // T30: a running paste queue, pinned on top
+            // T35: nothing of the user's own among the practice's clips
+            if model.demo == nil { QueueSection() }  // T30: a running paste queue, pinned on top
             ForEach(0..<model.pending, id: \.self) { _ in SavingRow() }
-            if model.query.isEmpty, let access = model.access { GhostRows(access: access) }
+            if model.demo == nil, model.query.isEmpty, let access = model.access {
+              GhostRows(access: access)
+            }
             ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, c in
               if i == model.relatedStart { relatedDivider() }  // T17: meaning-only hits below
               Row(
@@ -279,7 +285,7 @@ extension PanelView {
   /// T14: pictures from other devices that aren't here can't be found by their text (OCR) yet.
   @ViewBuilder var unreadFooter: some View {
     let n = model.unread.count
-    if n > 0 {
+    if n > 0, model.demo == nil {
       Button(action: model.downloadUnread) {
         HStack(spacing: 6) {
           Image(systemName: "icloud.and.arrow.down")

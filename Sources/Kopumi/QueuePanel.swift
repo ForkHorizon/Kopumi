@@ -5,6 +5,7 @@ import SwiftUI
 extension PanelModel {
   /// ⌘-click: picks a row, or unpicks it.
   func togglePick(_ id: String) {
+    guard demo == nil else { return }
     if let i = picked.firstIndex(of: id) { picked.remove(at: i) } else { picked.append(id) }
   }
 

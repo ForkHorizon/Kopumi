@@ -1,4 +1,4 @@
-// Settings window, first-launch Accessibility screen, and the small window helper they share.
+// Settings window, and the small window helper Kopumi's windows share.
 import AppKit
 import ServiceManagement
 import SwiftUI
@@ -32,6 +32,7 @@ enum Windows {
               width: min(size.width, screen.width), height: min(size.height, screen.height - 60)))
         }
         w.collectionBehavior = [.moveToActiveSpace]  // come to the Space you're on, don't jump away
+        if id == ReadinessModel.window { Practice.shared.reset(whenClosed: w) }
         open[id] = w
         return w
       }()
@@ -43,13 +44,31 @@ enum Windows {
       var f = window.frame
       f.size.height = min(f.height, vf.height)
       f.origin = NSPoint(x: vf.midX - f.width / 2, y: vf.midY - f.height / 2)
+      // T35: up high, so the practice panel opens below the field, not over the steps
+      if id == ReadinessModel.window { f.origin.y = vf.maxY - f.height - 24 }
       window.setFrame(f, display: false)
     }
     NSApp.activate()
     window.makeKeyAndOrderFront(nil)
+    ReadinessModel.shared.poll()  // T35: live rows while a window shows them
   }
 
   static func close(_ id: String) { open[id]?.close() }
+  static func isVisible(_ id: String) -> Bool { open[id]?.isVisible == true }
+  static func isKey(_ id: String) -> Bool {
+    NSApp?.isActive == true && open[id]?.isKeyWindow == true
+  }
+
+  /// The keyboard goes back to `id` once the panel over it has closed, unless the user moved on to
+  /// another window or app.
+  static func takeKeyBack(_ id: String) {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        guard NSApp.isActive, NSApp.keyWindow == nil, isVisible(id) else { return }
+        open[id]?.makeKey()
+      }
+    }
+  }
 
   /// Light / dark for all of Kopumi's windows; "system" (nil) follows macOS.
   static func applyAppearance() {
@@ -165,7 +184,14 @@ struct SettingsView: View {
   private var apps: [String] { lines(ignoredApps) }
 
   var body: some View {
+    ScrollViewReader { proxy in
+      form.onReceive(ReadinessModel.shared.showSync) { proxy.scrollTo("sync", anchor: .top) }
+    }
+  }
+
+  private var form: some View {
     Form {
+      StatusSection(readiness: .shared)  // T35 (Onboarding.swift)
       Section("General") {
         Picker("Appearance", selection: $appearance) {
           Text("System").tag("system")
@@ -200,7 +226,6 @@ struct SettingsView: View {
         note(
           "The shortcut starts a queue: copy a few things, then each ⌘V pastes the next one. "
             + "The app still gets the shortcut (⇧⌘C is Chrome's inspect tool).")
-        if let hook = HookMonitor.shared { HookRow(hook: hook) }
         ForEach(lines(passthroughApps), id: \.self) { id in
           LabeledContent(appDisplayName(id) ?? id) {
             Button("Remove") { removeApp(id, from: &passthroughApps) }
@@ -251,11 +276,10 @@ struct SettingsView: View {
           "Pasting from Kopumi into a terminal drops control, zero-width and direction-override "
             + "characters. A risky command copied from a browser or chat gets an amber badge; ⌥↩ "
             + "pastes it commented out. Nothing is ever blocked.")
-        if let access = AccessGuard.shared { AccessRow(access: access) }
         if let capturer = Capturer.shared { StorageRow(capturer: capturer) }
       }
       cloudSection
-      if let sync = Sync.shared { SyncSection(sync: sync) }
+      if let sync = Sync.shared { SyncSection(sync: sync).id("sync") }
     }
     .formStyle(.grouped)
     .frame(minWidth: 480, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
@@ -376,67 +400,4 @@ struct SettingsView: View {
     list = lines(list).filter { $0 != id }.joined(separator: "\n")
   }
 
-}
-
-/// Settings ▸ General: whether hold-⌘V and double-⌘C can see keys, and a way to restart the hook.
-struct HookRow: View {
-  @ObservedObject var hook: HookMonitor
-
-  var body: some View {
-    LabeledContent("Keyboard hook") {
-      Text(hook.state.label).foregroundStyle(.secondary)
-      Button("Restart") { KeyTap.restart() }  // the next tick shows the result
-    }
-    if case .pausedBySecureInput(let h) = hook.state {
-      Text(SecureInput.fix(bundleId: h?.bundleIdentifier, name: h?.localizedName))
-        .font(.caption).foregroundStyle(.secondary)
-    }
-  }
-}
-
-/// Shown while Kopumi lacks Accessibility access; closes itself once access is granted.
-struct OnboardingView: View {
-  var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      Text("Kopumi").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
-      Text("One permission, then you're set.").font(.system(size: 22, weight: .semibold))
-      Text(
-        "Kopumi needs Accessibility access to notice when you hold ⌘V and to paste a clip "
-          + "for you. It looks only at ⌘V and ⌘C. Nothing you type is recorded."
-      )
-      .lineSpacing(3)
-      VStack(alignment: .leading, spacing: 8) {
-        step(1, "Click Open Settings")
-        step(2, "Switch on Kopumi")
-        step(3, "Come back. This window closes by itself")
-      }
-      Button(action: requestAccess) {
-        Text("Open Settings").fontWeight(.semibold).foregroundStyle(Theme.surface)
-          .padding(.horizontal, 16).padding(.vertical, 8)
-          .background(Theme.ink, in: .rect(cornerRadius: 2))
-      }
-      .buttonStyle(.plain)
-    }
-    .font(.system(size: 13))
-    .foregroundStyle(Theme.ink)
-    .padding(.horizontal, 32).padding(.top, 36).padding(.bottom, 28)
-    .frame(width: 460, alignment: .leading)
-    .background(Theme.surface)
-  }
-
-  private func step(_ n: Int, _ text: String) -> some View {
-    HStack(spacing: 12) {
-      Text("\(n)").monospacedDigit().foregroundStyle(Theme.muted)
-      Text(text)
-    }
-  }
-
-  private func requestAccess() {
-    _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-    if let url = URL(
-      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-    {
-      NSWorkspace.shared.open(url)
-    }
-  }
 }

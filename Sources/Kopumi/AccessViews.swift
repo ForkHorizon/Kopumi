@@ -1,4 +1,4 @@
-// Pasteboard access UI: panel banner and ghost rows, the Settings row, the explainer window.
+// Pasteboard access UI: panel banner and ghost rows, the explainer window.
 import SwiftUI
 
 /// One line under the search field while macOS blocks reading copies; nothing otherwise.
@@ -35,21 +35,6 @@ struct GhostRows: View {
       .foregroundStyle(Theme.muted)
       .opacity(0.7)
       .padding(.horizontal, 10).padding(.vertical, 7)
-    }
-  }
-}
-
-/// Settings ▸ Privacy: whether macOS lets Kopumi read copies.
-struct AccessRow: View {
-  @ObservedObject var access: AccessGuard
-
-  var body: some View {
-    LabeledContent("Clipboard access") {
-      Text(access.state.label).foregroundStyle(.secondary)
-      Button("Check Again") { access.refresh(manual: true) }
-    }
-    if let note = access.health.menuNote {
-      Text(note).font(.caption).foregroundStyle(.secondary)
     }
   }
 }
