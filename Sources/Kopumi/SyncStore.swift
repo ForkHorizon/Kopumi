@@ -307,7 +307,8 @@ extension Store {
     try records(
       // T18: nothing inside an undo window goes out (Store.notPending).
       "WHERE dirty=1 AND (sensitive=0 OR (deleted=1 AND deviceId<>?))\(Self.notPending) ORDER BY updatedAt LIMIT ?",
-      [deviceId, limit])
+      [deviceId, limit]
+    ).map { $0.withoutLocalSource() }  // T33
   }
 
   func record(id: String) throws -> SyncRecord? { try records("WHERE id=?", [id]).first }
@@ -377,6 +378,7 @@ extension Store {
         (l.title, l.titleAt, l.titleSrc) = (remote.title, remote.titleAt, remote.titleSrc)
         local = l
       }
+      let remote = remote.keepingSource(of: local)  // T33
       var (r, push) = SyncRules.merge(local, remote)
       if let local, SyncRules.same(r, local) {
         // Nothing new here: only the version, and whether ours must still go out.

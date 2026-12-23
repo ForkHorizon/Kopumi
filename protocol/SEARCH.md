@@ -15,6 +15,7 @@ filter is removed from the free text; every other token stays free text, unchang
 |---|---|
 | `type:<kind>` | clips of that kind (aliases below) |
 | `app:<text>` | `sourceApp` contains `<text>` (case-insensitive). The Mac also matches the app's display name, so `app:calendar` finds `com.apple.iCal`. Values are lowercased; `%` and `_` are literal. |
+| `from:<text>` | **Mac only for now (T33).** The clip's source (`meta.srcLabel`, `meta.src` or `meta.srcTitle`, see SYNC.md) contains `<text>` (case-insensitive): `from:github`. Lowercased; `%` and `_` are literal. On Android it is free text until it shows sources, so the shared vectors have no `from:` case. |
 | `today`, `is:today` | last used today (local calendar day) |
 | `yesterday`, `is:yesterday` | last used yesterday (local calendar day) |
 | `pinned`, `is:pinned` | pinned clips |
@@ -44,10 +45,10 @@ Rules:
   `"` is free text as typed.
 - **Negation.** `-` negates only a filter token. A bare `-word` (or `-`, `--pinned`, `-"x"`) stays
   free text.
-- **Repeats.** For `type:`, `app:`, `-app:`, the day, the negated day and `pinned` the last token
+- **Repeats.** For `type:`, `app:`, `-app:`, `from:`, `-from:`, the day, the negated day and `pinned` the last token
   wins. `-type:` tokens add up (any number of kinds can be excluded).
-- **`from:<device>` is reserved** for device filters (T12/T39). Until devices have names it is
-  free text.
+- **`from:` is where a clip was copied** (T33), not the device it came from: device filters (T39)
+  need another word.
 - **Time column.** Days use `lastUsedAt` (the time a clip was last copied or pasted), in the
   device's local time zone: today is `lastUsedAt >= local midnight`, yesterday is
   `midnight yesterday <= lastUsedAt < midnight today`. Note that T27's timeline deliberately uses

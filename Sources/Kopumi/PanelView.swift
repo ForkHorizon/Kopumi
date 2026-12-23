@@ -165,13 +165,14 @@ struct PanelView: View {
     if !model.armed,
       let held = heldHints(
         model.trust.heldModifier, plain: plain, chips: !model.chips.isEmpty,
-        markdown: model.markdownHint)
+        markdown: model.markdownHint, source: model.sourceHints)
     {
       return held
     }
     return [("↩", plans.map { pasteHint(app: model.targetName, $0.main) } ?? "Paste")]
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
       + (model.plainTip ? [ChordPaste.tip] : [])  // T31
+      + model.sourceHints  // T33
       + (model.chips.isEmpty ? [] : [("⌥1–3", "Paste part")])
       + (model.markdownHint.map { [("⌥M", $0)] } ?? [])  // T32
       + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
@@ -516,8 +517,11 @@ private struct Preview: View {
     // A picture that only fit as lossy HEIC says so (T13).
     let lossy = clip.lossy ? "compressed" : nil
     let elsewhere = model.fromElsewhere(clip) ? "from \(deviceLabel(clip.deviceId))" : nil
+    // A window title can be 200 characters: the header stays at two or three lines.
+    let from = clip.sourceLabel.map { $0.count > 60 ? $0.prefix(59) + "…" : $0 }
     let parts: [String?] = [
-      kind, lossy, model.appName(clip.sourceApp), elsewhere, when, model.matchReason,
+      kind, lossy, model.appName(clip.sourceApp), from, elsewhere, when,
+      model.matchReason,
     ]
     return parts.compactMap { $0 }.joined(separator: "  —  ")
   }

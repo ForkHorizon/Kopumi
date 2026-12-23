@@ -139,3 +139,30 @@ extension Capturer {
     }
   }
 }
+
+/// The raw pasteboard contents of one copy, taken on the main thread and built into a clip later.
+struct PasteSnapshot: Sendable {
+  struct FileInfo: Sendable {
+    var isRegular: Bool
+    var size: Int
+    var mtime: Double
+  }
+  enum Payload: Sendable {
+    case text(String, rich: [Blob])  // + rtf/html
+    case image(uti: String, data: Data)
+    /// `single` = stat of the one file (nil for several files or when stat failed).
+    case files([URL], single: FileInfo?)
+  }
+  var changeCount: Int
+  var sourceApp: String?
+  var payload: Payload
+  /// "universal-clipboard" for a Universal Clipboard item.
+  var via: String? = nil
+  /// Hashes Kopumi itself wrote in the last 10 s, at the time of the read (T11).
+  var echoes: Set<String> = []
+  /// T33: the page the pasteboard names, the window the copy was made in, and whether that window
+  /// was read at the ⌘C itself (SourceContext.of).
+  var page: String? = nil
+  var source: SourceContext? = nil
+  var hinted = false
+}

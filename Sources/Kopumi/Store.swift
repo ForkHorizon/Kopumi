@@ -217,10 +217,12 @@ final class Store: @unchecked Sendable {
         throw error()
       }
       sqlite3_busy_timeout(db, 3000)
+      addSourceMatch()
       return
     }
     guard sqlite3_open(path, &db) == SQLITE_OK else { throw error() }
     sqlite3_busy_timeout(db, 3000)  // the other connection's write: wait, don't fail
+    addSourceMatch()  // T33: `from:`
     // auto_vacuum here takes effect on a new file only (an old one: enableIncrementalVacuum).
     // secure_delete=ON (T08). FAST also passes T09's raw-bytes check; ON is kept as the safer one.
     // ponytail: mmap 64 MB, Mac only; a file truncated under the map can SIGBUS.
@@ -518,6 +520,8 @@ final class Store: @unchecked Sendable {
     + ", clips.deviceId, (SELECT group_concat(uti, ' ') FROM blobs WHERE blobs.clipId=clips.id)"
     // T23: 13, 14
     + ", clips.expiresAt, coalesce(instr(clips.meta, '\"pasted\":\"1\"'), 0) > 0"
+    // T33: 15
+    + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END"
 
   func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
@@ -531,7 +535,7 @@ final class Store: @unchecked Sendable {
       thumb: cloud?.t, bytes: cloud?.b.flatMap { Int($0) }, deviceId: text(st, 11),
       blobTypes: Set((text(st, 12) ?? "").split(separator: " ").map(String.init)),
       expiresAt: sqlite3_column_type(st, 13) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 13),
-      pasted: sqlite3_column_int(st, 14) != 0)
+      pasted: sqlite3_column_int(st, 14) != 0, meta: meta(st, 15))
   }
 
   /// Rows the last statement changed.

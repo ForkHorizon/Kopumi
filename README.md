@@ -28,6 +28,17 @@ log stream --predicate 'subsystem == "com.daliys.kopumi" AND category == "captur
 
 Idle (no copies, panel closed), Activity Monitor's Energy tab should show "Preventing App Nap: No". The `.latencyCritical` activity runs only while ⌘ is down or the panel is open.
 
+### Where a clip came from
+
+At ⌘C Kopumi reads the front window through Accessibility, off the main thread and for at most 50 ms of the copy's time: the page (or the document) and the window title. They are kept in the clip's `meta` (`src`, `srcTitle`, `srcLabel`) and shown in the preview. In the panel ⌘O opens the source, a web page at the passage; ⌥⇧↩ pastes the clip with a citation (a Markdown quote, a formatted quote, or a comment in editors and terminals); `from:github` finds clips by source.
+
+- Query strings lose everything but `q`, `id`, `v` and `p`; fragments and logins are dropped.
+- Nothing is kept for secrets, ignored apps, private browser windows or while paused.
+- A private window is known only by its title, which Kopumi knows in Chrome's languages and in common ones for Safari and Firefox. If yours isn't recognised, add the browser to Settings → ignored apps.
+- Copies made from a menu count only when the browser names the page and it's still the front window.
+- Copying the same text again elsewhere keeps the first source.
+- Window titles and file locations don't sync unless Settings → Sync → "Sync source window titles" is on.
+
 ## Release
 
 ```sh

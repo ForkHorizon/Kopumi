@@ -18,6 +18,7 @@ func runChecks() throws {
   checkDiff()  // T28 (DiffChecks.swift)
   checkPasteQueue()  // T30 (QueueChecks.swift)
   try checkMarkdown()  // T32 (MarkdownChecks.swift)
+  try checkSourceContext()  // T33 (SourceChecks.swift)
   checkCapture()
   try checkCaptureParity()
   checkPrefsAndAppend()

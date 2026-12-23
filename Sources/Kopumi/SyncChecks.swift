@@ -566,7 +566,9 @@ func checkSyncPair(_ relay: URL) async throws {
   let path = NSTemporaryDirectory() + "kopumi-pair-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let mac = Sync(store: try Store(path: path, deviceId: "dev-mac"), account: account)
-  try mac.store.upsert(clip("from mac"))
+  var c = clip("from mac")  // T33: pin it on the phone; its source must survive the round trip
+  c.meta = SourceContext(url: "https://github.com/a/b/pull/1", title: "PR").meta
+  let id = try mac.store.upsert(c)
   await mac.syncNow()
   print("LINK", account.link)
   fflush(stdout)
@@ -575,7 +577,9 @@ func checkSyncPair(_ relay: URL) async throws {
     await mac.syncNow()
     let texts = try mac.store.recent(limit: 9).compactMap(\.text)
     if texts.contains("from android") {
-      print("pair sync passed:", texts)
+      let first = try mac.store.record(id: id)
+      expect(first?.meta?.contains("srcTitle") == true, "the source stays: \(first?.meta ?? "nil")")
+      print("pair sync passed:", texts, "pinned:", first?.pinned == true)
       await deleteAccount(account)
       return
     }

@@ -196,31 +196,10 @@ func onBigStack<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
 /// The host of the page in front in a browser ("github.com"): the focused element's web area
 /// (AXURL), else the window's AXDocument. Any thread; every AX call gives up after 0.1 s.
 func webHost(pid: pid_t) -> String? {
-  let end = Date().addingTimeInterval(0.2)
-  func copy(_ e: AXUIElement, _ attr: String) -> CFTypeRef? {
-    guard Date() < end else { return nil }  // 0.2 s in all (+ one call's 0.1 s timeout at most)
-    AXUIElementSetMessagingTimeout(e, 0.1)
-    var v: CFTypeRef?
-    return AXUIElementCopyAttributeValue(e, attr as CFString, &v) == .success ? v : nil
-  }
-  func element(_ v: CFTypeRef?) -> AXUIElement? {
-    guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-    return unsafeDowncast(v, to: AXUIElement.self)
-  }
-  func host(_ v: CFTypeRef?) -> String? {
-    let url = (v as? URL) ?? (v as? String).flatMap(URL.init(string:))
-    return url?.host()?.lowercased().replacing(/^www\./, with: "")
-  }
+  let ax = AXRead(budget: 0.2, timeout: 0.1)  // 0.2 s in all (+ one call's timeout at most)
   let app = AXUIElementCreateApplication(pid)
-  var e = element(copy(app, kAXFocusedUIElementAttribute))
-  for _ in 0..<30 {  // up to the web area; 0.2 s at most in all, a hung app stops it sooner
-    guard let cur = e else { break }
-    if copy(cur, kAXRoleAttribute) as? String == "AXWebArea" {
-      return host(copy(cur, kAXURLAttribute))
-    }
-    e = element(copy(cur, kAXParentAttribute))
-  }
-  return element(copy(app, kAXFocusedWindowAttribute)).flatMap {
-    host(copy($0, kAXDocumentAttribute))
-  }
+  let page =
+    ax.page(app, outermost: false)
+    ?? ax.element(app, kAXFocusedWindowAttribute).flatMap { ax.url($0, kAXDocumentAttribute) }
+  return page.flatMap(URL.init(string:))?.host()?.lowercased().replacing(/^www\./, with: "")
 }

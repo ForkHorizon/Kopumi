@@ -62,6 +62,9 @@ final class Watcher {
   }
   /// The latest press not yet matched by a pasteboard change.
   private var hint: CopyHint?
+  /// T33: the window read started at the latest ⌘C (SourceContext.swift); checks swap `startSource`.
+  var pendingSource: SourceRead?
+  var startSource: @MainActor (String?, TimeInterval) -> SourceRead? = SourceRead.start
   /// Where the last copy made while reads were blocked came from (for the recovery capture).
   private var blockedSource: SourceDecision?
   /// Frontmost app now, and the candidate it replaced since the last tick: the app at the last
@@ -245,6 +248,8 @@ final class Watcher {
       hint: hint, apps: (prevApp, curApp), switchedAt: switchedAt, lastTickAt: lastTickAt,
       now: now)
     hint = nil  // used up: a later copy from the menu or a script must not inherit it
+    let stash = pendingSource
+    pendingSource = nil
     // Any copy here (stored or not), so a phone clip arriving later never replaces it.
     // ponytail: our own write rewritten by another app (an echo, T11) counts too: it only makes a
     // phone copy older than the echo stay in history.
@@ -277,9 +282,10 @@ final class Watcher {
       outcome = .skipped(.dropped)
     }
     switch outcome {
-    case .snap(let snap):
+    case .snap(var snap):
       access.record(.stored)
-      ingest(snap, span: span?.state)
+      let read = sourceRead(stash, &snap, now: now)
+      ingest(snap, source: read, span: span?.state)
     case .skipped(let why):
       access.record(.skipped(why))
       if let span { Self.signposter.endInterval("copy", span.state, "not stored") }
@@ -291,9 +297,13 @@ final class Watcher {
   }
 
   /// Queues one snapshot behind every capture before it.
-  func ingest(_ snap: PasteSnapshot, span: OSSignpostIntervalState? = nil) {
+  func ingest(
+    _ snap: PasteSnapshot, source: SourceRead? = nil, span: OSSignpostIntervalState? = nil
+  ) {
     let at = ProcessInfo.processInfo.systemUptime
     enqueue {
+      var snap = snap
+      snap.source = await source?.value()  // T33: 50 ms at most
       let stored = await self.store(snap, at: at)
       if let span {
         Self.signposter.endInterval(
@@ -364,6 +374,7 @@ final class Watcher {
   /// a double Cmd+C merge the two. Signposted ("copy"): press → "seen" → stored.
   func copied(app: String?, at pressAt: TimeInterval, double: Bool) {
     hint = CopyHint(app: app, at: pressAt)
+    stashSource(app: app, at: pressAt)
     busyAt = pressAt
     reschedule(now: pressAt)
     if let span = copySpan { Self.signposter.endInterval("copy", span.state, "superseded") }
@@ -429,7 +440,7 @@ final class Watcher {
     func snap(_ p: PasteSnapshot.Payload) -> PasteSnapshot {
       PasteSnapshot(
         changeCount: pb.changeCount, sourceApp: sourceApp,
-        payload: p, via: via, echoes: echoes)
+        payload: p, via: via, echoes: echoes, page: SourceContext.fromPasteboard(pb))
     }
     if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
       as? [URL],
@@ -486,6 +497,7 @@ final class Watcher {
   nonisolated static func build(_ s: PasteSnapshot) -> NewClip? {
     guard var clip = buildClip(s), !s.echoes.contains(echoHash(clip, s)) else { return nil }
     if let via = s.via { clip.meta["via"] = via }
+    if let source = SourceContext.of(s, clip) { clip.meta.merge(source.meta) { own, _ in own } }
     return clip
   }
 
@@ -567,26 +579,4 @@ final class Watcher {
   nonisolated static func hash(_ prefix: String, _ data: Data) -> String {
     prefix + ":" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
-}
-
-/// The raw pasteboard contents of one copy, taken on the main thread and built into a clip later.
-struct PasteSnapshot: Sendable {
-  struct FileInfo: Sendable {
-    var isRegular: Bool
-    var size: Int
-    var mtime: Double
-  }
-  enum Payload: Sendable {
-    case text(String, rich: [Blob])  // + rtf/html
-    case image(uti: String, data: Data)
-    /// `single` = stat of the one file (nil for several files or when stat failed).
-    case files([URL], single: FileInfo?)
-  }
-  var changeCount: Int
-  var sourceApp: String?
-  var payload: Payload
-  /// "universal-clipboard" for a Universal Clipboard item.
-  var via: String? = nil
-  /// Hashes Kopumi itself wrote in the last 10 s, at the time of the read (T11).
-  var echoes: Set<String> = []
 }

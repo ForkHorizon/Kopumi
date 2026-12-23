@@ -32,7 +32,9 @@ enum Prefs {
   static let chordPlainKey = "chordPlain"  // T31: ⌥⇧⌘V pastes plain text everywhere; default off
   static let chordSmartKey = "chordSmart"  // T31: smart paste chord, keyCode | modifiers; 0 = none
   static let chordSmartLabelKey = "chordSmartLabel"  // T31: how that chord reads, e.g. "⌃⌥⌘V"
+  static let syncSourceTitlesKey = "syncSourceTitles"  // T33: window titles sync too; default off
 
+  static var syncSourceTitles: Bool { UserDefaults.standard.bool(forKey: syncSourceTitlesKey) }
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The tap's code for the queue chord (`QueueKey.classify`): 0 off, 1 ⇧⌘C, 2 ⌃⌥⌘C.
   static var queueChord: UInt8 {
