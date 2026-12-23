@@ -7,9 +7,11 @@ import ApplicationServices
 /// are immutable references, asked one read at a time.
 struct EditTarget: Equatable, @unchecked Sendable {
   let pid: pid_t
+  // periphery:ignore - read by the synthesized ==
   let window: AXUIElement
   let element: AXUIElement
   /// The selected range (location, length).
+  // periphery:ignore - read by the synthesized ==: has the selection moved?
   let selection: [Int]
 
   /// Off the main thread (AX can block: 150 ms at most). Nil unless app `pid` is in front and its
