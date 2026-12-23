@@ -98,6 +98,7 @@ final class Enricher {
     guard !running else { return }  // the running loop re-queries the DB, so it picks up new clips
     running = true
     Task(priority: .utility) {
+      await capturer.rescanPictures()  // T34, once
       await drain()
       running = false
     }
@@ -122,9 +123,15 @@ final class Enricher {
     }
     var title: String?
     var ocr: String?
+    var payloads: [String] = []
     if clip.kind == .image, let image {
-      ocr = await OCR.text(image)
+      // read before (T34's re-scan for codes): keep that text, a failed read must not erase it
+      ocr = await capturer.ocrText(clip.id)
+      if ocr == nil { ocr = await OCR.text(image) }
+      payloads = await QR.payloads(image)
       title = ocr?.split(whereSeparator: \.isNewline).first.map { "Image — " + $0.prefix(50) }
+      // never the payload itself: it may be a password or a login code, and titles sync
+      if title == nil, !payloads.isEmpty { title = "Image — QR code" }
     }
     var embedding: (model: String, vector: [Float])?
     if let body = clip.text ?? ocr, !body.isEmpty {
@@ -133,7 +140,8 @@ final class Enricher {
     if let text = clip.text, needsTitle(clip.kind, text) {
       title = await OnDeviceAI.title(for: text)
     }
-    try await capturer.saveEnrichment(id: clip.id, title: title, ocr: ocr, embedding: embedding)
+    try await capturer.saveEnrichment(
+      id: clip.id, title: title, ocr: QR.join(text: ocr, payloads: payloads), embedding: embedding)
   }
 }
 

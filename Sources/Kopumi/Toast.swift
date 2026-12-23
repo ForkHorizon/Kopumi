@@ -8,13 +8,17 @@ enum Toast {
   private static var panel: NSPanel?
   private static var hide: DispatchWorkItem?
 
-  static func show(_ image: NSImage) { present(ToastView(image: image), width: 220, seconds: 1.5) }
+  static func show(_ image: NSImage, text: String? = nil, seconds: Double = 1.5) {
+    present(ToastView(image: image, text: text), width: 220, seconds: seconds)
+  }
 
   /// A stored picture: downsampled off the main thread (no full decode here), then shown (T13).
-  static func show(picture data: Data) {
+  static func show(picture data: Data, text: String? = nil, seconds: Double = 1.5) {
     Task.detached(priority: .utility) {
       guard let thumb = ImagePipeline.thumbnail(data, maxPixel: 440) else { return }  // 220 pt @2x
-      await MainActor.run { show(NSImage(cgImage: thumb, size: .zero)) }
+      await MainActor.run {
+        show(NSImage(cgImage: thumb, size: .zero), text: text, seconds: seconds)
+      }
     }
   }
 

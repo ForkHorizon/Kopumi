@@ -50,6 +50,7 @@ final class Watcher {
   }
   /// The last few copies stored, newest last.
   var captures: [Captured] = []
+  var echoed: (snap: PasteSnapshot, at: TimeInterval)?  // T34: not stored, maybe an echo; for 2 s
 
   /// A ⌘C/⌘X press: the app frontmost at the press, and when (system uptime).
   struct CopyHint: Equatable {
@@ -76,7 +77,7 @@ final class Watcher {
   /// Last hint or app switch: polls fast for 3 s after it.
   private var busyAt: TimeInterval?
   /// When a tick last saw the pasteboard move.
-  private var lastSeenAt: TimeInterval = 0
+  private(set) var lastSeenAt: TimeInterval = 0
   private var timer: DispatchSourceTimer?
   private var period: TimeInterval = 0
   /// Why the timer is paused: 0 screens asleep, 1 session switched out, 2 system asleep. Suspended
@@ -241,6 +242,7 @@ final class Watcher {
     lastCount = pb.changeCount  // also while paused, so resuming doesn't grab an old copy
     Paster.cleanPending.withLock { $0 = nil }  // T21: made for a copy that's gone now
     lastSeenAt = now
+    PictureText.withdraw()  // T34: that offer was for the picture before
     let span = copySpan
     copySpan = nil
     if let span { Self.signposter.emitEvent("seen", id: span.id) }
@@ -327,7 +329,16 @@ final class Watcher {
     let saved = await capturer.ingest(snap)
     slow.cancel()
     if await slow.value { onPending(-1) }
-    guard let (id, clip) = saved else { return false }
+    guard let (id, clip) = saved else {
+      if !snap.echoes.isEmpty {
+        echoed = (snap, at)
+        Task {
+          try? await Task.sleep(for: .seconds(2))
+          if echoed?.at == at { echoed = nil }  // may be a secret, or megabytes
+        }
+      }
+      return false
+    }
     // the stored row decides: a re-copy of a clip marked secret (⌘U) is a secret
     publishCleanLink(snap.changeCount, clip) { (try? self.store.clip(id: id))?.sensitive ?? true }
     publishCode(snap.changeCount, id: id, clip)
@@ -342,7 +353,12 @@ final class Watcher {
     }
     onChange()
     if clip.kind == .image, let data = pictureData(clip.blobs) {
-      Toast.show(picture: data)  // screenshots to the clipboard get no other feedback
+      // screenshots to the clipboard get no other feedback; T34: and an offer to copy their text
+      if snap.hinted || snap.via != nil {
+        Toast.show(picture: data)
+      } else {
+        PictureText.offer(data, changeCount: snap.changeCount, on: pasteboard)
+      }
     }
     return true
   }

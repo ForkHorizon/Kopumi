@@ -46,6 +46,22 @@ enum TapStats {
 }
 
 extension KeyTap {
+  /// A fresh, private event source for our synthetic paste. A default source reports a 0.25 s
+  /// suppression interval with nothing permitted (Apple's header says local events aren't
+  /// suppressed by default, so it's unclear which wins); set it explicitly so a paste can never
+  /// swallow your typing or clicks. Private state: it never mixes in the keys you hold.
+  static func pasteSource() -> CGEventSource? {
+    let source = CGEventSource(stateID: .privateState)
+    source?.localEventsSuppressionInterval = 0
+    source?.setLocalEventsFilterDuringSuppressionState(
+      [.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents],
+      state: .eventSuppressionStateSuppressionInterval)
+    source?.setLocalEventsFilterDuringSuppressionState(
+      [.permitLocalMouseEvents, .permitLocalKeyboardEvents, .permitSystemDefinedEvents],
+      state: .eventSuppressionStateRemoteMouseDrag)
+    return source
+  }
+
   /// The chord the tap owns: ⌘V, or ⌥⌘V in native mode.
   static func trigger(nativeMode: Bool) -> CGEventFlags {
     nativeMode ? [.maskCommand, .maskAlternate] : .maskCommand

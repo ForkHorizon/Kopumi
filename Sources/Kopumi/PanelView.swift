@@ -131,11 +131,19 @@ struct PanelView: View {
         [("↩", "Send"), ("esc", "Cancel")]
       } else if model.result != nil {
         [
-          ("↩", "Paste result"), ("⌥↩", "Plain"), ("⇧↩", "Original"), ("⇥", "View"),
+          // T34: over the selection a held ⌘C copied
+          (
+            "↩",
+            model.justCopied.moved
+              ? "Copy result" : model.replaces ? "Replace selection" : "Paste result"
+          ), ("⌥↩", "Plain"), ("⇧↩", "Original"), ("⇥", "View"),
           ("esc", "Back"),
         ]
       } else if model.running != nil { [("esc", "Cancel")] } else if model.focus == .actions {
-        [("↑↓", "Choose"), ("↩", "Run"), ("⇥", "Clips")]
+        [
+          ("↑↓", "Choose"), ("↩ 1–9", "Run"), ("⇥", "Clips"),
+          ("esc", model.justCopied.id == nil ? "Back" : "Close"),
+        ]
       } else {
         clipHints
       }
@@ -210,6 +218,8 @@ struct PanelView: View {
       ResultPane(model: model, result: result)  // T28 (PanelResult.swift)
     } else if let error = model.error {
       section("Couldn't finish") { Text(error).foregroundStyle(Theme.muted) }
+    } else if let note = model.note {
+      ActionNoteView(note: note)  // T34
     } else if let c = model.selected {
       Preview(clip: c, model: model)
     } else {
@@ -413,6 +423,11 @@ private struct Row: View {
               .foregroundStyle(inverted ? Theme.surface : Theme.muted)
               .help("From another device").accessibilityLabel("from another device")
           }
+          if clip.hasQR {  // T34
+            Image(systemName: "qrcode").font(.system(size: 10))
+              .foregroundStyle(inverted ? Theme.surface : Theme.muted)
+              .help("Has a QR code").accessibilityLabel("has a QR code")
+          }
           if let why { whyCaption(why, inverted: inverted) }
         }
         if let badge = remoteBadge(clip, now: nowMs()) {
@@ -439,61 +454,6 @@ private struct Row: View {
       if selected && outlined { RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.ink) }
     }
     .contentShape(.rect)
-  }
-}
-
-private struct ActionList: View {
-  @ObservedObject var model: PanelModel
-
-  var body: some View {
-    section("Actions") {
-      // Full list when it fits; otherwise a scroll view that follows the keyboard selection.
-      ViewThatFits(in: .vertical) {
-        rows
-        ScrollViewReader { proxy in
-          ScrollView { rows }
-            .onChange(of: model.actionSelection) {
-              if model.actions.indices.contains(model.actionSelection) {
-                proxy.scrollTo(model.actions[model.actionSelection].id)
-              }
-            }
-        }
-      }
-    }
-  }
-
-  private var rows: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      ForEach(Array(model.actions.enumerated()), id: \.element.id) { i, a in
-        let on = model.focus == .actions && i == model.actionSelection
-        HStack(spacing: 10) {
-          Image(systemName: a.symbol).fontWeight(.light).frame(width: 16)
-          let disabled = model.selected.map(a.isDisabled) == true
-          VStack(alignment: .leading, spacing: 1) {
-            Text(a.title).fontWeight(on ? .semibold : .regular)
-            if disabled, let clip = model.selected, let note = a.badge(for: clip) {
-              Text(note).font(.system(size: 10)).foregroundStyle(on ? Theme.surface : Theme.muted)
-            }
-          }
-          Spacer()
-          if !disabled, let clip = model.selected, let badge = a.badge(for: clip) {
-            Text(badge).font(.system(size: 9, weight: .medium)).lineLimit(1)
-              .foregroundStyle(on ? Theme.surface : Theme.muted)
-          }
-        }
-        .opacity(model.selected.map(a.isDisabled) == true ? 0.5 : 1)
-        .font(.system(size: 12))
-        .foregroundStyle(on ? Theme.surface : Theme.ink)
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(
-          rowFill(inverted: on, hovered: model.hovered == a.id), in: .rect(cornerRadius: 2)
-        )
-        .contentShape(.rect)
-        .hoverTracked(a.id, model)
-        .onTapGesture { model.runAction(i) }
-        .id(a.id)
-      }
-    }
   }
 }
 

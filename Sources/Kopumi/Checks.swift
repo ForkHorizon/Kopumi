@@ -250,6 +250,7 @@ private func checkStoreSearchAndEnrichment() throws {
 func runAIChecks() async {
   await checkEmbeddings()
   await checkOCR()
+  await checkQRDecode()  // T34 (CopyChecks.swift)
   await checkFoundationModels()
   print("ai checks done")
 }

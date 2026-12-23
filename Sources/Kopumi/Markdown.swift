@@ -468,7 +468,7 @@ nonisolated(unsafe) private let numbered = /(?m)^(\d{1,9})([.)])(?= |$)/
 private func collapse(_ s: String) -> String { s.replacing(blanks, with: " ") }
 
 /// `*`, `_`, `[`, `]`, `` ` ``, `<` in text nodes; never inside code (code spans and fences skip this).
-private func escapeMarkdown(_ s: String) -> String {
+func escapeMarkdown(_ s: String) -> String {
   s.replacing(special) { "\\" + $0.output }
 }
 
@@ -509,6 +509,6 @@ private func indent(_ s: String, _ pad: String, first: Bool = true) -> String {
 }
 
 /// A URL safe inside `(…)`.
-private func urlPart(_ s: String) -> String {
+func urlPart(_ s: String) -> String {
   s.replacing(" ", with: "%20").replacing("(", with: "%28").replacing(")", with: "%29")
 }
