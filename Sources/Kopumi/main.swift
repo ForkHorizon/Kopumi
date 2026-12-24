@@ -101,6 +101,11 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-sync-pair"),
   }
   dispatchMain()
 }
+// T37, AndroidChecks.swift: --check-adb <ip:port> [<pair ip:port> <code>]
+if let i = CommandLine.arguments.firstIndex(of: "--check-adb") {
+  Task { exit(await checkAdbDevice(Array(CommandLine.arguments[(i + 1)...])) ? 0 : 1) }
+  RunLoop.main.run()
+}
 if CommandLine.arguments.contains("--bench") {  // T16 latency budgets on a temp store; no UI
   Task {
     do {

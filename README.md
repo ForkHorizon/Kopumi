@@ -67,6 +67,8 @@ Clips sync end-to-end encrypted between the Mac and Android through a small rela
 
 On the Mac: Settings → Sync → enter the relay address → Turn On Sync, then scan the QR code from the Android app (Settings → Scan Pairing Code).
 
+Settings → Android grants the phone what only adb can (saving every copy needs READ_LOGS): turn on Wireless debugging on the phone and enter its pairing code, pairing address and connect address. Kopumi runs your own `adb` (Android platform-tools). `.build/debug/Kopumi --check-adb <ip:port> [<pairing ip:port> <code>]` runs the same steps from a terminal.
+
 ```sh
 node protocol/gen-vectors.mjs && node protocol/gen-fuzz.mjs   # shared vectors + sync scenarios/fuzz (reproducible)
 ./scripts/sync-protocol.sh                            # after any protocol/ change: rehash, copy to Android + relay
