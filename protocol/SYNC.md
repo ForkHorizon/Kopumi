@@ -29,6 +29,10 @@ Plaintext = UTF-8 JSON of one clip (field order doesn't matter; a missing option
 - `deviceId` is the device that **created** the clip; `lastUsedBy` the device that last copied or pasted it.
 - `pinnedAt`, `titleAt`: when `pinned` / `title` were last set. `titleSrc`: `"auto"` (made on a device, stamped
   with `createdAt`), `"user"`, or null when there is no title.
+- `explicitAt` (ms) and `sendTo` (a device id, null = any), both optional and left out when null (T38): when the user
+  last sent this clip to another device **on purpose** (Android's selection menu, share sheet, Direct Share or
+  "Save clipboard" notification button), and to which one. An app from before T38 keeps them as unknown fields, so `v`
+  stays 2. See "Explicit send" for what a receiver does.
 - **v1 records** (no `pinnedAt`, `titleAt`, `titleSrc`, `lastUsedBy`) read as `pinnedAt = titleAt = 0`,
   `titleSrc = "auto"` if there is a title, `lastUsedBy = deviceId`.
 - **Unknown fields are kept**: a device stores the fields it doesn't know (and a higher `v`) and sends them back
@@ -79,6 +83,8 @@ the two versions field by field.
 - `pinned`: the greater `pinnedAt`; on a tie `pinned = true`.
 - `title`, `titleAt`, `titleSrc` together: `user` beats `auto`, then the greater `titleAt`, then the greater title.
 - `lastUsedAt`, `lastUsedBy`, `sourceApp` together: the greater `lastUsedAt`, then the greater `lastUsedBy`.
+- `explicitAt`, `sendTo` together: a send beats none, then the greater `explicitAt`, then a target beats none, then
+  the greater `sendTo`. A tombstone keeps them, like the pin stamps.
 - Unknown fields: whole from the side with the greater `updatedAt` (a tie keeps the local ones); `v` = the max,
   kept even when nothing else changed. ponytail: a concurrent edit here (say a touch) wins over a newer app's edit
   of its own fields it hasn't seen yet; give those fields their own stamps in that version if it matters.
@@ -90,7 +96,7 @@ the two versions field by field.
   make a record differ.
 - A secret here is stored with a synthetic title that never syncs, so its title doesn't take part.
 
-**Same content on two devices** (`contentHash` is unique per device): when a live merged clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(next, its updatedAt + 1)` and pushed. Both devices reach the same result.
+**Same content on two devices** (`contentHash` is unique per device): when a live merged clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(next, its updatedAt + 1)` and pushed. Both devices reach the same result. The clip that stays takes over the other's `explicitAt` and `sendTo` if they are the later send (T38, same order as the merge) and is then restamped, before the tombstone, and pushed too; a secret never does.
 
 ## HTTP API
 All requests carry `Authorization: Bearer <authToken>`. The first **write** (POST records, PUT blob, PUT limits) to an unknown `accountId` claims it (stores `sha256(authToken)`); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h.
@@ -120,6 +126,17 @@ Clients: a record whose sealed `data` is over the limit stays on its device (nev
 4. Failures: `401`/`410` (unpaired) and `413` on POST records (account full) stop sync, socket included, until the user taps Sync Now, pairs again, or restarts the app. `413` on a blob PUT skips that blob for good. `400` naming an id skips that record. Anything else (`429`, `5xx`, network) backs off 2 s doubling to 5 min, ±30% jitter; a new local clip, a live hint, wake or a network change retries at once.
 
 Only a real, fresh copy takes over another device's clipboard (T11, `shouldApply`): a merged clip whose `lastUsedBy` is another device, used after this device's own last copy, between 10 min ahead (the clock-skew cap) and 2 min ago, **and** pulled live: by a run that a WS `{"seq"}` hint started less than 10 s before it (on Android also the first run after the screen turns on or Kopumi/its keyboard opens). A wake, launch or periodic catch-up only adds to history. So a pin or title change elsewhere never echoes a clip back, and a clip made here and copied again elsewhere does arrive. Images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history.
+
+**Explicit send (T38, `explicitPick`, the Mac only so far).** A clip the user sent on purpose goes on the Mac's
+pasteboard by its own rule, checked before `shouldApply` and also after a catch-up: the pulled clip with the greatest
+`explicitAt` that is greater than the last one applied here (one-shot, kept across restarts: an edit, a pin or a re-pull
+never applies it again), between 10 min ahead and 2 min ago, whose `sendTo` is null or this device, live, a text or an
+image (never `files`), and not a secret here. If something was copied on this Mac in the last 10 s it is not written:
+the user is told it is in history, and it counts as applied. With "Only show in Kopumi" it is only announced too. A
+fresh send this Mac refuses (a secret here, or meant for another device) isn't taken by `shouldApply` either.
+Every other pull keeps the rule above. The sender stamps `max(now, its explicitAt + 1)`, never on a secret. If a pull
+brings a deletion of a clip whose latest send it hasn't pushed yet, it keeps the content under a new id, as if it was
+copied after the deletion.
 
 Echo suppression: each app remembers its last 8 clipboard writes (content hash, record id, time). A copy whose hash (Android: `"u:"+uri` for a picture) or Mac `com.kopumi.remote` record id matches one written less than 10 s ago is our own write coming back (e.g. through a pasteboard rewriter): it is not captured, restamped or pushed. A deliberate re-copy of the same text within 10 s is swallowed too. The Mac also tags its writes `org.nspasteboard.source` = `com.daliys.kopumi`, never `com.apple.is-remote-clipboard`.
 

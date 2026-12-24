@@ -121,6 +121,10 @@ struct SyncRecord: Equatable {
   var titleSrc: String?
   /// The device that last copied or pasted the clip (deviceId is the one that made it).
   var lastUsedBy: String?
+  /// T38: when the user last sent this clip on purpose, and to which device (nil: any). They live in the
+  /// `extra` column, where an app from before T38 already kept them.
+  var explicitAt: Int64?
+  var sendTo: String?
 
   mutating func makeTombstone() {
     deleted = true
@@ -144,7 +148,7 @@ extension SyncRecord: Codable {
     "sourceApp",
     "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt",
     "derivedFrom",
-    "deleted",
+    "deleted", "explicitAt", "sendTo",
   ]
 
   init(from d: Decoder) throws {
@@ -172,6 +176,8 @@ extension SyncRecord: Codable {
     titleAt = try opt("titleAt") ?? 0
     titleSrc = try opt("titleSrc") ?? (title == nil ? nil : "auto")
     lastUsedBy = try opt("lastUsedBy") ?? deviceId
+    explicitAt = try opt("explicitAt")
+    sendTo = try opt("sendTo")
     if deleted { makeTombstone() }
     for k in c.allKeys where !Self.known.contains(k.stringValue) {
       extra[k.stringValue] = try c.decode(AnyJSON.self, forKey: k)
@@ -200,12 +206,16 @@ extension SyncRecord: Codable {
     try c.encode(titleAt, forKey: Key("titleAt"))
     try c.encodeIfPresent(titleSrc, forKey: Key("titleSrc"))
     try c.encode(lastUsedBy ?? deviceId, forKey: Key("lastUsedBy"))
+    try c.encodeIfPresent(explicitAt, forKey: Key("explicitAt"))
+    try c.encodeIfPresent(sendTo, forKey: Key("sendTo"))
   }
 
-  /// The `extra` column: unknown fields, plus `v` when it is newer than ours. Nil when empty.
+  /// The `extra` column: unknown fields, T38's two, plus `v` when it is newer than ours. Nil when empty.
   var extraColumn: String? {
     var x = extra
     if v > Self.version { x["v"] = .int(Int64(v)) }
+    if let explicitAt { x["explicitAt"] = .int(explicitAt) }
+    if let sendTo { x["sendTo"] = .string(sendTo) }
     guard !x.isEmpty else { return nil }
     let e = JSONEncoder()
     e.outputFormatting = .sortedKeys
@@ -217,6 +227,8 @@ extension SyncRecord: Codable {
       var x = try? JSONDecoder().decode([String: AnyJSON].self, from: Data(column.utf8))
     else { return }
     if case .int(let n)? = x.removeValue(forKey: "v") { v = max(v, Int(n)) }
+    if case .int(let n)? = x.removeValue(forKey: "explicitAt") { explicitAt = n }
+    if case .string(let s)? = x.removeValue(forKey: "sendTo") { sendTo = s }
     extra = x
   }
 }
@@ -251,6 +263,14 @@ enum SyncRules {
     var b = b
     if b.lastUsedBy == nil { b.lastUsedBy = b.deviceId }
     return a == b
+  }
+
+  /// T38: the later explicit send, with its target, wins.
+  private static func sentKey(_ r: SyncRecord) -> [Key] {
+    [b(r.explicitAt != nil), .n(r.explicitAt ?? 0), b(r.sendTo != nil), .s(r.sendTo ?? "")]
+  }
+  static func sentLater(_ a: SyncRecord, _ b: SyncRecord) -> Bool {
+    greater(sentKey(a), sentKey(b))
   }
 
   /// Merges two versions of one clip. `updatedAt` is the greater one; `needsPush`: the result
@@ -288,6 +308,8 @@ enum SyncRules {
     (m.lastUsedAt, m.lastUsedBy, m.sourceApp) = (
       u.lastUsedAt, u.lastUsedBy ?? u.deviceId, u.sourceApp
     )
+    let e = pick(sentKey)
+    (m.explicitAt, m.sendTo) = (e.explicitAt, e.sendTo)
     // ponytail: unknown fields come whole from the newer side (a tie keeps ours: the restamp settles it).
     m.extra = r.updatedAt > l.updatedAt ? r.extra : l.extra
     if l.deleted || r.deleted { m.makeTombstone() }  // deleted is absorbing
@@ -350,7 +372,8 @@ extension Store {
   static let clockSkewKey = "clockSkew"
 
   /// Merges a record from another device into this one (SyncRules.merge, then the same-content
-  /// rule). Returns the merged record if anything changed here, else nil.
+  /// rule). Returns the merged record if anything changed here, else nil. If it gave way to our own clip
+  /// of the same content and that took its send over (T38, `takeSend`), returns our clip.
   @discardableResult
   func applyRemote(_ remote: SyncRecord, now: Int64 = nowMs()) throws -> SyncRecord? {
     // A clock far ahead elsewhere: noted once for Sync settings; ours moves at most 10 min.
@@ -393,24 +416,18 @@ extension Store {
         return nil
       }
       var absorbed: String?  // T27: the local twin this record replaces
-      if !r.deleted {
-        var twin: (id: String, secret: Bool)?
-        try run(
-          "SELECT id, sensitive FROM clips WHERE contentHash=? AND id<>? AND deleted=0",
-          [r.contentHash, r.id]
-        ) {
-          twin = (self.text($0, 0)!, sqlite3_column_int($0, 1) != 0)
-        }
-        // A local secret never gives way to an unflagged copy: whichever row stays is flagged.
-        if twin?.secret == true { secret = true }
-        if let twin {  // same content on both devices: the smaller id stays
-          if twin.id < r.id {
-            r.makeTombstone()
-            push = true
-          } else {
-            try tombstone(where: "id=?", [twin.id], now: now)
-            absorbed = twin.id
-          }
+      var took: SyncRecord?
+      let twin = r.deleted ? nil : try self.twin(of: r)
+      // A local secret never gives way to an unflagged copy: whichever row stays is flagged.
+      if twin?.secret == true { secret = true }
+      if let twin {  // same content on both devices: the smaller id stays
+        if !secret { took = try takeSend(&r, push: &push, twin: twin.id, now: now) }
+        if twin.id < r.id {
+          r.makeTombstone()
+          push = true
+        } else {
+          try tombstone(where: "id=?", [twin.id], now: now)
+          absorbed = twin.id
         }
       }
       let t = hlc.next(now)
@@ -425,11 +442,23 @@ extension Store {
       }
       try run("COMMIT")
       if push, hlc.used(t) { try saveClock() }
-      return r
+      return took ?? r
     } catch {
       try? run("ROLLBACK")
       throw error
     }
+  }
+
+  /// The other live clip here with the same content.
+  private func twin(of r: SyncRecord) throws -> (id: String, secret: Bool)? {
+    var twin: (id: String, secret: Bool)?
+    try run(
+      "SELECT id, sensitive FROM clips WHERE contentHash=? AND id<>? AND deleted=0",
+      [r.contentHash, r.id]
+    ) {
+      twin = (self.text($0, 0)!, sqlite3_column_int($0, 1) != 0)
+    }
+    return twin
   }
 
   /// Writes a merged record (applyRemote's last step); a tombstone is never stored as a secret.
@@ -559,28 +588,3 @@ extension Store {
     return found
   }
 }
-
-/// T11: may this pulled record replace the pasteboard? A copy last used on another device (`lastUsedBy`,
-/// T10: never one only pinned or retitled elsewhere, but also a clip made here and copied again on the
-/// phone, QA #12), after `after` (this Mac's own last copy, or the last one we put there), between 10 min
-/// ahead and 2 min ago, pulled `live` (a WS hint, not a wake or periodic catch-up). Text or a copied
-/// image; never files, nor images that only appeared (screenshots, downloads: `appearedSources`, H9).
-func shouldApply(_ r: SyncRecord, me: String, after: Int64, now: Int64, live: Bool) -> Bool {
-  let age = now - r.lastUsedAt
-  return live && !r.deleted && (r.lastUsedBy ?? r.deviceId) != me
-    && (r.text != nil || r.kind == "image") && r.kind != "files"
-    && !(r.kind == "image" && appearedSources.contains(r.sourceApp ?? ""))
-    && r.lastUsedAt > after && age >= -Freshness.futureMs && age <= Freshness.freshMs
-}
-
-/// The clip to put on the pasteboard after a pull: the newest one `shouldApply` takes. `records` are the
-/// merged results of a pull (not the store's newest rows). Like Android's clipboardPick.
-func remotePick(_ records: [SyncRecord], me: String, after: Int64, now: Int64, live: Bool)
-  -> SyncRecord?
-{
-  records.filter { shouldApply($0, me: me, after: after, now: now, live: live) }
-    .max { $0.lastUsedAt < $1.lastUsedAt }
-}
-
-/// Image sources that mean "appeared on the device", not "copied" (same set as Android's SyncCore.kt).
-let appearedSources: Set<String> = ["Screenshot", "Saved image", "com.apple.screenshot.launcher"]

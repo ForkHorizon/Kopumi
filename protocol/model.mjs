@@ -19,7 +19,8 @@ export const isSensitive = (t) => secrets.has(t);
 
 /** Record fields this version knows; any other key is kept as it came and sent back (T10). */
 export const KNOWN = new Set(["v", "id", "createdAt", "updatedAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind",
-  "sourceApp", "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted"]);
+  "sourceApp", "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted",
+  "explicitAt", "sendTo"]);
 export const VERSION = 2;
 /** A remote stamp moves this device's clock at most this far ahead of its own (T10). */
 export const SKEW_MS = 10 * 60_000;
@@ -52,15 +53,21 @@ export function normalize(rec) {
     sourceApp: rec.sourceApp ?? null, text: rec.text ?? null, title: rec.title ?? null, titleAt: rec.titleAt ?? 0,
     titleSrc: rec.titleSrc ?? (rec.title != null ? "auto" : null), meta: rec.meta ?? null,
     contentHash: rec.contentHash, pinned: !!rec.pinned, pinnedAt: rec.pinnedAt ?? 0,
-    derivedFrom: rec.derivedFrom ?? null, deleted: !!rec.deleted, extra: extraOf(rec),
+    derivedFrom: rec.derivedFrom ?? null, deleted: !!rec.deleted,
+    explicitAt: rec.explicitAt ?? null, sendTo: rec.sendTo ?? null, extra: extraOf(rec),
   };
   return r.deleted ? tombstoned(r) : r;
 }
 
 /** The fields a merge compares (`v` and `updatedAt` aren't: they say nothing about the content). */
 const FIELDS = ["id", "createdAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind", "sourceApp", "text", "title",
-  "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted"];
+  "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted", "explicitAt", "sendTo"];
 export const same = (a, b) => FIELDS.every((k) => a[k] === b[k]) && isDeepStrictEqual(a.extra, b.extra);
+
+/** T38: the later explicit send, with its target, wins. */
+const sentKey = (x) => [x.explicitAt != null, x.explicitAt ?? 0, x.sendTo != null, x.sendTo ?? ""];
+const sentLater = (a, b) => cmp(sentKey(a), sentKey(b)) > 0;
+const takeSend = (to, from) => Object.assign(to, { explicitAt: from.explicitAt, sendTo: from.sendTo });
 
 /**
  * Per-field merge of two versions of one clip (normalized records), SYNC.md "Merge". Returns the merged
@@ -79,6 +86,7 @@ export function merge(l, r) {
   Object.assign(m, { title: t.title, titleAt: t.titleAt, titleSrc: t.titleSrc });
   const u = pick((x) => [x.lastUsedAt, x.lastUsedBy, x.sourceApp != null, x.sourceApp ?? ""]);
   Object.assign(m, { lastUsedAt: u.lastUsedAt, lastUsedBy: u.lastUsedBy, sourceApp: u.sourceApp });
+  takeSend(m, pick(sentKey));
   // ponytail: unknown fields come whole from the newer side (a tie keeps ours: the restamp settles it).
   m.extra = r.updatedAt > l.updatedAt ? r.extra : l.extra;
   const out = l.deleted || r.deleted ? tombstoned(m) : m; // deleted is absorbing
@@ -128,7 +136,8 @@ export class Store {
     this.rows.set(id, {
       v: VERSION, id, createdAt: t, updatedAt: t, lastUsedAt: t, lastUsedBy: this.deviceId, deviceId: this.deviceId,
       kind: image != null ? "image" : "text", sourceApp: null, text, title: null, titleAt: 0, titleSrc: null,
-      meta: null, contentHash: hash, pinned: false, pinnedAt: 0, derivedFrom: null, deleted: false, extra: {},
+      meta: null, contentHash: hash, pinned: false, pinnedAt: 0, derivedFrom: null, deleted: false,
+      explicitAt: null, sendTo: null, extra: {},
       sensitive: secret, dirty: true, localOnly: false,
     });
     return id;
@@ -136,7 +145,8 @@ export class Store {
 
   /**
    * Merges a record from another device into this one (per-field, see `merge`); same live content under
-   * two ids keeps the smaller id. Returns the merged record if anything changed here, else null.
+   * two ids keeps the smaller id, with the later explicit send of the two (T38). Returns the merged record
+   * if anything changed here (our own smaller-id clip if it just took a send over), else null.
    */
   applyRemote(remote, now) {
     const r = normalize(remote);
@@ -152,20 +162,31 @@ export class Store {
       Object.assign(row, { v: m.v, updatedAt: m.updatedAt, dirty: push }); // a newer v is kept (T10 step 1)
       return null;
     }
+    let took = null;
     let secret = m.text != null && isSensitive(m.text); // stored as a secret here, never pushed back
     if (!m.deleted) {
       const twin = this.#live().find((x) => x.contentHash === m.contentHash && x.id !== m.id);
       if (twin?.sensitive) secret = true;
       if (twin && twin.id < m.id) {
+        if (!secret && sentLater(m, twin)) { // stamped before the tombstone: it also goes out first
+          const t = this.#next(now);
+          this.#bump(takeSend(twin, m), t);
+          this.#used(t);
+          twin.dirty = true;
+          took = recordOf(twin);
+        }
         m = tombstoned(m);
         push = true;
-      } else if (twin) this.#tombstone([twin], now);
+      } else if (twin) {
+        if (!secret && sentLater(twin, m)) push = !!takeSend(m, twin);
+        this.#tombstone([twin], now);
+      }
     }
     if (push) { const t = this.#next(now); this.#bump(m, t); this.#used(t); }
     const next = { ...m, sensitive: (row?.sensitive ?? false) || (secret && !m.deleted), dirty: push, localOnly: false };
     if (row) Object.assign(row, next);
     else this.rows.set(r.id, next);
-    return m;
+    return took ?? m;
   }
 
   /** Retention is per device: clips beyond maxItems become local-only tombstones (never pushed). */

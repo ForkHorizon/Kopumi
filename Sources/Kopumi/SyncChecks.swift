@@ -71,6 +71,8 @@ func checkSync() throws {
   try checkPinVsTouch()
   try checkAutoTitle()
   checkRemotePick()
+  checkExplicitPick()  // T38 (ExplicitChecks.swift)
+  try checkExplicitSend()
   checkPayloads()
   checkFreshPick()
   try checkFreshnessVectors()
