@@ -5,18 +5,52 @@
 Every device (Mac, Android) talks only to the **relay**: an HTTPS + WebSocket mailbox that stores encrypted records. Devices never need to reach each other, so any mix of networks works (Wi-Fi, mobile data, different NATs), and a device that was offline catches up when it comes back.
 
 ## Keys
-- `accountKey`: 32 random bytes, created by the first device. Moves to new devices only inside the pairing link (QR code), never over the network.
+- `accountKey`: 32 random bytes, created by the first device. Reaches a new device sealed to that device's own key (**Invites**), never in the clear and never in the QR code.
 - `encKey   = HKDF-SHA256(ikm: accountKey, salt: empty, info: "kopumi-enc-v1",  32 bytes)`
-- `authToken = hex(HKDF-SHA256(ikm: accountKey, salt: empty, info: "kopumi-auth-v1", 32 bytes))`
 - `accountId`: random lowercase UUID.
+- `deviceToken`: 32 random bytes as 64 lowercase hex characters, made by each device for each account it joins. The relay stores `tokenHash = hex(SHA-256(the 64 characters))`.
+- `devicePriv` / `devicePub`: the device's X25519 pair, made with its token. All X25519 keys and shared secrets here are the raw 32 bytes (RFC 7748), standard base64 in JSON.
+- `authToken = hex(HKDF-SHA256(ikm: accountKey, salt: empty, info: "kopumi-auth-v1", 32 bytes))`: the **shared token** of apps from before T39. Now only for registering a device (below).
 
-The relay sees `accountId`, `sha256(authToken)` and ciphertext. It can't derive either key.
+The relay sees `accountId`, token hashes, public keys, sealed keys and ciphertext, and about each device its id, name, platform and when it last called. It can't derive any key. Names are for the device list only and may be empty.
 
-## Pairing link
+## Devices (T39)
+Each device has a row at the relay: `devId` (the same id as `dev` and `deviceId`), `tokenHash`, `name`, `platform` (`macOS`, `Android`, `iOS`), `pub`, `lastSeen`.
+
+- **Registering**: `POST /devices` with the device's own `devId`, `tokenHash`, `pub`, `name`, `platform`. A device that **creates** an account sends its own token as the bearer: the account is claimed without a shared token. A device that was paired before T39 (or joined with a `kopumi://pair` link) sends `authToken`. From then on it uses only its own token. Registering changes nothing about clips: no cursor reset, nothing marked for sending again. It is idempotent per `devId`.
+- **A relay from before T39** answers `404`: use `authToken` everywhere and ask again after a restart.
+- **Mixed versions**: old apps go on with the shared token. The list shows them as one row, `devId: "legacy"`, `legacy: true`.
+- **Removing** (`DELETE /devices/<devId>`): that device's next request gets `410 {"error":"removed"}`, its sockets close (code 4410). Nothing changes for the others. It can't register again with the shared token; only a new invite brings it back. Removing `legacy` ends the shared token the same way. While the shared token works, a removed device that kept the account key could still derive it: apps say so when they remove a device.
+- A device that removes **itself** (sync turned off there) just loses its row. When no device and no shared token is left, nobody could read the account again, and the relay wipes it.
+- `410 removed` is final for the app: "This device was removed from sync". It never falls back to `authToken`. Clips already on it stay there.
+- **The relay lost the account** (a pull says `"account": false`, or a registered token gets `401`): register once more, then go on. A device that isn't sure the relay knows it (the reply was lost, its database was replaced) registers with `authToken`, and on `401` or `410` with its own token; only when both fail is it unpaired or removed.
+
+## Invites (T39)
 ```
-kopumi://pair?r=<relay base URL, percent-encoded>&a=<accountId>&k=<base64url(accountKey), no padding>
+kopumi://join?r=<relay base URL, percent-encoded>&a=<accountId>&i=<base64url(i)>&e=<base64url(inviterPub)>
 ```
-Shown as a QR code (and copyable text). Any paired device can show it.
+`i`: 16 random bytes; `inviterPub`: a one-time X25519 key. Shown as a QR code (and copyable text) after "Add device", only while the invite is open. It holds no account key, works once and for 10 minutes. `https` only (plain `http` for localhost in debug builds).
+
+- `inviteId = hex(HKDF(i, "kopumi-invite-id"))`, `macKey = HKDF(i, "kopumi-invite-mac")` (HKDF as above: SHA-256, empty salt, 32 bytes). `i` never reaches the relay.
+1. Inviter: `POST /invites {"id": inviteId}`. It keeps `i` and `inviterPriv` in memory only.
+2. Joiner: makes its token and key pair, then `POST /invites/<inviteId>/join` (no token) with `devId`, `tokenHash`, `pub`, `name`, `platform`, `mac = hex(HMAC-SHA256(macKey, devicePub (32 bytes) ‖ tokenHash (64 hex characters) ‖ devId))`. The relay stores the first join, refuses any other with `409`, and sends `{"join": inviteId}` to the account's sockets.
+3. Inviter: `GET /invites/<inviteId>`, checks `mac` (the relay could forge a join, but not its MAC; a wrong one ends the invite), and asks the user: "Add <name> (<platform>)?".
+4. Yes: `wrapped = base64(nonce(12) ‖ AES-256-GCM ‖ tag(16))`, key `HKDF(X25519(inviterPriv, devicePub), "kopumi-wrap-v1")`, AAD = UTF-8 of `accountId ‖ devId`, plaintext = the account keys of every epoch, oldest first, 32 bytes each (one key if it never changed). `POST /invites/<inviteId>/accept {"wrapped", "ep": its epoch}` creates the device's row and deletes the invite. No: `DELETE /invites/<inviteId>`.
+5. Joiner: polls `GET /invites/<inviteId>/key` with its own token every 2 s (`202` = waiting, `404` = declined or expired), opens `wrapped` with `X25519(devicePriv, inviterPub)`, and is paired. The relay drops `wrapped` at its first other request.
+
+Joining marks this device's **live** clips for sending, never tombstones. A device that is already paired asks first, with Cancel as the default, and keeps its old pairing until the new key has arrived.
+
+**Old links** `kopumi://pair?r=…&a=…&k=<base64url(accountKey)>` hold the account key forever. Apps still read them (with a warning) and no longer make them. They work only while the account's shared token does.
+
+## Key epochs (T39, opt-in)
+Removing a device stops it at the relay, but it still knows `accountKey`. "Lost or stolen: also change the sync key" starts epoch `e + 1` with a new random key (the first key is epoch 0). Nobody pairs again, and nothing is encrypted again: old records stay on their epoch.
+
+- `POST /epochs {"ep": e+1, "remove": <devId>, "pub": senderPub, "keys": {<devId>: wrapped, …}}`, one entry for every device that stays, the sender too. `senderPub` is a one-time X25519 key. Each `wrapped` is sealed as above with key `HKDF(X25519(senderPriv, devicePub) ‖ key of epoch e, "kopumi-epoch-v1")`, AAD = UTF-8 of `accountId ‖ devId ‖ <e+1 in decimal>`, plaintext = the new key. The previous key is part of it so that the relay, which hands out the public keys, can neither read nor plant a key.
+- The relay does it in one step: removes the device, ends the shared token and all open invites, stores the keys, and sends the others a `{"seq"}` hint. `409` when `ep` isn't newer or `keys` doesn't match the devices that stay: read the list and try again.
+- Every envelope has `ep` (clear, 0 when missing), and every pull reply the account's. A device that sees one newer than its own first gets its keys: `GET /epochs?since=<its epoch>`, opened in order. A push below the account's epoch gets `409 {"error":"old epoch"}`: get the keys, seal again.
+- New records and blobs use the newest key. A blob carries no epoch: try the keys, newest first.
+- `authToken` is derived from the newest key.
+- Clips the removed device had already received can't be taken back.
 
 ## Record
 Plaintext = UTF-8 JSON of one clip (field order doesn't matter; a missing optional field means null):
@@ -99,21 +133,31 @@ the two versions field by field.
 **Same content on two devices** (`contentHash` is unique per device): when a live merged clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(next, its updatedAt + 1)` and pushed. Both devices reach the same result. The clip that stays takes over the other's `explicitAt` and `sendTo` if they are the later send (T38, same order as the merge) and is then restamped, before the tombstone, and pushed too; a secret never does.
 
 ## HTTP API
-All requests carry `Authorization: Bearer <authToken>`. The first **write** (POST records, PUT blob, PUT limits) to an unknown `accountId` claims it (stores `sha256(authToken)`); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h.
+All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authToken`, see **Devices**); only an invite's `join` needs none. The first **write** (POST records, PUT blob, PUT limits, POST devices) to an unknown `accountId` claims it (stores the token's hash); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h, unless a device registered.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| POST | `/v1/a/<accountId>/records` | `{"records":[{"id","ts","dev","data"}]}` (≤ 500) | `{"seq":N,"accepted":k}` |
-| GET | `/v1/a/<accountId>/records?since=S&limit=L` | L ≤ 500 | `{"records":[{"seq","id","ts","dev","data"}],"seq":maxReturnedOrS,"more":bool}` |
-| GET | `/v1/a/<accountId>/ws` | WebSocket upgrade | server sends `{"seq":N}` after every accepted push |
+| POST | `/v1/a/<accountId>/records` | `{"records":[{"id","ts","dev","data","ep"}]}` (≤ 500) | `{"seq":N,"accepted":k}` |
+| GET | `/v1/a/<accountId>/records?since=S&limit=L` | L ≤ 500 | `{"records":[{"seq","id","ts","dev","data","ep"}],"seq":maxReturnedOrS,"more":bool,"ep":N}`; an unknown account adds `"account":false` |
+| GET | `/v1/a/<accountId>/ws` | WebSocket upgrade | server sends `{"seq":N}` after every accepted push, `{"join":<inviteId>}` when a device asks to join |
 | PUT | `/v1/a/<accountId>/blobs/<clipId>` | sealed blob, `text/plain` (≤ 12 MB) | `204` |
 | GET | `/v1/a/<accountId>/blobs/<clipId>` | — | `200` sealed blob, or `404` |
 | DELETE | `/v1/a/<accountId>/blobs/<clipId>` | — | `204` (sent when the clip is deleted) |
 | GET | `/v1/a/<accountId>/limits` | — | `{"used","maxBytes","onFull","cap"}`: record bytes stored, the account's budget, `"reject"` or `"dropOldest"`, the relay's ceiling |
 | PUT | `/v1/a/<accountId>/limits` | `{"maxBytes":N,"onFull":"reject"\|"dropOldest"}` (N = 0: the relay's ceiling) | as GET |
+| GET | `/v1/a/<accountId>/devices` | — | `{"ep":N,"devices":[{"devId","name","platform","pub","lastSeen","gone","legacy"}]}`; `lastSeen` is written at most once a minute |
+| POST | `/v1/a/<accountId>/devices` | `{"devId","tokenHash","pub","name","platform"}` | `200`; `410` if that device was removed |
+| DELETE | `/v1/a/<accountId>/devices/<devId>` | `devId` or `legacy` | `204` |
+| POST | `/v1/a/<accountId>/invites` | `{"id":<inviteId>}` | `{"ttl":ms}`; `429` when 5 are open |
+| GET, DELETE | `/v1/a/<accountId>/invites/<inviteId>` | — | `{"joined":false}`, or `true` with the join's fields; `204` |
+| POST | `/v1/a/<accountId>/invites/<inviteId>/join` | see **Invites**, no token | `200`; `404` no such invite, `409` used, `429` over 20 joins a minute per account |
+| POST | `/v1/a/<accountId>/invites/<inviteId>/accept` | `{"wrapped","ep"}` | `200`; `409` nobody joined, or an old epoch |
+| GET | `/v1/a/<accountId>/invites/<inviteId>/key` | the joiner's token | `200 {"wrapped"}`, `202` waiting, `404` declined, expired or used |
+| GET | `/v1/a/<accountId>/epochs?since=E` | — | `{"ep":N,"keys":[{"ep","pub","wrapped"}]}`: this device's |
+| POST | `/v1/a/<accountId>/epochs` | see **Key epochs** | `{"ep":N}`; `409` |
 | DELETE | `/v1/a/<accountId>` | — | `204`; wipes the account (used by "unpair all"). Later requests with its token get `410`, so unpaired devices can tell (others get `401`) |
 
-HEAD works like GET. Errors: `400` malformed (a bad record in a batch: `{"error","id"}` names it, so a client can skip just that one), `401`/`410` auth, `403` relay full, `413` too big or account full, `429` too many uploads at once (retry later).
+HEAD works like GET. Errors: `400` malformed (a bad record in a batch: `{"error","id"}` names it, so a client can skip just that one), `401`/`410` auth (`410` says `removed` or `unpaired`), `403` relay full, `413` too big or account full, `429` too many uploads at once (retry later).
 
 Limits: `data` ≤ 400 000 chars of standard base64; a body ≤ 10 MB; per account 50 MB of records and 150 MB of blobs (separate, so pictures never block text). When blobs are full the oldest are dropped; they also expire after 7 days. A replacement that is smaller (a tombstone) is always accepted, so a full account can free space. A device may lower the record budget (`PUT limits`, capped at the relay's; the last one set wins). When it is full, `reject` answers `413`; `dropOldest` deletes the account's least recently written records (and their blobs) to make room, never ones in the same batch, and trims at once when the budget is lowered. Devices that already pulled a dropped record keep it; a device paired later never sees it. Every accepted write gets a new `seq`, so `since=` returns each id at most once, at its latest version. `since`/`limit` must be integers (else `400`); a `since` past the account's `seq` gets `{"records":[],"seq":<account seq>}`.
 
@@ -123,7 +167,9 @@ Clients: a record whose sealed `data` is over the limit stays on its device (nev
 1. Pull `since=<cursor>` until `more=false`; apply each record (decrypt, merge, collision rule); save cursor.
 2. Push local changes (dirty, non-sensitive) in batches of ≤ 200; clear dirty for rows that didn't change meanwhile.
 3. Keep the WebSocket open while the app is in use; on `{"seq":N}` with N > cursor, run the loop. Also run on launch, on local change (debounced 1 s), and periodically.
-4. Failures: `401`/`410` (unpaired) and `413` on POST records (account full) stop sync, socket included, until the user taps Sync Now, pairs again, or restarts the app. `413` on a blob PUT skips that blob for good. `400` naming an id skips that record. Anything else (`429`, `5xx`, network) backs off 2 s doubling to 5 min, ±30% jitter; a new local clip, a live hint, wake or a network change retries at once.
+4. Failures: `401`/`410` (unpaired, or this device removed) and `413` on POST records (account full) stop sync, socket included, until the user taps Sync Now, pairs again, or restarts the app. `413` on a blob PUT skips that blob for good. `400` naming an id skips that record. Anything else (`429`, `5xx`, network) backs off 2 s doubling to 5 min, ±30% jitter; a new local clip, a live hint, wake or a network change retries at once.
+
+**Direction (T39)** is a setting of one device; the relay doesn't know about it. *Only send*: a pull asks for the account's state (`limit=1`), but applies nothing and keeps its cursor, so switching back catches up. *Only receive*: nothing is pushed; changes wait.
 
 Only a real, fresh copy takes over another device's clipboard (T11, `shouldApply`): a merged clip whose `lastUsedBy` is another device, used after this device's own last copy, between 10 min ahead (the clock-skew cap) and 2 min ago, **and** pulled live: by a run that a WS `{"seq"}` hint started less than 10 s before it (on Android also the first run after the screen turns on or Kopumi/its keyboard opens). A wake, launch or periodic catch-up only adds to history. So a pin or title change elsewhere never echoes a clip back, and a clip made here and copied again elsewhere does arrive. Images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history.
 
@@ -143,6 +189,7 @@ Echo suppression: each app remembers its last 8 clipboard writes (content hash, 
 ## Test vectors
 All in `vectors/`, Node scripts with no deps, byte-identical on every run (the Mac CI regenerates them and fails on any diff). Mac (`Kopumi --check`) and Android (JVM unit tests) both run all of them; neither runs JS.
 - `hash.json`, `crypto.json`, `classify.json`: content hashes, keys/sealing/pairing link, the classifier. `pack.json`: the push batch rule (sealed sizes in, which records go in the batch and which stay local as too big). All from `gen-vectors.mjs`.
+- `invite.json` (T39): one invite from both ends (link, invite id, MAC, wrap key, the sealed key) and one key epoch with a record sealed by it.
 - `sync-scenarios.json`: named merge/prune/upload scenarios. Their expectations are **hand-written** in `gen-vectors.mjs`, and the reference model `model.mjs` (this file made executable) must agree with each one, or generation fails.
 - `sync-fuzz.json`: 200 seeded random op sequences over two devices from `gen-fuzz.mjs`, each ending with two full exchanges; the expected states are computed by `model.mjs`, and generation fails unless both devices then have nothing to push and hold the same clips.
 - `freshness.json` (T11): the constants (`freshMs`, `futureMs`, `liveMs`, `echoMs`, `echoRing`, which both apps assert against their own), `pick` cases (`records` as wire JSON, `me`, `after`, `now`, `live` → the expected pick id or null) and `echo` cases (`steps` on an empty ring: `write` {key, id, at}, `probe` {key, id, now, expect}).

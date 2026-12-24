@@ -52,6 +52,7 @@
     "Hunter2!pass",
     "  Tr0ub4dor&3  ",
     "kopumi://pair?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&k=AAEC",
+    "kopumi://join?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&i=EBESExQVFhcYGRobHB0eHw&e=NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
     {
       "text": "hf_q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0",
       "secretKind": "Hugging Face token",

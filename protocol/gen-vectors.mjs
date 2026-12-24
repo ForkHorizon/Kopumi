@@ -1,7 +1,7 @@
 // Regenerates vectors/*.json except sync-fuzz.json (gen-fuzz.mjs) and links.json (hand-written, T21). Node ≥ 20, no deps:
 // `node protocol/gen-vectors.mjs`. The sync scenarios' expectations below are hand-written (they
 // state the intended rules); the reference model (model.mjs) must agree with every one of them.
-import { createHash, hkdfSync, createCipheriv } from "node:crypto";
+import { createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, createCipheriv } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import * as model from "./model.mjs";
@@ -95,6 +95,7 @@ save("classify.json", {
     ...["sk_live_abcdefgh12345678", "rk_test_51HabcdefGHIJKLmnop", "AIzaSyD-abcdefghijklmnopqrstuvwxyz012345", "glpat-abcdefghij1234567890", "xoxe-1-abcdefghijkl", "postgres://admin:hunter2@db.example.com/app", "Hunter2!pass", "  Tr0ub4dor&3  "],
     // T00 H3: a pairing link carries the account key
     "kopumi://pair?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&k=AAEC",
+    "kopumi://join?r=https%3A%2F%2Frelay.example.com&a=1b4e28ba-2fa1-41d2-883f-0016d3cca427&i=EBESExQVFhcYGRobHB0eHw&e=NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
     // T08: new token prefixes, and random values only in context. Objects add a source app, the
     // kind and the masked label both platforms must report.
     pre("hf_", tok(34), "Hugging Face token"), pre("npm_", tok(36), "npm token"),
@@ -164,6 +165,50 @@ save("classify.json", {
     ["482913\u001F", null],
   ].map(([text, code, sourceApp]) => (sourceApp ? { text, sourceApp, code } : { text, code })),
 });
+
+// invite.json (T39): a one-shot invite from both ends, and a key epoch. Every key is raw 32 bytes.
+{
+  const bytes = (from, n = 32) => Buffer.from([...Array(n).keys()].map((x) => (x + from) & 255));
+  const priv = (raw) => createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), raw]), format: "der", type: "pkcs8" });
+  const pubOf = (raw) => createPublicKey(priv(raw)).export({ format: "der", type: "spki" }).subarray(-32);
+  const dh = (mine, theirs) => diffieHellman({
+    privateKey: priv(mine),
+    publicKey: createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b656e032100", "hex"), theirs]), format: "der", type: "spki" }),
+  });
+  const kdf = (ikm, info) => Buffer.from(hkdfSync("sha256", ikm, Buffer.alloc(0), info, 32));
+  const seal = (key, nonce, plain, aad) => {
+    const g = createCipheriv("aes-256-gcm", key, nonce);
+    g.setAAD(Buffer.from(aad));
+    return Buffer.concat([nonce, g.update(plain), g.final(), g.getAuthTag()]).toString("base64");
+  };
+  const relay = "https://relay.example.com", acct = "0a1b2c3d-0000-4000-8000-000000000001";
+  const devId = "01936c2e-7b1a-7c00-8000-0000000000d1";
+  const [i, e, d] = [bytes(0x10, 16), bytes(0x20), bytes(0x60)];
+  const tokenHash = createHash("sha256").update(bytes(0xa0).toString("hex")).digest("hex");
+  const inviteId = kdf(i, "kopumi-invite-id").toString("hex");
+  const macKey = kdf(i, "kopumi-invite-mac");
+  const mac = createHmac("sha256", macKey).update(Buffer.concat([pubOf(d), Buffer.from(tokenHash + devId)])).digest("hex");
+  const wrapKey = kdf(dh(e, pubOf(d)), "kopumi-wrap-v1");
+  const [newKey, f] = [bytes(0xc0), bytes(0xe0)]; // epoch 1, and its sender's one-time key
+  const epochKey = kdf(Buffer.concat([dh(f, pubOf(d)), accountKey]), "kopumi-epoch-v1");
+  save("invite.json", {
+    relay, accountId: acct, accountKeyHex: accountKey.toString("hex"), devId,
+    inviteSecretHex: i.toString("hex"), inviterPrivHex: e.toString("hex"), inviterPubHex: pubOf(e).toString("hex"),
+    link: `kopumi://join?r=${encodeURIComponent(relay)}&a=${acct}&i=${i.toString("base64url")}&e=${pubOf(e).toString("base64url")}`,
+    inviteId,
+    deviceTokenHex: bytes(0xa0).toString("hex"), tokenHash,
+    devicePrivHex: d.toString("hex"), devicePub: pubOf(d).toString("base64"),
+    mac, wrapKeyHex: wrapKey.toString("hex"),
+    wrapped: seal(wrapKey, bytes(0, 12), accountKey, acct + devId),
+    // the same account after one rotation: both keys travel, oldest first
+    wrappedTwoKeys: seal(wrapKey, bytes(1, 12), Buffer.concat([accountKey, newKey]), acct + devId),
+    epoch: {
+      ep: 1, keyHex: newKey.toString("hex"), senderPrivHex: f.toString("hex"), pub: pubOf(f).toString("base64"),
+      wrapKeyHex: epochKey.toString("hex"), wrapped: seal(epochKey, bytes(2, 12), newKey, `${acct}${devId}1`),
+      record: { id, plaintext: "sealed with epoch 1", sealed: seal(kdf(newKey, "kopumi-enc-v1"), bytes(3, 12), Buffer.from("sealed with epoch 1"), id) },
+    },
+  });
+}
 
 // QA #2: a record too big for the relay stays local; a batch stays under the body limit.
 // Sizes are sealed lengths; batch/tooBig are indices into sizes.

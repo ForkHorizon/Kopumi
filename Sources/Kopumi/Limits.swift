@@ -133,6 +133,7 @@ extension Sync {
   /// The account's budget on the relay; with `set`, changes it first (the last device wins).
   func relayLimits(set new: RelayLimits? = nil) async throws -> RelayLimits {
     guard let a = account else { throw SyncError("Sync is off") }
+    try await devices.ensure(a)
     var req = request(a, "/limits", method: new == nil ? "GET" : "PUT")
     if let new { req.httpBody = try JSONEncoder().encode(new) }
     do { return try await call(req) } catch let e as SyncError where e.code == 404 && new == nil {
