@@ -1,7 +1,6 @@
 // End-to-end encrypted sync through the relay: keys, pairing link, push/pull loop, live socket.
 // Protocol: protocol/SYNC.md
 import AppKit
-import CoreImage.CIFilterBuiltins
 import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
@@ -16,6 +15,8 @@ private struct PullReply: Decodable {
   let records: [Envelope]
   let seq: Int64
   let more: Bool
+  let ep: Int?  // the account's key epoch (T39)
+  let account: Bool?  // false: the relay doesn't know this account
 }
 
 @MainActor
@@ -33,6 +34,10 @@ final class Sync: ObservableObject {
   @Published private(set) var socketConnected = false
   private(set) var lastHintAt: Date?
   let store: Store
+  /// T39: this device's registration, the others, invites and key epochs.
+  private(set) lazy var devices = SyncDevices(sync: self)
+  /// Only send / only receive (checks set their own).
+  var direction: () -> SyncDirection = { Prefs.syncDirection }
   /// After a pull: the records that changed something here, and whether the pull was live (T11).
   var onApplied: ([SyncRecord], _ live: Bool) -> Void = { _, _ in }
 
@@ -92,12 +97,32 @@ final class Sync: ObservableObject {
   func use(_ a: SyncAccount?, persist: Bool = true) {
     if persist { SyncKeychain.save(a) }
     account = a
+    devices.reset()
     generation += 1
     socket?.cancel(with: .goingAway, reason: nil)
     socket = nil
     socketConnected = false
     apply(a == nil ? .stop : .start)
     start()
+  }
+
+  /// Turn On Sync: a new account, claimed with this device's own token (no shared one, T39).
+  func create(relay: URL, persist: Bool = true) {
+    let a = SyncAccount.create(relay: relay)
+    devices.mark(a, SyncDevices.created)
+    use(a, persist: persist)
+  }
+
+  /// `a` with the keys that arrived since a run took it.
+  private func current(_ a: SyncAccount) -> SyncAccount {
+    account?.device == a.device ? account! : a
+  }
+
+  /// The same membership with newer keys: nothing restarts.
+  func adopted(_ a: SyncAccount) {
+    guard account?.device == a.device, a.epoch > account!.epoch else { return }
+    if self === Sync.shared { SyncKeychain.save(a) }
+    account = a
   }
 
   /// "Unpair all devices": wipe the old account on the relay, move this Mac to a fresh one.
@@ -107,7 +132,7 @@ final class Sync: ObservableObject {
     req.timeoutInterval = 15
     _ = try? await URLSession.shared.data(for: req)
     try? store.markAllDirty()
-    use(.create(relay: old.relay))
+    create(relay: old.relay)
   }
 
   // MARK: loop
@@ -150,6 +175,7 @@ final class Sync: ObservableObject {
     guard let a = account, !running, !blocked else { return }
     running = true
     defer { running = false }
+    var registeredAgain = false
     repeat {
       again = false
       // Taken (and cleared) as the pull starts: a later catch-up run is never live.
@@ -157,15 +183,16 @@ final class Sync: ObservableObject {
       hintAt = 0
       let started = nowMs()
       do {
+        try await devices.ensure(a)
         let applied = try await pull(a)
         // T14: downloads start now, beside the push; a failing push doesn't stop them. One that
         // lands before onApplied just means the picture is already here when it's picked.
-        enqueueMissing()
+        if direction() != .send { enqueueMissing() }
         // Live if a hint came just before the pull, or during it (the hinted record may be in this
         // pull already; the next run then still runs, live, but finds nothing new).
         let live = Self.isLive(hintAt: hint, pullAt: started) || hintAt >= started
         if live { liveRuns += 1 }
-        let pushed = try await push(a)
+        let pushed = direction() == .receive ? 0 : try await push(a)
         apply(.success)
         userAgain = false
         // T14: text never waits for pictures. A fresh picture that isn't here yet is remembered by
@@ -178,11 +205,18 @@ final class Sync: ObservableObject {
           print("sync: pulled \(applied.count), pushed \(pushed)")
         }
       } catch {
-        guard account == a else {  // turned off or re-paired meanwhile
+        guard account?.device == a.device else {  // turned off or re-paired meanwhile
           userAgain = false
           return
         }
         let e = error as? SyncError
+        if e?.code == 401, !registeredAgain, devices.registered(a) {
+          // The relay doesn't know this device (it lost data): once more with the shared token.
+          registeredAgain = true
+          devices.mark(a, nil)
+          again = true
+          continue
+        }
         let kind = e?.kind ?? (error is URLError ? .network : .local)
         print("sync: failed: \(kind)")
         apply(.failure(kind, code: e?.code))
@@ -195,17 +229,26 @@ final class Sync: ObservableObject {
         }
         return
       }
-    } while again && account == a
+    } while again && account?.device == a.device
   }
 
-  private func pull(_ a: SyncAccount) async throws -> [SyncRecord] {
+  private func pull(_ paired: SyncAccount) async throws -> [SyncRecord] {
+    var a = current(paired)
+    let sendOnly = direction() == .send  // asks how the account is, applies nothing
+    var registeredAgain = false
     var applied: [SyncRecord] = []
     // the pulled account, not self.account: it may change mid-pull
     let cursorKey = "cursor:" + a.id
     var since = Int64(try store.kv(cursorKey) ?? "0") ?? 0
     while true {
       let reply: PullReply = try await call(
-        request(a, "/records?since=\(since)&limit=500", method: "GET"))
+        request(a, "/records?since=\(since)&limit=\(sendOnly ? 1 : 500)", method: "GET"))
+      if reply.account == false, !registeredAgain, devices.registered(a) {
+        registeredAgain = true  // the relay lost everything: take the account again
+        devices.mark(a, nil)
+        try await devices.ensure(a)
+      }
+      if (reply.ep ?? 0) > a.epoch { a = try await devices.adoptEpochs(a) }
       if reply.seq < since {
         // The relay has less than we already saw: it lost data (restore, reset). Start over and
         // send everything again, pictures included.
@@ -217,6 +260,7 @@ final class Sync: ObservableObject {
         try store.deleteKV(prefix: blobKey(a, ""))
         continue
       }
+      if sendOnly { return [] }  // the cursor stays: switching back catches up
       for e in reply.records {
         // A record we can't open or decode is skipped for good (never blocks the cursor); a local
         // database error is not: it throws, the cursor stays, and the next sync tries again.
@@ -239,12 +283,16 @@ final class Sync: ObservableObject {
   /// One POST stays well under the relay's 10 MB body limit.
   nonisolated static let maxBatchBytes = 8_000_000
 
-  private func push(_ a: SyncAccount) async throws -> Int {
+  private func push(_ paired: SyncAccount) async throws -> Int {
+    var a = paired
     var pushed = 0
     while true {
       let pending = try store.pendingSync(limit: 200)
       if pending.isEmpty { return pushed }
-      let (batch, envelopes, tooBig) = try Self.pack(pending, writer: store.deviceId) {
+      a = current(a)  // the pull may have brought a new key
+      let (batch, envelopes, tooBig) = try Self.pack(
+        pending, writer: store.deviceId, epoch: a.epoch
+      ) {
         try a.seal(try JSONEncoder().encode($0), id: $0.id)
       }
       if !tooBig.isEmpty {
@@ -259,52 +307,28 @@ final class Sync: ObservableObject {
       req.httpBody = try JSONSerialization.data(withJSONObject: ["records": envelopes])
       let (data, resp) = try await URLSession.shared.data(for: req)
       let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-      let bad = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
+      let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      if code == 409, reply?["error"] as? String == "old epoch" {
+        a = try await devices.adoptEpochs(a)  // changed since the pull; throws if there is none
+        continue
+      }
+      let bad = reply?["id"] as? String
       if RelayError(code, hasId: bad != nil) == .tooLarge,
         let r = batch.first(where: { $0.id == bad })
       {
         try store.markSynced([r])  // the relay refuses this one: keep it here, push the rest
         apply(.skipped(try store.markTooLarge([r.id])))
-        print("sync: relay refused \(bad); kept on this Mac")
+        print("sync: relay refused \(r.id); kept on this Mac")
         continue
       }
       guard code == 200 else {
         // 413 "account full" stops sync; a 413 for the body's size doesn't (RelayError)
-        throw SyncError(
-          Self.relayError(code), code: code,
-          kind: RelayError(code, body: String(decoding: data, as: UTF8.self)))
+        throw SyncError(code: code, body: data)
       }
       try store.markSynced(batch)
       pushed += batch.count
     }
   }
-
-  /// Splits pending records into one POST's worth: sealed envelopes up to maxBatchBytes, and the
-  /// records too big to ever sync.
-  nonisolated static func pack(
-    _ pending: [SyncRecord], writer: String, seal: (SyncRecord) throws -> String
-  ) rethrows -> (batch: [SyncRecord], envelopes: [[String: Any]], tooBig: [SyncRecord]) {
-    var batch: [SyncRecord] = []
-    var envelopes: [[String: Any]] = []
-    var tooBig: [SyncRecord] = []
-    var bytes = 0
-    for r in pending {
-      let data = try seal(r)
-      if data.utf8.count > maxSealedRecord {
-        tooBig.append(r)
-        continue
-      }
-      if bytes + data.utf8.count > maxBatchBytes, !batch.isEmpty { break }
-      bytes += data.utf8.count
-      batch.append(r)
-      // `dev` is the writer (this device), the relay's tie-break; the creator is inside the record.
-      envelopes.append(["id": r.id, "ts": r.updatedAt, "dev": writer, "data": data])
-    }
-    return (batch, envelopes, tooBig)
-  }
-
-  /// Text for a relay code (the typed meaning is `RelayError`).
-  nonisolated static func relayError(_ code: Int) -> String { RelayError(code).text }
 
   // MARK: images (sealed blobs next to the records, see protocol/SYNC.md)
 
@@ -406,7 +430,7 @@ final class Sync: ObservableObject {
         Data(plain[plain.index(after: nl)...])
       )
     }.value
-    guard account == a else { throw BlobError.noAccount }  // re-paired meanwhile
+    guard account?.device == a.device else { throw BlobError.noAccount }  // re-paired meanwhile
     guard try store.saveBlob(id: id, uti: uti, data: bytes) else { throw BlobError.deleted }
     try store.setKV(blobKey(a, id), String(nowMs()))  // it's on the relay: no need to upload it
   }
@@ -427,21 +451,31 @@ final class Sync: ObservableObject {
     return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
   }
 
-  func request(_ a: SyncAccount, _ path: String, method: String) -> URLRequest {
+  /// `token`: this device's own once the relay knows it, else the shared one (T39).
+  func request(_ a: SyncAccount, _ path: String, method: String, token: String? = nil)
+    -> URLRequest
+  {
     requests += 1
     var req = URLRequest(url: URL(string: a.base.absoluteString + path)!)
     req.httpMethod = method
-    req.setValue("Bearer \(a.authToken)", forHTTPHeaderField: "Authorization")
+    let bearer = token ?? (devices.registered(a) ? a.device.token : a.authToken)
+    req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.timeoutInterval = 30
     return req
+  }
+
+  /// Something here should go out, and may.
+  var hasUnsent: Bool {
+    account != nil && !blocked && direction() != .receive
+      && (try? store.pendingSync(limit: 1).isEmpty) == false
   }
 
   /// The quiet-by-default hint (menu, icon badge, Settings); asks the database only when it matters.
   var hint: SyncStatus.Hint? {
     guard let a = account else { return nil }
     var pending = false
-    if case .relayUnreachable = state {
+    if case .relayUnreachable = state, direction() != .receive {
       pending = (try? store.pendingSync(limit: 1).isEmpty) == false
     }
     return status.hint(
@@ -467,7 +501,7 @@ final class Sync: ObservableObject {
   func call<T: Decodable>(_ req: URLRequest) async throws -> T {
     let (data, resp) = try await URLSession.shared.data(for: req)
     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-    guard code == 200 else { throw SyncError(Self.relayError(code), code: code) }
+    guard code == 200 else { throw SyncError(code: code, body: data) }
     return try JSONDecoder().decode(T.self, from: data)
   }
 
@@ -477,6 +511,7 @@ final class Sync: ObservableObject {
   /// `wake`: after sleep the 10-min count starts over, so a post-wake blip stays quiet.
   func reconnect(wake: Bool = false) {
     socket?.cancel()
+    devices.oldRelay = false  // it may have been updated
     if wake { apply(.wake) }
     kick(.fresh)
   }
@@ -486,11 +521,17 @@ final class Sync: ObservableObject {
     Task {
       var delay: Double = 2
       while gen == generation, !blocked, let a = account {
-        var url = URLComponents(url: a.base.appending(path: "ws"), resolvingAgainstBaseURL: false)!
+        do { try await devices.ensure(a) } catch {  // the sync run reports why
+          try? await Task.sleep(for: .seconds(delay))
+          delay = min(delay * 2, 300)
+          continue
+        }
+        guard gen == generation, !blocked else { return }
+        var req = request(a, "/ws", method: "GET")
+        req.timeoutInterval = 60
+        var url = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
         url.scheme = url.scheme == "https" ? "wss" : "ws"
-        var req = URLRequest(url: url.url!)
-        req.setValue("Bearer \(a.authToken)", forHTTPHeaderField: "Authorization")
-        requests += 1
+        req.url = url.url
         let ws = URLSession.shared.webSocketTask(with: req)
         socket = ws
         ws.resume()
@@ -516,7 +557,9 @@ final class Sync: ObservableObject {
         var connected = false
         do {
           while gen == generation {
-            if case .string(let s) = try await ws.receive(), s.contains("\"seq\"") {
+            guard case .string(let s) = try await ws.receive() else { continue }
+            if s.contains("\"join\"") { devices.joinHint() }
+            if s.contains("\"seq\"") {
               delay = 2
               (socketConnected, lastHintAt) = (true, .now)
               kick(.fresh, hint: connected)  // the relay is reachable again
@@ -530,6 +573,7 @@ final class Sync: ObservableObject {
           if gen == generation { socketConnected = false }
           return  // sync was turned off or moved to another account
         }
+        if ws.closeCode.rawValue == 4410 { kick(.fresh) }  // this device was removed: say so now
         ws.cancel()
         guard gen == generation, !blocked else { return }
         try? await Task.sleep(for: .seconds(delay))
@@ -538,49 +582,4 @@ final class Sync: ObservableObject {
       }
     }
   }
-}
-
-/// Hands the data task to `Sync.get`'s progress poll.
-private final class TaskWatch: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-  private let lock = NSLock()
-  private var _task: URLSessionTask?
-  var task: URLSessionTask? { lock.withLock { _task } }
-  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-    lock.withLock { _task = task }
-  }
-}
-
-/// QR code for the pairing link, crisp at `size` points.
-func qrImage(_ text: String, size: CGFloat) -> CGImage? {
-  let f = CIFilter.qrCodeGenerator()
-  f.message = Data(text.utf8)
-  f.correctionLevel = "M"
-  guard let img = f.outputImage else { return nil }
-  let scale = (size * 2 / img.extent.width).rounded(.down)
-  return CIContext().createCGImage(
-    img.transformed(by: .init(scaleX: scale, y: scale)),
-    from: img.extent.applying(.init(scaleX: scale, y: scale)))
-}
-
-/// A copied file's contents as stored (Watcher keeps only files up to 8 MB), with its MIME type.
-func filePayload(_ blobs: [Blob]) -> (mime: String, data: Data)? {
-  guard let b = blobs.first(where: { $0.uti != NSPasteboard.PasteboardType.fileURL.rawValue }),
-    b.data.count <= Watcher.maxFileSyncBytes
-  else { return nil }
-  return (UTType(b.uti)?.preferredMIMEType ?? "application/octet-stream", b.data)
-}
-
-/// The picture to send for an image clip: the stored bytes as they are (capture already made them
-/// PNG/HEIC/…, T13). Legacy TIFF rows go as PNG, and anything over 8 MB as HEIC, halved until it
-/// fits. Re-encodes: call it off the main actor. Nil if it isn't a picture.
-nonisolated func imagePayload(_ blobs: [Blob]) -> (mime: String, data: Data)? {
-  guard let b = blobs.first(where: { UTType($0.uti)?.conforms(to: .image) == true }),
-    let type = UTType(b.uti)
-  else { return nil }
-  let limit = 8_000_000
-  if !type.conforms(to: .tiff), b.data.count <= limit {
-    return (type.preferredMIMEType ?? "image/png", b.data)
-  }
-  guard let n = ImagePipeline.normalize(b.data, maxBytes: limit, withKey: false) else { return nil }
-  return (n.type.preferredMIMEType ?? "image/png", n.data)
 }

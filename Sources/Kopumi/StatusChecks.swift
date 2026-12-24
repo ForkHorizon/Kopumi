@@ -112,6 +112,17 @@ private func checkSyncStatusHints() throws {
   let unpaired = run([.start, .failure(.unpaired, code: 410)])
   precondition(
     unpaired.hint(host: host, pending: false, device: "Mac")?.action == .repair, "re-pair")
+  // T39: another device removed this one: its own words, stopped the same way
+  let reply = #"{"error":"removed"}"#
+  precondition(
+    RelayError(410, body: reply) == .removed
+      && RelayError(410, body: #"{"error":"unpaired"}"#) == .unpaired
+      && RelayError(500, body: reply) == .server(500), "410 removed")
+  let removed = run([.start, .failure(.removed, code: 410)])
+  precondition(
+    removed.blocked && removed.hint(host: host, pending: false, device: "Mac")?.action == .repair
+      && removed.hint(host: host, pending: false, device: "Mac")!.text.contains("removed from sync"),
+    "removed hint")
   let full = run([.start, .failure(.accountFull, code: 413)])
   let fullText = full.hint(host: host, pending: false, device: "Mac")?.text ?? ""
   precondition(
@@ -148,7 +159,8 @@ private func checkDiagnosticsRedacted() throws {
   let report = sync.diagnostics()
   for secret in [
     planted, "sk-proj", account.authToken, account.link, account.id, base64url(account.key),
-    account.key.map { String(format: "%02x", $0) }.joined(),
+    account.key.map { String(format: "%02x", $0) }.joined(), account.device.token,
+    account.device.tokenHash, account.device.priv.base64EncodedString(),
   ] {
     precondition(!report.contains(secret), "diagnostics leak: \(secret.prefix(12))…")
   }

@@ -3,15 +3,18 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Everything a device needs to join an account; it *is* the pairing link.
+/// One device's membership of an account: the account's keys and the device's own.
 struct SyncAccount: Equatable {
   let relay: URL
   let id: String
   let key: Data  // 32 bytes, never sent to the relay
+  /// Keys of epochs 1, 2, … (T39: "also change the sync key"); `key` is epoch 0.
+  var later: [Data] = []
+  /// This device's own token and key pair (T39).
+  var device = DeviceKeys.create()
 
   static func create(relay: URL) -> SyncAccount {
-    let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
-    return SyncAccount(relay: relay, id: UUID().uuidString.lowercased(), key: key)
+    SyncAccount(relay: relay, id: UUID().uuidString.lowercased(), key: randomBytes(32))
   }
 
   init(relay: URL, id: String, key: Data) {
@@ -20,44 +23,47 @@ struct SyncAccount: Equatable {
     self.key = key
   }
 
+  /// The keys of every epoch, oldest first, as an invite hands them over and the Keychain keeps them.
+  init?(relay: URL, id: String, keys: Data) {
+    guard !keys.isEmpty, keys.count % 32 == 0 else { return nil }
+    let all = stride(from: 0, to: keys.count, by: 32).map { Data(keys.dropFirst($0).prefix(32)) }
+    self.init(relay: relay, id: id, key: all[0])
+    later = Array(all.dropFirst())
+  }
+
+  /// A `kopumi://pair` link: how this Mac stores the account, and what devices showed before T39.
   init?(link: String) {
-    guard let c = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
-      c.scheme == "kopumi", c.host == "pair",
-      let r = c.queryItems?.first(where: { $0.name == "r" })?.value, let relay = URL(string: r),
-      relay.scheme == "https"
-        || (relay.scheme == "http" && ["localhost", "127.0.0.1"].contains(relay.host() ?? "")),
-      let a = c.queryItems?.first(where: { $0.name == "a" })?.value, UUID(uuidString: a) != nil,
-      let k = c.queryItems?.first(where: { $0.name == "k" })?.value, let key = base64url(k),
-      key.count == 32
+    guard let q = linkQuery(link, host: "pair"), let r = q["r"], let relay = URL(string: r),
+      Self.allowed(relay), let a = q["a"], UUID(uuidString: a) != nil,
+      let k = q["k"], let keys: Data = base64url(k)
     else { return nil }
-    self.init(relay: relay, id: a.lowercased(), key: key)
+    self.init(relay: relay, id: a.lowercased(), keys: keys)
   }
 
+  /// https; plain http only to this machine, in debug builds (test relays).
+  static func allowed(_ relay: URL) -> Bool {
+    if relay.scheme == "https" { return relay.host() != nil }
+    #if DEBUG
+      return relay.scheme == "http" && ["localhost", "127.0.0.1"].contains(relay.host() ?? "")
+    #else
+      return false
+    #endif
+  }
+
+  /// Holds the account's keys: for the Keychain, never shown (T39: devices are added by `Invite`).
   var link: String {
-    var c = URLComponents()
-    c.scheme = "kopumi"
-    c.host = "pair"
-    c.queryItems = [
-      .init(name: "r", value: relay.absoluteString), .init(name: "a", value: id),
-      .init(name: "k", value: base64url(key)),
-    ]
-    // URLComponents leaves ":" and "/" unescaped in queries; escape them like encodeURIComponent.
-    c.percentEncodedQuery = c.percentEncodedQuery?
-      .replacingOccurrences(of: ":", with: "%3A").replacingOccurrences(of: "/", with: "%2F")
-    return c.string!
+    makeLink(host: "pair", [("r", relay.absoluteString), ("a", id), ("k", base64url(keys))])
   }
 
-  var encKey: SymmetricKey { derive("kopumi-enc-v1") }
+  var keys: Data { later.reduce(key, +) }
+  var epoch: Int { later.count }
+  var newestKey: Data { later.last ?? key }
+  var encKey: SymmetricKey { hkdf(newestKey, "kopumi-enc-v1") }
+  /// The token all devices shared before T39; now it only registers this one.
   var authToken: String {
-    derive("kopumi-auth-v1").withUnsafeBytes { $0.map { String(format: "%02x", $0) }.joined() }
+    hkdf(newestKey, "kopumi-auth-v1").withUnsafeBytes { hexString($0) }
   }
   var base: URL { relay.appending(path: "v1/a/\(id)") }
-
-  private func derive(_ info: String) -> SymmetricKey {
-    HKDF<SHA256>.deriveKey(
-      inputKeyMaterial: SymmetricKey(data: key), salt: Data(), info: Data(info.utf8),
-      outputByteCount: 32)
-  }
 
   func seal(_ plaintext: Data, id: String) throws -> String {
     try AES.GCM.seal(plaintext, using: encKey, authenticating: Data(id.utf8)).combined!
@@ -66,8 +72,17 @@ struct SyncAccount: Equatable {
 
   func open(_ sealed: String, id: String) throws -> Data {
     guard let data = Data(base64Encoded: sealed) else { throw SyncError("bad base64") }
+    let box = try AES.GCM.SealedBox(combined: data)
+    // The newest key first; older records (and pictures, which don't name their epoch) fall back.
+    for k in later.reversed() {
+      if let plain = try? AES.GCM.open(
+        box, using: hkdf(k, "kopumi-enc-v1"), authenticating: Data(id.utf8))
+      {
+        return plain
+      }
+    }
     return try AES.GCM.open(
-      AES.GCM.SealedBox(combined: data), using: encKey, authenticating: Data(id.utf8))
+      box, using: hkdf(key, "kopumi-enc-v1"), authenticating: Data(id.utf8))
   }
 }
 
@@ -88,6 +103,11 @@ struct SyncError: LocalizedError {
   var code: Int?
   /// What the reply means for the sync loop (T12); from `code` unless the caller knows more.
   var kind: RelayError
+  /// A relay reply that wasn't a success; the body tells "removed" from "unpaired".
+  init(code: Int, body: Data) {
+    let kind = RelayError(code, body: String(decoding: body, as: UTF8.self))
+    self.init(kind.text, code: code, kind: kind)
+  }
   init(_ message: String, code: Int? = nil, kind: RelayError? = nil) {
     self.message = message
     self.code = code
@@ -96,30 +116,47 @@ struct SyncError: LocalizedError {
   var errorDescription: String? { message }
 }
 
-/// The pairing link lives in the login Keychain.
+/// The account (as its link) and this device's own keys live in the login Keychain.
 enum SyncKeychain {
-  private static var query: [String: Any] {
+  private static func query(_ item: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "com.daliys.kopumi.sync", kSecAttrAccount as String: "account",
+      kSecAttrService as String: "com.daliys.kopumi.sync", kSecAttrAccount as String: item,
     ]
   }
 
-  static func load() -> SyncAccount? {
-    var q = query
+  private static func read(_ item: String) -> (Data?, OSStatus) {
+    var q = query(item)
     q[kSecReturnData as String] = true
     var out: AnyObject?
-    guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data,
-      let link = String(data: d, encoding: .utf8)
+    let status = SecItemCopyMatching(q as CFDictionary, &out)
+    return (out as? Data, status)
+  }
+
+  private static func write(_ item: String, _ value: Data?) {
+    SecItemDelete(query(item) as CFDictionary)
+    guard let value else { return }
+    var q = query(item)
+    q[kSecValueData as String] = value
+    SecItemAdd(q as CFDictionary, nil)
+  }
+
+  static func load() -> SyncAccount? {
+    guard let d = read("account").0, var a = SyncAccount(link: String(decoding: d, as: UTF8.self))
     else { return nil }
-    return SyncAccount(link: link)
+    let (stored, status) = read("deviceToken")
+    if let keys = stored.flatMap(DeviceKeys.init(stored:)) {
+      a.device = keys
+    } else if status != errSecSuccess, status != errSecItemNotFound {
+      return nil  // locked or denied, like the account's own item: never replace what's there
+    } else {
+      write("deviceToken", a.device.stored)  // paired before T39: Sync registers it at the relay
+    }
+    return a
   }
 
   static func save(_ a: SyncAccount?) {
-    SecItemDelete(query as CFDictionary)
-    guard let a else { return }
-    var q = query
-    q[kSecValueData as String] = Data(a.link.utf8)
-    SecItemAdd(q as CFDictionary, nil)
+    write("deviceToken", a?.device.stored)
+    write("account", a.map { Data($0.link.utf8) })
   }
 }

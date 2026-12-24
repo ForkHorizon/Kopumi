@@ -1,0 +1,32 @@
+{
+  "relay": "https://relay.example.com",
+  "accountId": "0a1b2c3d-0000-4000-8000-000000000001",
+  "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "devId": "01936c2e-7b1a-7c00-8000-0000000000d1",
+  "inviteSecretHex": "101112131415161718191a1b1c1d1e1f",
+  "inviterPrivHex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "inviterPubHex": "358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254",
+  "link": "kopumi://join?r=https%3A%2F%2Frelay.example.com&a=0a1b2c3d-0000-4000-8000-000000000001&i=EBESExQVFhcYGRobHB0eHw&e=NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
+  "inviteId": "c5a96d803c0d626e9f3bb5c5db1736b072573c520e72b2a2fd479aec414c79b4",
+  "deviceTokenHex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+  "tokenHash": "a52f8cfb19fedd6c274203bcf446eee5d6a5e0616a50d50bdca605963c1eca00",
+  "devicePrivHex": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+  "devicePub": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8=",
+  "mac": "49af2637597724c4c55661213b1efb24c6b14a8c98fcd9c954078549e3a809e7",
+  "wrapKeyHex": "2710a8e3cc3b7ccf6d12fdb3fdd209ff5af5e3cfc68fde93b7f5a0a53aa1a2a7",
+  "wrapped": "AAECAwQFBgcICQoLfvUYFf3zp5u8MK52LLcS00q6xOGfcacmwGGuaNVhMw9at/XLlQykahWYCj3kacpu",
+  "wrappedTwoKeys": "AQIDBAUGBwgJCgsM/yqGC0ffy0MIhHi0Mm0nNJLfa5aleurk5lUxHCke1jgOr9+LXz2rmD6qGrsU9xVxxb4a+RqHwONVaaMSseT2ldCma3+tQExXD+T/iwuR7HI=",
+  "epoch": {
+    "ep": 1,
+    "keyHex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "senderPrivHex": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+    "pub": "c2hF1U6H3gnWuxFKpwQsUKSgFb2ZAdGgAm9ZVlM6FRk=",
+    "wrapKeyHex": "b0c5eca9fa867e648ef43aa45bcfb02f78d25a71606c8af62b086aa364e4747b",
+    "wrapped": "AgMEBQYHCAkKCwwNH81aIIQtvL4I6OzejUknBMlhVyFnn5kZwOEXHuXFBTD1CDPKq1Vk5VSgE6QG0xjw",
+    "record": {
+      "id": "01936c2e-7b1a-7c00-8000-000000000001",
+      "plaintext": "sealed with epoch 1",
+      "sealed": "AwQFBgcICQoLDA0ONYn/yWy3symKeK/DH3lkfisqAVHH6D6YISAorKWhz3andpg="
+    }
+  }
+}

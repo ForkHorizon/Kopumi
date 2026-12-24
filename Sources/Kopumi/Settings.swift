@@ -55,6 +55,9 @@ enum Windows {
 
   static func close(_ id: String) { open[id]?.close() }
   static func isVisible(_ id: String) -> Bool { open[id]?.isVisible == true }
+  static func isWindow(_ id: String, _ w: Any?) -> Bool {
+    (w as? NSWindow).map { $0 === open[id] } == true
+  }
   static func isKey(_ id: String) -> Bool {
     NSApp?.isActive == true && open[id]?.isKeyWindow == true
   }

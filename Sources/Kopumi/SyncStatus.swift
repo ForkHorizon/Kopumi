@@ -7,6 +7,7 @@ import SQLite3
 /// What a failed relay call means. `Sync.relayError` only turns a code into text.
 enum RelayError: Error, Equatable {
   case unpaired  // 401, 410
+  case removed  // 410 "removed": another device took this one off the account (T39)
   case accountFull  // 413 on a records POST: the account's record budget
   case relayFull  // 403: no free account slots on this relay
   case tooLarge  // one record (400 + id) or picture (413): skipped, never the whole device
@@ -19,6 +20,7 @@ enum RelayError: Error, Equatable {
   init(_ code: Int?, blob: Bool = false, hasId: Bool = false, body: String? = nil) {
     switch code {
     case nil, 0: self = .network
+    case 410 where body?.contains("\"removed\"") == true: self = .removed
     case 401, 410: self = .unpaired
     case 403: self = .relayFull
     case 413 where blob: self = .tooLarge
@@ -34,6 +36,7 @@ enum RelayError: Error, Equatable {
   var text: String {
     switch self {
     case .unpaired: "this device was unpaired"
+    case .removed: "this device was removed from sync"
     case .accountFull: "the sync account on the relay is full"
     case .relayFull: "the relay has no free accounts"
     case .tooLarge: "too large for the relay"
@@ -49,7 +52,7 @@ enum SyncState: Equatable {
   case off, syncing
   case healthy(lastSuccess: Date)
   case retrying(next: Date, cause: RelayError)
-  case unpaired, accountFull, relayFull
+  case unpaired, removed, accountFull, relayFull
   /// A transient failure that has lasted more than 10 min.
   case relayUnreachable(since: Date)
 }
@@ -88,7 +91,7 @@ struct SyncStatus: Equatable {
     case relayReset
   }
 
-  var blocked: Bool { [.unpaired, .accountFull, .relayFull].contains(state) }
+  var blocked: Bool { [.unpaired, .removed, .accountFull, .relayFull].contains(state) }
 
   /// Every transition. Pure: `now` and `jitter` (-1...1) come from the caller.
   static func reduce(
@@ -107,6 +110,7 @@ struct SyncStatus: Equatable {
       (s.lastErrorCode, s.lastErrorAt) = (code, now)
       switch err {
       case .unpaired: s.state = .unpaired
+      case .removed: s.state = .removed
       case .accountFull: s.state = .accountFull
       case .relayFull: s.state = .relayFull
       default:
@@ -150,6 +154,7 @@ struct SyncStatus: Equatable {
     case .healthy(let t): "Synced \(clock(t))"
     case .retrying(let next, let cause): "Offline (\(cause.text)), retrying at \(clock(next))"
     case .unpaired: "Unpaired"
+    case .removed: "Removed from sync"
     case .accountFull: "Relay account full"
     case .relayFull: "Relay full"
     case .relayUnreachable(let since): "Can't reach \(host) since \(clock(since))"
@@ -168,6 +173,11 @@ struct SyncStatus: Equatable {
     switch state {
     case .unpaired:
       Hint(text: "Sync stopped: this \(device) was unpaired.", action: .repair)
+    case .removed:
+      Hint(
+        text:
+          "This \(device) was removed from sync. Clips already here stay. To sync again, add it "
+          + "from one of your other devices.", action: .repair)
     case .accountFull:
       Hint(
         text:
@@ -260,6 +270,7 @@ func diagnosticsReport(_ d: SyncDiagnostics) -> String {
     case .healthy: state = "healthy"
     case .retrying(_, let cause): state = "retrying (cause: \(cause))"
     case .unpaired: state = "unpaired (blocked)"
+    case .removed: state = "removed (blocked)"
     case .accountFull: state = "accountFull (blocked)"
     case .relayFull: state = "relayFull (blocked)"
     case .relayUnreachable(let since): state = "relayUnreachable since \(t(since))"

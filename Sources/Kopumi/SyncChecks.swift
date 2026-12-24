@@ -70,6 +70,7 @@ func checkSync() throws {
   try checkHlc()
   try checkPinVsTouch()
   try checkAutoTitle()
+  try checkInviteVectors()  // T39 (DeviceChecks.swift)
   checkRemotePick()
   checkExplicitPick()  // T38 (ExplicitChecks.swift)
   try checkExplicitSend()
@@ -205,7 +206,7 @@ private func checkSyncVectors() throws {
     a.encKey.withUnsafeBytes { Data($0) } == hex(v.encKeyHex), "HKDF enc key")
   precondition(a.authToken == v.authToken, "HKDF auth token")
   precondition(a.link == v.pairing.link, "pairing link \(a.link)")
-  precondition(SyncAccount(link: v.pairing.link) == a, "pairing link parse")
+  precondition(SyncAccount(link: v.pairing.link)?.link == a.link, "pairing link parse")
   precondition(SyncAccount(link: "kopumi://pair?r=x&a=nope&k=AA") == nil, "bad link")
   let opened = try a.open(v.record.sealed, id: v.record.id)
   precondition(String(data: opened, encoding: .utf8) == v.record.plaintext, "AES-GCM open")
@@ -426,14 +427,6 @@ private func checkPackVectors() throws {
   if case .healthy = s.state { true } else { false }
 }
 
-/// Throwaway test accounts give their relay slot back.
-func deleteAccount(_ account: SyncAccount) async {
-  var req = URLRequest(url: account.base)
-  req.httpMethod = "DELETE"
-  req.setValue("Bearer \(account.authToken)", forHTTPHeaderField: "Authorization")
-  _ = try? await URLSession.shared.data(for: req)
-}
-
 /// Two devices through a real relay: copy, receive, delete. Uses a throwaway account.
 @MainActor
 func checkSyncRelay(_ relay: URL) async throws {
@@ -442,7 +435,9 @@ func checkSyncRelay(_ relay: URL) async throws {
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   let a = Sync(store: try Store(path: dir + "/a.sqlite", deviceId: "dev-a"), account: account)
-  let b = Sync(store: try Store(path: dir + "/b.sqlite", deviceId: "dev-b"), account: account)
+  var second = account  // as if paired before T39: the same key, its own token (made at launch)
+  second.device = .create()
+  let b = Sync(store: try Store(path: dir + "/b.sqlite", deviceId: "dev-b"), account: second)
   let id = try a.store.upsert(clip("over the relay"))
   await a.syncNow()
   await b.syncNow()
@@ -504,12 +499,9 @@ func checkSyncRelay(_ relay: URL) async throws {
   try await checkForgetRelay(a, b)  // T27
   try await checkLiveRelay(a, b)
 
-  var req = URLRequest(url: account.base)
-  req.httpMethod = "DELETE"
-  req.setValue("Bearer \(account.authToken)", forHTTPHeaderField: "Authorization")
-  _ = try await URLSession.shared.data(for: req)
-
-  try await checkUnpairedRelay(b, account)
+  await deleteAccount(a)
+  try await checkUnpairedRelay(b, second)
+  try await checkDevicesRelay(relay)  // T39
   print("relay sync passed:", relay.absoluteString)
 }
 
@@ -558,34 +550,4 @@ private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
   precondition(landed == [picId], "then the picture lands: \(landed)")
   expect(try b.store.blobs(id: picId).first?.data == pic.blobs[0].data, "same bytes")
   b.fetcher.onBlob = { _ in }
-}
-
-/// Cross-device check: pushes "from mac", prints the pairing link, then waits (≤ 3 min) for
-/// another device on that link to push "from android". `Kopumi --check-sync-pair <relay URL>`
-@MainActor
-func checkSyncPair(_ relay: URL) async throws {
-  let account = SyncAccount.create(relay: relay)
-  let path = NSTemporaryDirectory() + "kopumi-pair-\(UUID()).sqlite"
-  defer { try? FileManager.default.removeItem(atPath: path) }
-  let mac = Sync(store: try Store(path: path, deviceId: "dev-mac"), account: account)
-  var c = clip("from mac")  // T33: pin it on the phone; its source must survive the round trip
-  c.meta = SourceContext(url: "https://github.com/a/b/pull/1", title: "PR").meta
-  let id = try mac.store.upsert(c)
-  await mac.syncNow()
-  print("LINK", account.link)
-  fflush(stdout)
-  for _ in 0..<180 {
-    try await Task.sleep(for: .seconds(1))
-    await mac.syncNow()
-    let texts = try mac.store.recent(limit: 9).compactMap(\.text)
-    if texts.contains("from android") {
-      let first = try mac.store.record(id: id)
-      expect(first?.meta?.contains("srcTitle") == true, "the source stays: \(first?.meta ?? "nil")")
-      print("pair sync passed:", texts, "pinned:", first?.pinned == true)
-      await deleteAccount(account)
-      return
-    }
-  }
-  await deleteAccount(account)
-  throw SyncError("no clip from the other device")
 }

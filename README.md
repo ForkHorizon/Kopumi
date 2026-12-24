@@ -65,7 +65,7 @@ Clips sync end-to-end encrypted between the Mac and Android through a small rela
 - Relay server: [KopumiWeb](https://github.com/ForkHorizon/KopumiWeb)
 - Android app: [KopumiAndroind](https://github.com/ForkHorizon/KopumiAndroind) (keeps a copy of `protocol/`, as does the relay: `scripts/sync-protocol.sh` is the only way to copy it)
 
-On the Mac: Settings → Sync → enter the relay address → Turn On Sync, then scan the QR code from the Android app (Settings → Scan Pairing Code).
+On the Mac: Settings → Sync → enter the relay address → Turn On Sync → Add Device, scan the QR code from the Android app (Settings → Scan Pairing Code) and click Add when the Mac asks. A code works once, for 10 minutes. The same list removes a device; for a lost one, also change the sync key. The relay must be up to date before devices can be added.
 
 Settings → Android grants the phone what only adb can (saving every copy needs READ_LOGS): turn on Wireless debugging on the phone and enter its pairing code, pairing address and connect address. Kopumi runs your own `adb` (Android platform-tools). `.build/debug/Kopumi --check-adb <ip:port> [<pairing ip:port> <code>]` runs the same steps from a terminal.
 

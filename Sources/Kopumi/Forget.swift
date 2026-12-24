@@ -139,9 +139,10 @@ extension UndoCenter {
       revert: { Store.updateHidden { $0.ids.subtract(ids) } })
   }
 
-  /// T12 has no device names yet, so "all your devices"; "this Mac" when sync is off.
+  /// "this Mac" when sync is off, or only receives (T39).
   static var forgottenWhere: String {
-    Sync.shared?.account == nil ? "Forgotten on this Mac" : "Forgotten on all your devices"
+    Sync.shared?.account == nil || Prefs.syncDirection == .receive
+      ? "Forgotten on this Mac" : "Forgotten on all your devices"
   }
 
   /// Only from the HUD's explicit button or a "Paste once" (T34): never on Kopumi's own accord.
@@ -154,7 +155,7 @@ extension UndoCenter {
 // MARK: - Menu rows
 
 extension MenuController {
-  var syncOn: Bool { Sync.shared?.account != nil }
+  var syncOn: Bool { Sync.shared?.account != nil && Prefs.syncDirection != .receive }
 
   /// "Last 5 minutes", "15 minutes", "1 hour", "Today" (from local midnight) and their start.
   static func forgetWindows(now: Date, calendar: Calendar = .current) -> [(String, Int64)] {

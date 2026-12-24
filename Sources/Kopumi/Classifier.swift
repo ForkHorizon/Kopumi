@@ -211,7 +211,7 @@ nonisolated(unsafe) private let secretPatterns: [(Regex<AnyRegexOutput>, String)
   ("(eyJ)[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}", "JWT"),
   ("-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key"),
   ("[a-z][a-z0-9+.\\-]*://[^/\\s:@]+:[^/\\s@]+@", "password"),  // user:password@ in a URL
-  ("kopumi://pair\\?", "pairing link"),  // carries the sync key
+  ("kopumi://(?:pair|join)\\?", "pairing link"),  // carries the sync key, or an invite to it
 ].map { (re($0.0), $0.1) }
 
 /// A random-looking value counts only in context: after a key-like name, a Bearer / Authorization
@@ -321,7 +321,7 @@ func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
 // and a whole pairing link (detection needs less).
 nonisolated(unsafe) private let maskOnly = [
   re("-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\\s\\S]*)"),
-  re("kopumi://pair\\?\\S*"),
+  re("kopumi://(?:pair|join)\\?\\S*"),
 ]
 nonisolated(unsafe) private let cardNumber = re("\\b(?:\\d[ \\-]?){12,18}\\d\\b")
 

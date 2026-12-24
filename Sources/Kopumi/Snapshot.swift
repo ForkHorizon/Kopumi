@@ -234,6 +234,7 @@ private func snapshotSync(_ store: Store, to dir: String) throws {
   s = SyncStatus.reduce(s, .failure(.unpaired, code: 410), now: t)
   sync.force(s)
   try render(section, "\(dir)/settings-sync-unpaired-light.png", .aqua)
+  try snapshotDevices(sync, section, to: dir)  // T39 (DeviceChecks.swift)
   s = SyncStatus.reduce(s, .start, now: t)
   s = SyncStatus.reduce(s, .failure(.network, code: nil), now: t)
   s = SyncStatus.reduce(s, .skipped(3), now: t)

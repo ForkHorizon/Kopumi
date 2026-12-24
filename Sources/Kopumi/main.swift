@@ -505,9 +505,7 @@ pathMonitor.start(queue: .global(qos: .utility))
 // Nothing while blocked (unpaired, account full, relay full); kick() waits out the backoff.
 Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
   MainActor.assumeIsolated {
-    if sync.account != nil, !sync.blocked, (try? store.pendingSync(limit: 1).isEmpty) == false {
-      sync.kick()
-    }
+    if sync.hasUnsent { sync.kick() }
   }
 }
 enricher.kick()  // backfill anything not enriched yet

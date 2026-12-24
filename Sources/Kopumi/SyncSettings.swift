@@ -1,4 +1,4 @@
-// Settings → Sync: turn on, pair another device by QR / link, unpair.
+// Settings → Sync: turn on or join, status, options, unpair. Devices: SyncDeviceSettings.swift.
 import AppKit
 import SwiftUI
 
@@ -8,7 +8,6 @@ final class SyncForm: ObservableObject {
   @Published var link = ""
   @Published var error: String?
   @Published var confirmRotate = false
-  @Published var showCode = false  // the QR holds the sync key: shown only on request
   @Published var skew: String?
 }
 
@@ -43,12 +42,16 @@ struct SyncSection: View {
 
   var body: some View {
     Section("Sync") {
-      if let a = sync.account { paired(a) } else { off }
+      if let a = sync.account {
+        paired(a)
+      } else {
+        JoinRows(devices: sync.devices) { start }
+      }
       if let e = form.error { note(e) }
     }
   }
 
-  private var off: some View {
+  private var start: some View {
     Group {
       TextField("Relay", text: $relay, prompt: Text("https://relay.example.com"))
       HStack {
@@ -57,30 +60,35 @@ struct SyncSection: View {
           guard
             let url = URL(
               string: address.hasSuffix("/") ? String(address.dropLast()) : address),
-            url.scheme == "https" || url.host == "localhost"
+            SyncAccount.allowed(url)
           else {
             form.error = "Enter your relay's https:// address."
             return
           }
           form.error = nil
-          sync.use(.create(relay: url))
+          sync.create(relay: url)
         }
         Spacer()
       }
-      TextField("Or join with a link", text: $form.link, prompt: Text("kopumi://pair?…"))
+      TextField("Or join with a link", text: $form.link, prompt: Text("kopumi://join?…"))
       HStack {
         Button("Join") {
-          guard let a = SyncAccount(link: form.link) else {
+          form.error = nil
+          if let invite = Invite(link: form.link) {
+            form.link = ""
+            sync.devices.join(invite)
+          } else if let a = SyncAccount(link: form.link), a.later.isEmpty {
+            guard confirmOldLink() else { return }
+            form.link = ""
+            try? sync.store.markAllDirty()
+            sync.use(a)
+          } else {
             form.error =
               form.link.hasPrefix("http")
               ? "That's a relay address: put it in Relay above and click Turn On Sync."
-              : "That isn't a Kopumi pairing link. Copy one from a device that already syncs."
-            return
+              : "That isn't a Kopumi link. On a device that already syncs, click Add Device and "
+                + "copy the link."
           }
-          form.error = nil
-          form.link = ""
-          try? sync.store.markAllDirty()
-          sync.use(a)
         }
         .disabled(form.link.isEmpty)
         Spacer()
@@ -105,26 +113,7 @@ struct SyncSection: View {
           Paster.remember(pb, id: nil)  // Kopumi's own write: never captured
         }
       }
-      HStack(alignment: .top, spacing: 16) {
-        if form.showCode, let qr = qrImage(a.link, size: 140) {
-          Image(decorative: qr, scale: 2).interpolation(.none)
-            .frame(width: 140, height: 140)
-        }
-        VStack(alignment: .leading, spacing: 8) {
-          Text("Pair a phone").fontWeight(.medium)
-          Text(
-            "In Kopumi on Android: Settings → Scan Pairing Code. It contains your sync key: "
-              + "show it only to your own devices."
-          )
-          .font(.caption).foregroundStyle(.secondary)
-          HStack {
-            Button(form.showCode ? "Hide Pairing Code" : "Show Pairing Code") {
-              form.showCode.toggle()
-            }
-            Button("Copy Link") { copySecret(a.link) }
-          }
-        }
-      }
+      if !sync.blocked { DeviceRows(sync: sync, devices: sync.devices) }
       Picker("When a clip arrives from another device", selection: $remoteReplaces) {
         Text("Replace clipboard").tag(true)
         Text("Only show in Kopumi").tag(false)
@@ -140,7 +129,7 @@ struct SyncSection: View {
       RelayLimitRows(sync: sync)
       HStack {
         Button("Sync Now") { sync.kick(.user) }  // also clears "unpaired" / "account full"
-        Button("Turn Off on This Mac") { sync.use(nil) }
+        Button("Turn Off on This Mac") { Task { await sync.devices.leave() } }
         Spacer()
         Button("Unpair All Devices…") { form.confirmRotate = true }
       }
@@ -168,7 +157,7 @@ struct SyncSection: View {
     if let last = sync.status.lastSuccess {
       LabeledContent("Last successful sync", value: last.formatted(.relative(presentation: .named)))
     }
-    if let n = try? sync.store.pendingCount(), n > 0 {
+    if Prefs.syncDirection != .receive, let n = try? sync.store.pendingCount(), n > 0 {
       LabeledContent("Waiting to sync", value: "\(n) clip\(n == 1 ? "" : "s")")
     }
     if let hint = sync.hint {

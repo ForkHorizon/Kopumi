@@ -218,6 +218,10 @@ func checkSecretFlagAndFTS() throws {
 func checkPairingLinkSecret() throws {
   let link = SyncAccount.create(relay: URL(string: "https://relay.example.com")!).link
   precondition(isSensitive(link), "pairing link is a secret")
+  let invite = Invite(
+    relay: URL(string: "https://relay.example.com")!, account: UUID().uuidString.lowercased(),
+    secret: randomBytes(16), inviterPub: randomBytes(32))
+  precondition(isSensitive(invite.link), "an invite is a secret")  // T39
   let pb = NSPasteboard(name: .init("kopumi-check-link"))
   defer { pb.releaseGlobally() }
   copySecret(link, to: pb)
