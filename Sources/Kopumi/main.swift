@@ -434,6 +434,15 @@ var pendingImageApply: PendingImageApply?
 }
 sync.onApplied = { records, live in
   enricher.kick()
+  // T38: a clip sent here on purpose goes first, by its own rule (RemoteApply.swift).
+  // A copy made just now counts, and so does a clip picked here that is about to be pasted.
+  if records.contains(where: { $0.explicitAt != nil }) { watcher.tick() }
+  let lastCopy = max(watcher.lastChangeMs, Paster.lastUseMs)
+  switch takeExplicit(records, store: store, localCopyAt: lastCopy) {
+  case .apply(let sent)?: return place(sent, since: sent.explicitAt)
+  case .show?: Toast.show(text: "From phone: ⌘V-ready in history")
+  case nil: break
+  }
   // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
   // Never over something copied here later (what Kopumi didn't store too: passwords, ignored apps), never
   // from a wake or periodic catch-up (T11: only `live`), and not at all with "Only show in Kopumi".
@@ -441,51 +450,28 @@ sync.onApplied = { records, live in
   // copied again, which must win, QA #12.)
   guard Prefs.remoteReplaces,
     let pick = remotePick(
-      records, me: store.deviceId, after: lastLocalUse(), now: nowMs(), live: live)
+      store.passive(records), me: store.deviceId, after: lastLocalUse(), now: nowMs(), live: live)
   else { return }
+  place(pick)
+}
+/// On the pasteboard now, or when its picture lands (`since`: what its 2 minutes count from).
+@MainActor func place(_ pick: SyncRecord, since: Int64? = nil) {
   pendingImageApply = nil  // a newer pick replaces one still downloading
-  if !applyToPasteboard(pick) {  // picture not downloaded yet: when it lands
-    pendingImageApply = PendingImageApply(
-      id: pick.id, decidedAt: nowMs(), lastUsedAt: pick.lastUsedAt)
-  }
+  if applyToPasteboard(pick, store: store) { return blinkStatusIcon() }
+  pendingImageApply = PendingImageApply(
+    id: pick.id, decidedAt: nowMs(), lastUsedAt: since ?? pick.lastUsedAt)
 }
 sync.fetcher.onBlob = { id in
   enricher.kick()  // its picture can be read (OCR) now
   panelController.model.blobLanded(id)
+  if pendingImageApply?.id == id { watcher.tick() }  // T38: a copy made just now counts
   // A later remote pick already cleared it; a copy or paste here since shows in these two.
   guard let p = pendingImageApply,
     p.ready(landed: id, lastLocal: max(watcher.lastChangeMs, Paster.lastUseMs), now: nowMs())
   else { return }
   pendingImageApply = nil
   guard Prefs.remoteReplaces, let r = try? store.record(id: id), !r.deleted else { return }
-  applyToPasteboard(r)
-}
-/// Puts a remote record on the pasteboard (T11). False when it's a picture that isn't here yet.
-@MainActor @discardableResult func applyToPasteboard(_ pick: SyncRecord) -> Bool {
-  let item = NSPasteboardItem()
-  var imageHash: String?
-  if let text = pick.text {
-    item.setString(text, forType: .string)
-  } else {
-    let pics = ((try? store.blobs(id: pick.id)) ?? []).filter {
-      UTType($0.uti)?.conforms(to: .image) == true
-    }
-    guard !pics.isEmpty else { return false }
-    for b in pics { item.setData(b.data, forType: .init(b.uti)) }
-    addImageTypes(item, pics)
-    imageHash = pictureData(pics).map { Watcher.hash("image", $0) }
-  }
-  // A good pasteboard citizen: who wrote it, and which record (T11). Never com.apple.is-remote-clipboard.
-  item.setString(Paster.bundleId, forType: Paster.sourceType)
-  item.setString(pick.id, forType: Paster.remoteType)
-  UserDefaults.standard.set(Int(pick.lastUsedAt), forKey: "remoteCopied")
-  let pb = NSPasteboard.general
-  pb.clearContents()
-  pb.writeObjects([item])
-  // Already in history: the Watcher must not capture it again.
-  Paster.remember(pb, id: pick.id, imageHash: imageHash)
-  blinkStatusIcon()
-  return true
+  if applyToPasteboard(r, store: store) { blinkStatusIcon() }
 }
 watcher.onChange = {
   enricher.kick()

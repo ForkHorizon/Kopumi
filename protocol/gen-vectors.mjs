@@ -339,6 +339,36 @@ const scenarios = [
     { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { v: 3, kind: "video", foo: "bar", future: { x: [1, "y", null] }, lastUsedAt: 20 } } },
   ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { text: "from a newer app", kind: "video" } }, pending: [I(1)] } } },
 
+  { name: "an explicit send keeps its stamp and target through edits elsewhere (T38)", devices: ["dev-a"], steps: [
+    { op: "applyRemote", record: rec({ id: I(1), v: 2, text: "sent", ts: 10, dev: "dev-b", explicitAt: 10, sendTo: "dev-a" }), now: 11, expectChanged: true },
+    { op: "touch", id: I(1), now: 20 }, { op: "setPinned", id: I(1), pinned: true, now: 30 },
+    { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { v: 2, explicitAt: 10, sendTo: "dev-a", pinned: true } } },
+    { op: "ackSynced", ids: [I(1)] },
+    // Sent again: only the stamp is new, which is a change.
+    { op: "applyRemote", record: rec({ id: I(1), v: 2, text: "sent", ts: 40, used: 10, dev: "dev-b", explicitAt: 40 }), now: 41, expectChanged: true },
+    { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { explicitAt: 40, pinned: true, lastUsedAt: 20 } } },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { text: "sent", pinned: true } }, pending: [I(1)] } } },
+
+  { name: "a send of a clip the other device already has reaches it: the smaller id takes the stamp (T38)", devices: ["dev-b", "dev-a"], steps: [
+    { op: "upsertLocal", on: "dev-a", id: I(1), text: "x", now: 10 },
+    { op: "applyRemote", on: "dev-b", record: rec({ id: I(2), v: 2, text: "x", ts: 20, dev: "dev-b", explicitAt: 20 }), now: 20, expectChanged: true },
+    { op: "markAllDirty", on: "dev-b" },
+    // The sender pulls first: its clip gives way to the other device's older one, which takes the send over.
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 30, expectApplied: [I(1)] },
+    { op: "pendingSync", on: "dev-b", expectIds: [I(1), I(2)], expectJson: { [I(1)]: { explicitAt: 20, deleted: false }, [I(2)]: { deleted: true } } },
+    { op: "deliver", from: "dev-b", to: "dev-a", now: 31, expectApplied: [I(1), I(2)] },
+    { op: "pendingSync", on: "dev-a", expectIds: [] },
+  ], expect: { "dev-a": { live: [I(1)], pending: [] }, "dev-b": { live: [I(1)], pending: [] } } },
+  { name: "a sent clip that arrives under a larger id stamps ours, and that goes out (T38)", devices: ["dev-a"], steps: [
+    up(1, "x", 10), { op: "ackSynced", ids: [I(1)] },
+    { op: "applyRemote", record: rec({ id: I(2), v: 2, text: "x", ts: 20, dev: "dev-b", explicitAt: 20, sendTo: "dev-a" }), now: 21, expectChanged: true },
+    { op: "pendingSync", expectIds: [I(1), I(2)], expectJson: { [I(1)]: { explicitAt: 20, sendTo: "dev-a", deleted: false }, [I(2)]: { deleted: true } } },
+    { op: "ackSynced", ids: [I(1), I(2)] },
+    // An older send never takes over a later one.
+    { op: "applyRemote", record: rec({ id: I(3), v: 2, text: "x", ts: 30, dev: "dev-b", explicitAt: 19 }), now: 31, expectChanged: true },
+    { op: "pendingSync", expectIds: [I(3)] },
+  ], expect: { "dev-a": { live: [I(1)], pending: [I(3)] } } },
+
   { name: "a +3 h clock: our clock moves at most 10 min ahead, an edit of its clip still wins (T10)", devices: ["dev-a"], steps: [
     up(1, "skewed", 10), { op: "ackSynced", ids: [I(1)] },
     { op: "applyRemote", record: rec({ id: I(1), text: "skewed", ts: 10 + H3, created: 10, dev: "dev-a", lastUsedBy: "dev-b", v: 2 }), now: 11, expectChanged: true },
@@ -398,7 +428,10 @@ save("sync-scenarios.json", scenarios);
 // Platforms decode both, merge, encode the result and compare it whole (a missing field = null), plus
 // `needsPush`; with `commutes`, merge(remote, local) must give the same record. Hand-written cases first,
 // then seeded random pairs over small value sets (so ties are common), expectations from the model.
-const wire = (r) => { const { extra, v, ...rest } = r; return { ...extra, ...rest, v: Math.max(v, model.VERSION) }; };
+const wire = (r) => {
+  const { extra, v, explicitAt, sendTo, ...rest } = r; // T38's two are left out when null, like on the wire
+  return { ...extra, ...rest, ...(explicitAt != null && { explicitAt }), ...(sendTo != null && { sendTo }), v: Math.max(v, model.VERSION) };
+};
 const mergeCase = (name, local, remote, want) => {
   const { record, needsPush } = model.merge(model.normalize(local), model.normalize(remote));
   const back = model.merge(model.normalize(remote), model.normalize(local)).record;
@@ -429,6 +462,12 @@ const merges = [
     { v: 2, pinned: false, pinnedAt: 30, title: "T", titleSrc: "auto", titleAt: 0, lastUsedBy: "dev-a", updatedAt: 40, needsPush: true, commutes: true }),
   mergeCase("unknown fields and v3 kept from the newer side", v2({ updatedAt: 10 }), v2({ v: 3, updatedAt: 11, foo: { bar: [1, null] } }),
     { v: 3, foo: { bar: [1, null] }, needsPush: false, commutes: true }),
+  mergeCase("an explicit send survives a newer edit without it (T38)", v2({ updatedAt: 20, explicitAt: 20, sendTo: "dev-m" }), v2({ updatedAt: 30, lastUsedAt: 130, foo: 1 }),
+    { explicitAt: 20, sendTo: "dev-m", foo: 1, lastUsedAt: 130, needsPush: true, commutes: true }),
+  mergeCase("two explicit sends: the later one with its own target (T38)", v2({ updatedAt: 20, explicitAt: 20, sendTo: "dev-m" }), v2({ updatedAt: 19, explicitAt: 21 }),
+    { explicitAt: 21, sendTo: undefined, needsPush: false, commutes: true }),
+  mergeCase("explicit send tie: the greater target (T38)", v2({ explicitAt: 20, sendTo: "dev-m" }), v2({ explicitAt: 20, sendTo: "dev-n" }),
+    { explicitAt: 20, sendTo: "dev-n", needsPush: false, commutes: true }),
   mergeCase("same everything: nothing to push", v2({}), v2({}), { needsPush: false, commutes: true }),
 ];
 const rnd = ((a) => () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; })(7);
@@ -477,6 +516,7 @@ const picks = [
   pickCase("a saved image only appeared (H9)", [pr(1, P - 1000, { kind: "image", sourceApp: "Saved image" })], null),
   pickCase("a copied image", [pr(1, P - 1000, { kind: "image", sourceApp: "com.example.gallery" })], I(1)),
   pickCase("the newest qualifying one wins", [pr(1, P - 30000), pr(2, P - 2000), pr(3, P - 1000, { lastUsedBy: "dev-mac" }), pr(4, P - 500, { deleted: true })], I(2)),
+  pickCase("an explicit stamp is ignored here: only the Mac's explicit rule reads it (T38)", [pr(1, P - 1000, { explicitAt: P - 1000 })], null, { live: false }),
   pickCase("nothing qualifies", [pr(1, P - 300000), pr(2, P - 1000, { lastUsedBy: "dev-mac" })], null),
 ];
 const th = (t) => "text:" + sha(t);

@@ -1478,6 +1478,327 @@
     }
   },
   {
+    "name": "an explicit send keeps its stamp and target through edits elsewhere (T38)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 10,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "sent",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:7afbb3347fb7252e533d58d99d72d9106fc6fdb3f30df23fa70b764c15ac42c5",
+          "explicitAt": 10,
+          "sendTo": "dev-a"
+        },
+        "now": 11,
+        "expectChanged": true
+      },
+      {
+        "op": "touch",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 20
+      },
+      {
+        "op": "setPinned",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": true,
+        "now": 30
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "v": 2,
+            "explicitAt": 10,
+            "sendTo": "dev-a",
+            "pinned": true
+          }
+        }
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 40,
+          "lastUsedAt": 10,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "sent",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:7afbb3347fb7252e533d58d99d72d9106fc6fdb3f30df23fa70b764c15ac42c5",
+          "explicitAt": 40
+        },
+        "now": 41,
+        "expectChanged": true
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "explicitAt": 40,
+            "pinned": true,
+            "lastUsedAt": 20
+          }
+        }
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "text": "sent",
+            "pinned": true
+          }
+        },
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    }
+  },
+  {
+    "name": "a send of a clip the other device already has reaches it: the smaller id takes the stamp (T38)",
+    "devices": [
+      "dev-b",
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "x",
+        "now": 10
+      },
+      {
+        "op": "applyRemote",
+        "on": "dev-b",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000002",
+          "createdAt": 20,
+          "updatedAt": 20,
+          "lastUsedAt": 20,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "x",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "explicitAt": 20
+        },
+        "now": 20,
+        "expectChanged": true
+      },
+      {
+        "op": "markAllDirty",
+        "on": "dev-b"
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 30,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "pendingSync",
+        "on": "dev-b",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "explicitAt": 20,
+            "deleted": false
+          },
+          "01936c2e-0000-7000-8000-000000000002": {
+            "deleted": true
+          }
+        }
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 31,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "pendingSync",
+        "on": "dev-a",
+        "expectIds": []
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "pending": []
+      },
+      "dev-b": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "a sent clip that arrives under a larger id stamps ours, and that goes out (T38)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "x",
+        "now": 10
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000002",
+          "createdAt": 20,
+          "updatedAt": 20,
+          "lastUsedAt": 20,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "x",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "explicitAt": 20,
+          "sendTo": "dev-a"
+        },
+        "now": 21,
+        "expectChanged": true
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "explicitAt": 20,
+            "sendTo": "dev-a",
+            "deleted": false
+          },
+          "01936c2e-0000-7000-8000-000000000002": {
+            "deleted": true
+          }
+        }
+      },
+      {
+        "op": "ackSynced",
+        "ids": [
+          "01936c2e-0000-7000-8000-000000000001",
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000003",
+          "createdAt": 30,
+          "updatedAt": 30,
+          "lastUsedAt": 30,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "x",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "explicitAt": 19
+        },
+        "now": 31,
+        "expectChanged": true
+      },
+      {
+        "op": "pendingSync",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000003"
+        ]
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "pending": [
+          "01936c2e-0000-7000-8000-000000000003"
+        ]
+      }
+    }
+  },
+  {
     "name": "a +3 h clock: our clock moves at most 10 min ahead, an edit of its clip still wins (T10)",
     "devices": [
       "dev-a"
