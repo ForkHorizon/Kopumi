@@ -202,10 +202,10 @@ private func snapshotSubstring(_ store: Store, _ model: PanelModel, _ dir: Strin
 /// Settings and onboarding. Full height for the image; in the app the form scrolls.
 @MainActor
 private func snapshotSettings(_ dir: String) throws {
+  try snapshotReadiness(dir)  // T35 (ReadinessChecks.swift); leaves healthy rows for Settings
   let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
   try render(settings, "\(dir)/settings-light.png", .aqua)
   try render(settings, "\(dir)/settings-dark.png", .darkAqua)
-  try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
 }
 
 /// T17: keyword hits on top, meaning-only hits below the "Related ✦" divider (forced merge).
@@ -247,14 +247,6 @@ private func snapshotSync(_ store: Store, to dir: String) throws {
 /// Secure Input held by an app (forced): the Settings row and the text HUD.
 @MainActor
 private func snapshotHook(to dir: String) throws {
-  let hook = HookMonitor()
-  HookMonitor.shared = hook
-  defer { HookMonitor.shared = nil }
-  let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
-  hook.force(.pausedBySecureInput(holder: NSRunningApplication.current))
-  try render(settings, "\(dir)/settings-hook-paused-light.png", .aqua)
-  hook.force(.off(timedOut: true))
-  try render(settings, "\(dir)/settings-hook-off-dark.png", .darkAqua)
   let hud = ToastView(text: SecureInput.explain(name: "Terminal")).frame(width: 320)
   try render(hud, "\(dir)/hud-secure-input-light.png", .aqua)
   try render(hud, "\(dir)/hud-secure-input-dark.png", .darkAqua)
@@ -299,8 +291,6 @@ private func snapshotAccess(_ model: PanelModel, to dir: String) throws {
   model.reset()
   try render(panel(model), "\(dir)/panel-access-light.png", .aqua)
   try render(panel(model), "\(dir)/panel-access-dark.png", .darkAqua)
-  let settings = SettingsView().frame(width: 520).fixedSize(horizontal: false, vertical: true)
-  try render(settings, "\(dir)/settings-access-light.png", .aqua)
   try render(AccessHelpView(access: access), "\(dir)/access-help-light.png", .aqua)
   access.force(.ok)
   try render(panel(model), "\(dir)/panel-access-ok-light.png", .aqua)  // must equal panel-light

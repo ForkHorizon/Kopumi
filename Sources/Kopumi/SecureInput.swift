@@ -166,7 +166,4 @@ final class HookMonitor: ObservableObject {
     Self.log.notice("keyboard hook: \(new.label, privacy: .public)")
     onChange(old, new)
   }
-
-  /// Snapshot only: shows a state without asking macOS.
-  func force(_ s: KeyboardHookState) { state = s }
 }

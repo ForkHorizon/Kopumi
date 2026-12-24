@@ -238,7 +238,7 @@ extension PanelModel {
   /// `suggested`: computed during the hold (T16); nil reads them now.
   func arrange(_ keyword: [Clip], _ q: SearchQuery, suggested: [Suggestion]?) -> [Clip] {
     var s: [Suggestion] = []
-    if q == SearchQuery(""), !secureField, Prefs.suggestions, let t = targetBundle,
+    if demo == nil, q == SearchQuery(""), !secureField, Prefs.suggestions, let t = targetBundle,
       t != Bundle.main.bundleIdentifier
     {
       s = suggested ?? (try? store.suggestions(target: t, latestId: Self.latestId(keyword))) ?? []

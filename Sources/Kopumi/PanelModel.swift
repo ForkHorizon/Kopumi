@@ -61,6 +61,7 @@ final class PanelModel: ObservableObject {
   @Published var justCopied = JustCopied()  // T34: a held ⌘C (ReplaceSelection.swift)
   @Published var note: ActionNote?  // T34: a QR code, a check's outcome (CopyActions.swift)
   var readEdit: @Sendable (EditTarget) -> EditTarget? = EditTarget.now  // checks swap it
+  var demo: [Clip]?  // T35: the practice's clips, shown instead of history (Practice.swift)
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
   var isOpen: () -> Bool = { false }
@@ -107,7 +108,7 @@ final class PanelModel: ObservableObject {
   }
 
   var selected: Clip? { clips.indices.contains(selection) ? clips[selection] : nil }
-  var actions: [ClipAction] { selected.map(ClipAction.available) ?? [] }
+  var actions: [ClipAction] { demo == nil ? selected.map(ClipAction.available) ?? [] : [] }
 
   /// Reopens with an empty search. With a fresh `prewarmed` (T16) it only applies what the hold
   /// computed off the main thread: no database read here.
@@ -144,7 +145,7 @@ final class PanelModel: ObservableObject {
 
   /// ⌘⌫: deletes the selected clip here and, after the undo window, on other devices (T18).
   func deleteSelected() {
-    guard let c = selected else { return }
+    guard demo == nil, let c = selected else { return }
     undoCenter.delete(id: c.id, store: store)
     refresh()
   }
@@ -152,7 +153,8 @@ final class PanelModel: ObservableObject {
   /// ⌘U: "Mark as secret" / "Not a secret" for the selected clip. Marking re-keys it (the old id
   /// is deleted on other devices), so the selection follows the new id.
   func toggleSecret() {
-    guard let c = selected, let id = try? store.setSecret(id: c.id, !c.sensitive) else { return }
+    guard demo == nil, let c = selected, let id = try? store.setSecret(id: c.id, !c.sensitive)
+    else { return }
     Sync.shared?.kick()
     refresh()
     selection = clips.firstIndex { $0.id == id } ?? 0
@@ -160,7 +162,7 @@ final class PanelModel: ObservableObject {
 
   /// ⌘P: pins (keeps at the top, never pruned) or unpins the selected clip; syncs.
   func togglePin() {
-    guard let c = selected else { return }
+    guard demo == nil, let c = selected else { return }
     try? store.setPinned(id: c.id, !c.pinned)
     Sync.shared?.kick()
     refresh()
@@ -199,7 +201,7 @@ final class PanelModel: ObservableObject {
   private func searchMeaning(_ q: SearchQuery) {
     semanticTask?.cancel()
     semanticTask = nil
-    guard q.text.count >= 3, let index else { return }
+    guard demo == nil, q.text.count >= 3, let index else { return }
     let delay = Self.semanticDelay(query)
     let embedder = embedder
     semanticTask = Task {
@@ -301,6 +303,7 @@ final class PanelModel: ObservableObject {
   func paste(_ index: Int? = nil, forcePlain: Bool = false, quick: Bool = false) {
     let i = index ?? selection
     guard clips.indices.contains(i) else { return }
+    if demo != nil { return pasteDemo(clips[i]) }
     let clip = (quick ? nil : commented(i, forcePlain: forcePlain)) ?? clips[i]  // T20: ⌥↩ badged
     cancelDownload()
     let blobs = (try? store.blobs(id: clip.id)) ?? []

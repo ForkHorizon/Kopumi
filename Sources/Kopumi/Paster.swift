@@ -20,7 +20,7 @@ enum Paster {
   static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
   /// A remote clip Kopumi applied; its value is the record id.
   static let remoteType = NSPasteboard.PasteboardType("com.kopumi.remote")
-  static let bundleId = "com.daliys.kopumi"
+  nonisolated static let bundleId = "com.daliys.kopumi"
 
   /// Call right after every Kopumi write to `pb`: the changeCount fast path plus the echo ring, keyed by
   /// the content hash a capture of it would get (text first, then PNG, then TIFF, like `Watcher.read`).

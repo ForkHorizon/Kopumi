@@ -49,6 +49,15 @@ func checkAdbGrant() {
   print("adb grant passed")
 }
 
+/// `--check-adb <ip:port> [<pairing ip:port> <code>]`
+@MainActor
+func runAdbDeviceCheck() -> Never {
+  let args = CommandLine.arguments.drop { $0 != "--check-adb" }.dropFirst()
+  Task { exit(await checkAdbDevice(Array(args)) ? 0 : 1) }
+  RunLoop.main.run()
+  exit(1)  // the run loop never returns
+}
+
 /// Dev only: the same runner as the Grant button, on a device that needs no pairing (or give one).
 @MainActor
 func checkAdbDevice(_ args: [String]) async -> Bool {

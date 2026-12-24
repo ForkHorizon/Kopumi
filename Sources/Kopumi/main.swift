@@ -41,6 +41,7 @@ if CommandLine.arguments.contains("--check") {
       try checkThumbMeta()
       try await checkPrewarm()
       try await checkVectorIndex()
+      try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)
     } catch {
       print("check failed:", error)
@@ -101,11 +102,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-sync-pair"),
   }
   dispatchMain()
 }
-// T37, AndroidChecks.swift: --check-adb <ip:port> [<pair ip:port> <code>]
-if let i = CommandLine.arguments.firstIndex(of: "--check-adb") {
-  Task { exit(await checkAdbDevice(Array(CommandLine.arguments[(i + 1)...])) ? 0 : 1) }
-  RunLoop.main.run()
-}
+if CommandLine.arguments.contains("--check-adb") { runAdbDeviceCheck() }  // T37
 if CommandLine.arguments.contains("--bench") {  // T16 latency budgets on a temp store; no UI
   Task {
     do {
@@ -285,7 +282,10 @@ final class MenuController: NSObject, NSMenuDelegate {
   @objc func bringHolderForward(_ sender: NSMenuItem) {
     (sender.representedObject as? NSRunningApplication)?.activate()
   }
-  @objc func restartHook() { KeyTap.restart() }  // the next tick shows the result
+  @objc func restartHook() {
+    guard AXIsProcessTrusted() else { return showReadiness() }  // a restart can't help without it
+    KeyTap.restart()  // the next tick shows the result
+  }
 
   @discardableResult
   func add(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
@@ -338,24 +338,21 @@ func msSinceProcessStart() -> Int {
   return Int(Date().timeIntervalSince1970 * 1000) - (t.tv_sec * 1000 + Int(t.tv_usec) / 1000)
 }
 let statusItemMs = msSinceProcessStart()
-/// Dimmed icon = capture paused (re-checked every 30 s so a 1-hour pause un-dims by itself);
-/// lock = Secure Input pauses hold-⌘V; slashed = macOS doesn't let Kopumi read copies.
+/// Dimmed icon = capture paused (re-checked every 30 s so a 1-hour pause un-dims by itself).
+/// One badge for the first failing row of the checklist (T35): Accessibility or the hook, Secure
+/// Input (T05), blocked clipboard reads (T04), sync that needs the user (T12).
 @MainActor func refreshStatusIcon() {
-  let health = AccessGuard.shared?.health
-  var tip: String?
-  if case .pausedBySecureInput(let holder) = health?.hook {
-    statusItem.button?.image = lockIcon
-    tip = SecureInput.explain(name: holder?.localizedName)
-  } else if health?.menuNote != nil {
-    statusItem.button?.image = Health.blockedIcon
-  } else if let hint = Sync.shared?.hint {
-    statusItem.button?.image = syncIcon  // T12: only when sync needs the user
-    tip = hint.text
-  } else {
-    statusItem.button?.image = NSImage(
-      systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
-  }
-  statusItem.button?.toolTip = tip ?? health?.menuNote
+  let fail = ReadinessModel.shared.refresh().first { $0.state == .fail }
+  statusItem.button?.image =
+    switch fail?.id {
+    case .hook: hookIcon
+    case .secureInput: lockIcon
+    case .clipboard: Health.blockedIcon
+    case .sync: syncIcon
+    case nil:
+      NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
+    }
+  statusItem.button?.toolTip = fail?.text
   statusItem.button?.appearsDisabled = Prefs.isPaused
 }
 /// A remote clip just replaced the pasteboard: the icon changes for 0.6 s (T11), then shows the state again.
@@ -370,6 +367,8 @@ let statusItemMs = msSinceProcessStart()
 let syncIcon = NSImage(
   systemSymbolName: SyncStatus.badgeSymbol,
   accessibilityDescription: "Kopumi: sync needs attention")
+let hookIcon = NSImage(
+  systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Kopumi: ⌘V panel is off")
 let lockIcon =
   NSImage(systemSymbolName: "lock.doc", accessibilityDescription: "Kopumi: hold-⌘V paused")
   ?? NSImage(systemSymbolName: "lock", accessibilityDescription: "Kopumi: hold-⌘V paused")
@@ -380,6 +379,7 @@ let lockIcon =
   Windows.show("access", title: "", chromeless: true, AccessHelpView(access: access))
 }
 menuController.onPauseChange = refreshStatusIcon
+ReadinessModel.shared.onChange = refreshStatusIcon
 let access = AccessGuard()
 AccessGuard.shared = access
 let hook = HookMonitor()
@@ -533,10 +533,15 @@ Task(priority: .background) {  // the search index is checked later, not at laun
 }
 KeyTap.onHold = {
   Task(priority: .utility) { await capturer.prune() }  // no prune timer: prune when it opens
-  panelController.show()
+  panelController.show(
+    demo: Practice.shared.demoForHold(focused: Windows.isKey(ReadinessModel.window)))
 }
 KeyTap.onPrewarm = { pid, at in panelController.prewarm(pid: pid, vDownNs: at) }
-KeyTap.onCancelPrewarm = { panelController.cancelPrewarm() }
+KeyTap.onCancelPrewarm = {
+  panelController.cancelPrewarm()
+  Practice.shared.cancelHold()
+}
+KeyTap.onGesture = Practice.observe  // T35
 KeyTap.onStep = { panelController.model.step($0) }
 KeyTap.onCommit = { panelController.model.commit(forcePlain: $0) }
 KeyTap.onDisarm = { panelController.model.disarm() }
@@ -560,21 +565,22 @@ PasteQueue.shared.onBadge = { n in  // T30: items left in the paste queue, next 
 }
 
 // History works without the tap; the Cmd+V panel, pasting and double Cmd+C need it.
-// Without Accessibility access, explain why and keep retrying until it's granted.
+// Without Accessibility access, show the checklist and keep retrying until it's granted (T35).
 KeyLayout.track()  // the tap must see this layout's V/C from its first event
 KeyTap.trackTapPrefs()
 ChordPaste.track()  // T31
 ChordPaste.beforeWrite = { watcher.tick() }
 let tapStarted = KeyTap.start()
 hook.start()
+refreshStatusIcon()  // the hook's row, now that it was tried
 print(
   "launch: status item at \(statusItemMs) ms, KeyTap.start() returned at \(msSinceProcessStart()) ms"
 )
+if !tapStarted || !defaults.bool(forKey: Prefs.onboardedKey) { showReadiness() }
 if !tapStarted {
-  Windows.show("onboarding", title: "", chromeless: true, OnboardingView())
   Task {
-    while !KeyTap.start() { try? await Task.sleep(for: .seconds(1.5)) }
-    Windows.close("onboarding")
+    while !KeyTap.start() { try? await Task.sleep(for: .milliseconds(500)) }
+    refreshStatusIcon()  // the row turns green, the window moves on to the practice
   }
 }
 

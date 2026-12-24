@@ -110,8 +110,8 @@ extension PanelModel {
   /// The selected clip's chips, while its preview shows (no AI result, prompt or download over it).
   /// Computed once per clip id: moving the selection back and forth costs nothing.
   var chips: [SubItem] {
-    guard let c = selected, focus == .clips, download == nil, consent == nil, running == nil,
-      result == nil, error == nil, risk == nil
+    guard demo == nil, let c = selected, focus == .clips, download == nil, consent == nil,
+      running == nil, result == nil, error == nil, risk == nil
     else { return [] }
     let clean = Prefs.cleanLinksOnPaste
     let key = "\(c.id) \(c.sensitive) \(clean)"

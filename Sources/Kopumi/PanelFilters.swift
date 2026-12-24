@@ -23,6 +23,7 @@ extension PanelModel {
   /// rows. Returns the query searched and its rows.
   func keywordHits(_ prefetched: [Clip]?) -> (SearchQuery, [Clip]) {
     let q = typedQuery
+    if let demo { return (q, demoHits(demo)) }  // T35
     let keyword =
       prefetched
       ?? Latency.measure("keystrokeToResults") { (try? store.search(q, limit: 50)) ?? [] }
@@ -44,8 +45,8 @@ extension PanelModel {
 
   /// The ghost row: filters for the token being typed (none after a space, or off the list).
   var ghost: [FilterSuggestion] {
-    guard focus == .clips, running == nil, result == nil, consent == nil, filter.auto == nil,
-      let last = query.last, !last.isWhitespace
+    guard demo == nil, focus == .clips, running == nil, result == nil, consent == nil,
+      filter.auto == nil, let last = query.last, !last.isWhitespace
     else { return [] }
     let token = query.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
     return filterSuggestions(token, filter.facets)
@@ -138,7 +139,7 @@ struct FilterHint: View {
   @ObservedObject var model: PanelModel
 
   var body: some View {
-    if model.filter.pills.isEmpty, model.filter.auto == nil {
+    if model.demo == nil, model.filter.pills.isEmpty, model.filter.auto == nil {
       Text("type:  app:  from:  today  pinned").font(.system(size: 11)).foregroundStyle(Theme.muted)
     }
   }

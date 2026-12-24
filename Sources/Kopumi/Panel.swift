@@ -156,8 +156,10 @@ final class PanelController {
     holdTarget = nil
   }
 
-  func show() {
+  /// `demo`: the practice's clips, for this opening only (T35).
+  func show(demo: [Clip]? = nil) {
     guard monitor == nil else { return }
+    model.demo = demo
     let span = Latency.signposter.beginInterval("show")
     let t0 = Latency.now()
     let vDownNs = holdTarget?.vDownNs ?? 0
@@ -242,10 +244,17 @@ final class PanelController {
     panel.orderOut(nil)
     KeyTap.setPanelVisible(false)
     KeyTap.reset()
+    if model.demo != nil {  // T35: the next hold must land in the practice window again
+      model.demo = nil
+      Windows.takeKeyBack(ReadinessModel.window)
+    }
   }
 
   /// Returns true when the key was ours (not typed into the search field).
-  private func handleKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String) -> Bool {
+  func handleKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String) -> Bool {
+    if model.demo != nil, !PanelModel.demoAllows(code: code, flags: flags, chars: chars) {
+      return true  // T35: nothing that works on stored clips
+    }
     switch code {
     // T30: ⇧↑/⇧↓ pick rows for a queue, ⌥↑/⌥↓ reorder a running one
     case 125 where flags.contains(.shift): model.pickMove(1)
