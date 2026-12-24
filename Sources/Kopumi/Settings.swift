@@ -280,6 +280,7 @@ struct SettingsView: View {
       }
       cloudSection
       if let sync = Sync.shared { SyncSection(sync: sync).id("sync") }
+      AndroidSection()  // T37 (AndroidSettings.swift)
     }
     .formStyle(.grouped)
     .frame(minWidth: 480, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)

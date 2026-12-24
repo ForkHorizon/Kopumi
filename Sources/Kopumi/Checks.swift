@@ -19,6 +19,7 @@ func runChecks() throws {
   checkPasteQueue()  // T30 (QueueChecks.swift)
   try checkMarkdown()  // T32 (MarkdownChecks.swift)
   try checkSourceContext()  // T33 (SourceChecks.swift)
+  checkAdbGrant()  // T37 (AndroidChecks.swift)
   checkCapture()
   try checkCaptureParity()
   checkPrefsAndAppend()

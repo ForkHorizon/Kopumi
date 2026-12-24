@@ -102,6 +102,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-sync-pair"),
   }
   dispatchMain()
 }
+if CommandLine.arguments.contains("--check-adb") { runAdbDeviceCheck() }  // T37
 if CommandLine.arguments.contains("--bench") {  // T16 latency budgets on a temp store; no UI
   Task {
     do {
