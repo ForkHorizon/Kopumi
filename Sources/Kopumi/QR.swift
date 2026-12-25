@@ -2,6 +2,7 @@
 // synced) so search finds a picture by its payload; and the QR code of a copied link.
 import AppKit
 import CoreImage.CIFilterBuiltins
+import KopumiCore
 import Vision
 
 enum QR {
@@ -46,11 +47,6 @@ enum QR {
 }
 
 extension Store {
-  /// `cols` 16: bit 0 = a code in the picture, bit 1 = text in it.
-  static let ocrBits =
-    "CASE WHEN clips.ocr IS NULL THEN 0 ELSE (instr(clips.ocr, char(30)) > 0) "
-    + "+ 2 * (instr(clips.ocr, char(30)) <> 1) END"
-
   func ocr(id: String) throws -> String? {
     var out: String?
     try run("SELECT ocr FROM clips WHERE id=? AND deleted=0 AND sensitive=0", [id]) {

@@ -1,5 +1,6 @@
 // `Kopumi --bench` (T16): the latency budgets on a seeded 5k-clip history. Exits 1 when one fails.
 import AppKit
+import KopumiCore
 
 /// Seeds a temp store with 5,000 clips (50 images, the top three 5K PNG/TIFF), then times the hot
 /// main-thread paths. Each number is the median of `runs`. Nothing is shown on screen, no key is
@@ -206,7 +207,7 @@ private func seedBench(_ store: Store) throws {
   ]
   var rng = SystemRandomNumberGenerator()
   let mid = need(
-    Watcher.imageClip(benchPicture(1920, 1080, seed: 1), uti: "public.png", sourceApp: nil))
+    imageClip(benchPicture(1920, 1080, seed: 1), uti: "public.png", sourceApp: nil))
   var now: Int64 = 1_000
   for i in 0..<4_950 {
     let n = Int.random(in: 3...40, using: &rng)
@@ -228,7 +229,7 @@ private func seedBench(_ store: Store) throws {
   ]
   for (data, uti) in sources {
     try store.upsert(
-      need(Watcher.imageClip(data, uti: uti, sourceApp: "com.apple.Preview")), now: now)
+      need(imageClip(data, uti: uti, sourceApp: "com.apple.Preview")), now: now)
     now += 1
   }
 }

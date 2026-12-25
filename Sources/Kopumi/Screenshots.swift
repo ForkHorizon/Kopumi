@@ -2,6 +2,7 @@
 // them to and recognizes them by the tag macOS puts on the file (any language's file name works).
 // Watching the folder itself also makes macOS ask once for access to it (the Desktop is protected).
 import AppKit
+import KopumiCore
 import UniformTypeIdentifiers
 
 @MainActor

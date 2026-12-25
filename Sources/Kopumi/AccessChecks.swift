@@ -1,5 +1,6 @@
 // T04 self-checks: pasteboard access states, the silent-failure watchdog, ghosts, the read gate.
 import AppKit
+import KopumiCore
 
 @MainActor
 func checkAccessStateMap() {
@@ -92,11 +93,13 @@ final class GateRig {
     access = AccessGuard(read: { GateRig.setting })
     w = Watcher(store: store, capturer: capturer, access: access)
     w.pasteboard = pb
-    w.read = { [unowned self] in
+    // Weak: the task `copied` starts keeps the Watcher polling for a moment after the rig is gone.
+    w.read = { [weak self] in
+      guard let self else { return .skipped(.paused) }
       reads += 1
       return Watcher.read($0, sourceApp: $1)
     }
-    access.onChange = { [unowned self] _, new in if new == .ok { w.captureCurrent() } }
+    access.onChange = { [weak self] _, new in if new == .ok { self?.w.captureCurrent() } }
   }
 }
 

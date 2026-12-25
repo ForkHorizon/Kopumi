@@ -3,6 +3,7 @@
 // contract. Works on the raw string: a kept query pair is never re-encoded, so signed or encoded
 // links come out byte for byte. Never makes a network request (short links are never followed).
 import Foundation
+import KopumiCore
 
 enum LinkCleaner {
   /// Removed on every site (plus every `utm_*`). Keys are compared percent-decoded and lowercased.

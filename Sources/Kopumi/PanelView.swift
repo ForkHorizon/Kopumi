@@ -1,4 +1,5 @@
 // SwiftUI views for the Cmd+V panel: search, clip list, preview, actions.
+import KopumiCore
 import SwiftUI
 
 /// Monochrome palette: flat surface, ink, muted ink, hairlines. Inverts in dark mode.

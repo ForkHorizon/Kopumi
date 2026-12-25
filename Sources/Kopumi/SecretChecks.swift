@@ -1,5 +1,6 @@
 // T08 self-checks: masked labels, secrets searchable by their title only, ⌘U both ways, shredding.
 import Foundation
+import KopumiCore
 import SQLite3
 
 @MainActor
@@ -28,9 +29,8 @@ private func checkSecretLabels() {
   expect(maskedLabel("Hunter2!pass", sourceApp: nil) == "•••• password", "password label")
   expect(maskedLabel("4111 1111 1111 1111", sourceApp: nil) == "•••• card · …1111", "card label")
   expect(maskedLabel("marked by hand only", sourceApp: nil) == "•••• secret · …only", "⌘U label")
-  let pinned = Clip(
-    id: "p", kind: .text, text: "sk_live_abcdefghijkl9f2A", title: nil, sourceApp: nil,
-    sensitive: true, lastUsedAt: 0, pinned: true)
+  var pinned = Clip(id: "p", kind: .text, text: "sk_live_abcdefghijkl9f2A", sensitive: true)
+  pinned.pinned = true
   expect(!pinned.label.contains("abcdefghijkl"), "a pinned secret stays masked")
 }
 

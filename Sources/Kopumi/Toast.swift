@@ -1,6 +1,7 @@
 // "Saved to Kopumi" preview: a small thumbnail in the corner when an image is saved, so a screenshot
 // taken to the clipboard (which macOS shows nothing for) still gives feedback. Clicks pass through.
 import AppKit
+import KopumiCore
 import SwiftUI
 
 @MainActor

@@ -1,5 +1,6 @@
 // T38 checks: clips sent to this Mac on purpose (RemoteApply.swift). Part of --check.
 import AppKit
+import KopumiCore
 
 private let phone = "phone"
 
@@ -7,10 +8,9 @@ private func sent(
   _ id: String, at: Int64?, text: String? = "t", kind: String = "text", to: String? = nil
 ) -> SyncRecord {
   var r = SyncRecord(
-    id: id, createdAt: 1, updatedAt: at ?? 1, lastUsedAt: at ?? 1, deviceId: phone, kind: kind,
-    text: text,
-    contentHash: text.map { Watcher.hash("text", Data($0.utf8)) } ?? "image:" + id,
-    pinned: false, deleted: false, lastUsedBy: phone)
+    id: id, deviceId: phone, at: at ?? 1, text: text,
+    contentHash: text.map { Watcher.hash("text", Data($0.utf8)) } ?? "image:" + id)
+  (r.createdAt, r.kind, r.lastUsedBy) = (1, kind, phone)
   (r.explicitAt, r.sendTo) = (at, to)
   return r
 }
@@ -97,4 +97,52 @@ func checkExplicitSend() throws {
   let order = try store.pendingSync(limit: 10).map(\.id).filter { $0 == "a0" || $0 == "c0" }
   precondition(order == ["a0", "c0"], "the clip goes out before the tombstone")
   expect(try store.record(id: "c0")?.deleted == true, "the smaller id stays")
+}
+
+/// T40: the sending side (KopumiCore/Sending.swift), which only the iPhone uses.
+func checkSending() throws {
+  let phone = try Store(path: ":memory:", deviceId: "iphone")
+  let mac = try Store(path: ":memory:", deviceId: "mac")
+  let now = nowMs()
+  func expect(_ ok: Bool, _ what: String) { precondition(ok, what) }
+  func pending() throws -> [SyncRecord] { try phone.pendingSync(limit: 10) }
+
+  let id = try phone.upsert(capturedText("hello"), now: now)
+  try expect(phone.markSent(id: id, to: "mac", now: now) == now, "stamped")
+  try expect(phone.markSent(id: id, to: "mac", now: now) == now + 1, "sent again: later")
+  let out = try pending()
+  precondition(out.map(\.explicitAt) == [now + 1] && out[0].sendTo == "mac", "goes out marked")
+  let applied = try mac.applyRemote(out[0], now: now)!
+  let got = try mac.explicitSend(
+    [applied], lastApplied: 0, localCopyAt: 0, replaces: true, now: now)
+  precondition(got == .apply(applied), "the Mac puts it on its pasteboard")
+  try phone.markSynced(out)
+  try expect(phone.isPushed(id: id), "pushed")
+
+  let secret = try phone.upsert(
+    capturedText("sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"), now: now)
+  try expect(phone.markSent(id: secret, now: now) == nil, "a secret is never sent")
+  try expect(pending().isEmpty, "nor pending")
+  try phone.setSecret(id: secret, false, now: now)
+  try expect(phone.markSent(id: secret, now: now) != nil, "unless the user says so")
+  try phone.markSynced(try pending())
+
+  // Deleted on the Mac while our next send of it waits: the content stays, under a new id.
+  _ = try phone.markSent(id: id, now: now + 5)
+  try mac.delete(id: id, now: now + 9)
+  let gone = try mac.record(id: id)!
+  try phone.applyKeepingSend(gone, now: now + 10)
+  let kept = try pending().filter { !$0.deleted }
+  precondition(kept.count == 1 && kept[0].text == "hello" && kept[0].id != id, "send survives")
+  precondition(kept[0].explicitAt != nil, "still marked")
+  // One that was already pushed goes, as any other clip.
+  try phone.markSynced(try pending())
+  let other = try phone.upsert(capturedText("bye"), now: now)
+  _ = try phone.markSent(id: other, now: now)
+  let sent = try pending().first { $0.id == other }!
+  try mac.applyRemote(sent, now: now)
+  try phone.markSynced([sent])
+  try mac.delete(id: other, now: now + 20)
+  try phone.applyKeepingSend(try mac.record(id: other)!, now: now + 21)
+  try expect(phone.recent(limit: 9).allSatisfy { $0.text != "bye" }, "deleted")
 }

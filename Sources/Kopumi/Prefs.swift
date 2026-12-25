@@ -1,11 +1,12 @@
 // User settings (UserDefaults keys + typed accessors). The Settings window binds to the same keys.
 import AppKit
+import KopumiCore
 
 enum Prefs {
   static let maxItemsKey = "maxItems"
   static let holdDelayKey = "holdDelayMs"
-  static let secretMinutesKey = "secretMinutes"
-  static let otpMinutesKey = "otpMinutes"  // T23: one-time codes delete after 3, 5 or 10 min
+  static let secretMinutesKey = Store.secretMinutesKey
+  static let otpMinutesKey = Store.otpMinutesKey  // T23: one-time codes delete after 3, 5 or 10 min
   static let ignoredAppsKey = "ignoredApps"  // bundle ids, one per line
   static let passthroughAppsKey = "passthroughApps"  // bundle ids, one per line
   static let pausedUntilKey = "pausedUntil"  // seconds since 1970; 0 = capturing
@@ -34,9 +35,8 @@ enum Prefs {
   static let chordSmartLabelKey = "chordSmartLabel"  // T31: how that chord reads, e.g. "⌃⌥⌘V"
   static let copyHoldDelayKey = "copyHoldDelayMs"  // T34: hold ⌘C this long for actions
   static let copyLandKey = "copyLandMs"  // T34: then wait this long for a slow copy (no UI)
-  static let syncSourceTitlesKey = "syncSourceTitles"  // T33: window titles sync too; default off
+  static let syncSourceTitlesKey = SourceContext.syncTitlesKey  // T33: titles sync too; default off
 
-  static var syncSourceTitles: Bool { UserDefaults.standard.bool(forKey: syncSourceTitlesKey) }
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The tap's code for the queue chord (`QueueKey.classify`): 0 off, 1 ⇧⌘C, 2 ⌃⌥⌘C.
   static var queueChord: UInt8 {
@@ -77,8 +77,7 @@ enum Prefs {
     TapStats.holdDelay(manual: manualHoldDelayMs, auto: holdAuto, taps: ints(tapDurationsKey))
   }
   static var nativeMode: Bool { UserDefaults.standard.bool(forKey: nativeModeKey) }
-  static var secretTTL: Int64 { Int64(int(secretMinutesKey, 10)) * 60_000 }
-  static var otpTTL: Int64 { Int64(int(otpMinutesKey, 5)) * 60_000 }
+  static var otpTTL: Int64 { Store.otpTTL }
   /// "When a clip arrives from another device": Replace clipboard (true) or Only show in Kopumi.
   static var remoteReplaces: Bool {
     UserDefaults.standard.object(forKey: remoteReplacesKey) as? Bool ?? true

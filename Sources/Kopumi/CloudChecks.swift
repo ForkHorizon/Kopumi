@@ -1,5 +1,6 @@
 // T29: Cloud AI checks: runner, presets and migration, masking, availability and the panel flow.
 import Foundation
+import KopumiCore
 
 /// Cloud runner plumbing with stand-in commands (no AI is called).
 @MainActor
@@ -106,11 +107,9 @@ private func checkCloudPanel() async throws {
   // Fresh install: cloud is off until the user picks a CLI.
   UserDefaults.standard.removeObject(forKey: CloudAI.commandKey)
   precondition(CloudAI.command == "" && !CloudAI.isEnabled, "cloud off by default")
-  let text = Clip(
-    id: "c", kind: .text, text: "hi", title: nil, sourceApp: nil, sensitive: false, lastUsedAt: 0)
+  let text = Clip(id: "c", kind: .text, text: "hi", sensitive: false)
   let long = Clip(
-    id: "l", kind: .text, text: String(repeating: "long text ", count: 700), title: nil,
-    sourceApp: nil, sensitive: false, lastUsedAt: 0)
+    id: "l", kind: .text, text: String(repeating: "long text ", count: 700), sensitive: false)
   precondition(!ClipAction.available(for: text).contains { $0.id.hasPrefix("cloud.") }, "off")
   let fix = ClipAction.all.first { $0.id == "fix" }!
   let pretty = ClipAction.all.first { $0.id == "json.pretty" }!
@@ -139,8 +138,7 @@ private func checkCloudPanel() async throws {
   let summarize = ClipAction.available(for: text).first { $0.id == "cloud.summarize" }
   precondition(summarize?.badge(for: text) == "cat ↗", "cloud badge")
   precondition(fix.badge(for: long) == "cat ↗" && !fix.isDisabled(for: long), "escalates, asks")
-  let secret = Clip(
-    id: "s", kind: .text, text: "sk-x", title: nil, sourceApp: nil, sensitive: true, lastUsedAt: 0)
+  let secret = Clip(id: "s", kind: .text, text: "sk-x", sensitive: true)
   precondition(
     ClipAction.available(for: secret).map(\.id) == ["secret.once", "secret.forget"],
     "secrets never get an action that reads them")

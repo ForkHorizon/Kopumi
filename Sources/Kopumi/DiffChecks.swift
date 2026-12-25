@@ -1,6 +1,7 @@
 // T28 self-checks: word diff, kept ratio, CJK tokens, the 6k cap, drift flags, and the panel's
 // result views (stale results, ⇥ cycling, ⇧↩ pastes the original without a derived clip).
 import AppKit
+import KopumiCore
 
 func checkDiff() {
   let d = Diff.compute("The quick brown fox jumps.", "The quick red fox jumps.")!

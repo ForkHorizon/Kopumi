@@ -1,5 +1,6 @@
 // Whether macOS lets Kopumi read copies, re-checked over time; the shared health model.
 import AppKit
+import KopumiCore
 import os
 
 /// Shared status for the icon, menu row and Settings. Secure Input (T05) and sync (T12) join here.

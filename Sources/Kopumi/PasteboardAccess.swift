@@ -1,6 +1,7 @@
 // Pasteboard privacy (macOS 15.4+): whether Kopumi may read copies, a watchdog for reads that fail
 // without notice, and content-free "ghost" rows for copies it didn't read.
 import AppKit
+import KopumiCore
 
 enum AccessState: Equatable {
   case ok, asks, denied, deniedSuspected

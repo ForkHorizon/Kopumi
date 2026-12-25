@@ -1,6 +1,6 @@
 // Pasteboard watcher (capture). The paster is in Paster.swift.
 import AppKit
-import CryptoKit
+import KopumiCore
 import UniformTypeIdentifiers
 import os
 
@@ -9,9 +9,9 @@ import os
 /// one adaptive timer (250 ms for 3 s after a hint or an app switch, else 1 s), paused while asleep.
 @MainActor
 final class Watcher {
-  nonisolated static let maxBlobBytes = 20_000_000
+  nonisolated static let maxBlobBytes = ImagePipeline.maxStoredBytes
   /// Files bigger than this stay a path (the relay takes ~8 MB per file).
-  nonisolated static let maxFileSyncBytes = 8_000_000
+  nonisolated static let maxFileSyncBytes = SyncWire.maxFileBytes
 
   /// nspasteboard.org conventions used by password managers.
   static let skipTypes: Set<NSPasteboard.PasteboardType> = [
@@ -572,29 +572,17 @@ final class Watcher {
         stamp = "\n\(size)\n\(single?.mtime ?? 0)"
       }
       return NewClip(
-        kind: .files, text: paths, sourceApp: sourceApp, meta: meta,
-        contentHash: hash("files", Data((paths + stamp).utf8)), blobs: blobs)
+        kind: .files, text: paths, sourceApp: sourceApp,
+        contentHash: hash("files", Data((paths + stamp).utf8)), blobs: blobs
+      ).with(meta: meta)
     case .text(let text, let rich):
-      // T23: before the secret and type checks (`123-456` isn't a phone number). The code alone is
-      // stored, never the message around it; no rich text, no title (nothing of it is indexed).
-      if let code = otpCode(text, sourceApp: sourceApp) {
-        return NewClip(
-          kind: .otp, text: code, sourceApp: sourceApp,
-          contentHash: hash("text", Data(code.utf8)), sensitive: true)
-      }
-      let kind = secretKind(text, sourceApp: sourceApp)
-      let secret = kind != nil
-      let c = classify(text, sourceApp: sourceApp)
-      return NewClip(
-        kind: c.kind, text: text, sourceApp: sourceApp, meta: c.meta,
-        contentHash: hash("text", Data(text.utf8)), sensitive: secret, blobs: secret ? [] : rich,
-        title: secret ? secretTitle(kind: kind, app: appDisplayName(sourceApp)) : nil)
+      return capturedText(text, sourceApp: sourceApp, rich: rich)
     case .image(let uti, let img):
       return imageClip(img, uti: uti, sourceApp: sourceApp)
     }
   }
 
   nonisolated static func hash(_ prefix: String, _ data: Data) -> String {
-    prefix + ":" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    contentHash(prefix: prefix, data: data)
   }
 }

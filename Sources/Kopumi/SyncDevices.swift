@@ -2,6 +2,7 @@
 // ends) and key epochs. Protocol: protocol/SYNC.md, "Devices", "Invites", "Key epochs".
 import CryptoKit
 import Foundation
+import KopumiCore
 
 /// What a device asked to join with (`GET /invites/{id}`). Trusted only once `mac` verifies.
 struct JoinRequest: Decodable, Equatable {
@@ -407,4 +408,16 @@ final class SyncDevices: ObservableObject {
     sync.use(b, persist: persist)
     return nil
   }
+}
+
+extension Prefs {
+  static let syncDirectionKey = "syncDirection"
+  static var syncDirection: SyncDirection {
+    SyncDirection(rawValue: UserDefaults.standard.string(forKey: syncDirectionKey) ?? "") ?? .both
+  }
+}
+
+extension SyncKeychain {
+  /// Never change the service: an existing pairing is stored under it.
+  static let mac = SyncKeychain(service: "com.daliys.kopumi.sync")
 }

@@ -1,6 +1,7 @@
 // T31 self-checks: transform chords (part of `Kopumi --check`). A private pasteboard only: never
 // the user's clipboard, never a real ⌘V, never a HUD.
 import AppKit
+import KopumiCore
 
 @MainActor
 func checkChordPaste() async throws {

@@ -1,11 +1,10 @@
 // T30 self-checks: the paste queue (part of `Kopumi --check`). A private pasteboard only: never
 // the user's clipboard, never a real ⌘V or Tab.
 import AppKit
+import KopumiCore
 
 private func qclip(_ t: String, id: String? = nil, secret: Bool = false) -> Clip {
-  Clip(
-    id: id ?? t, kind: .text, text: t, title: nil, sourceApp: nil, sensitive: secret,
-    lastUsedAt: 0)
+  Clip(id: id ?? t, kind: .text, text: t, sensitive: secret)
 }
 
 /// Runs `body` with `Paster.pasteboard` swapped for a private one holding "before".

@@ -1,6 +1,7 @@
 // T34 checks: the hold-⌘C machine and tap events, the wait for a copy, the action lists and
 // transforms, Replace selection, secrets, QR payloads, and the snapshots.
 import AppKit
+import KopumiCore
 
 func checkCopyHoldMachine() {
   func run(_ events: [CopyHoldMachine.Event]) -> [String] {
@@ -101,8 +102,7 @@ private func checkCopyTapEvents() {
 }
 
 private func aclip(_ kind: ClipKind, _ text: String?, secret: Bool = false) -> Clip {
-  Clip(
-    id: "a", kind: kind, text: text, title: nil, sourceApp: nil, sensitive: secret, lastUsedAt: 0)
+  Clip(id: "a", kind: kind, text: text, sensitive: secret)
 }
 
 @MainActor

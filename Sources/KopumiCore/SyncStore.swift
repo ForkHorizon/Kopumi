@@ -7,17 +7,17 @@ import Synchronization
 /// Hybrid logical clock (T10): every local version stamp. Plain milliseconds (the relay needs a safe
 /// JS integer), `next = max(now, lastSeen + 1)`; a remote stamp moves it at most `maxAhead` past now.
 /// One per database file per process (the main and Capturer connections share it), saved in kv("hlc").
-final class Hlc: Sendable {
-  static let maxAhead: Int64 = 10 * 60_000
+public final class Hlc: Sendable {
+  public static let maxAhead: Int64 = 10 * 60_000
   private let last: Mutex<Int64>
-  init(_ lastSeen: Int64) { last = Mutex(lastSeen) }
+  public init(_ lastSeen: Int64) { last = Mutex(lastSeen) }
 
   /// The next stamp. It is taken (`used`) once a row was written with it, so a write that changed
   /// nothing doesn't move the clock. ponytail: two connections may share one stamp; per-row versions
   /// still grow (`max(stamp, updatedAt + 1)`). Holding the lock across the write could deadlock them.
-  func next(_ now: Int64) -> Int64 { last.withLock { max(now, $0 + 1) } }
+  public func next(_ now: Int64) -> Int64 { last.withLock { max(now, $0 + 1) } }
   /// Returns true if the clock moved.
-  @discardableResult func used(_ t: Int64) -> Bool {
+  @discardableResult public func used(_ t: Int64) -> Bool {
     last.withLock {
       guard t > $0 else { return false }
       $0 = t
@@ -25,10 +25,10 @@ final class Hlc: Sendable {
     }
   }
   /// A remote stamp, capped: a phone 3 h ahead can't drag this clock 3 h ahead.
-  @discardableResult func observe(_ ts: Int64, now: Int64) -> Bool {
+  @discardableResult public func observe(_ ts: Int64, now: Int64) -> Bool {
     used(min(ts, now + Self.maxAhead))
   }
-  var lastSeen: Int64 { last.withLock { $0 } }
+  public var lastSeen: Int64 { last.withLock { $0 } }
 
   private struct Ref { weak var hlc: Hlc? }
   private static let open = Mutex<[String: Ref]>([:])
@@ -45,278 +45,6 @@ final class Hlc: Sendable {
   }
 }
 
-/// Code point order (= UTF-8 byte order): the same on every platform, unlike locale or UTF-16 order.
-func codePointLess(_ a: String, _ b: String) -> Bool {
-  a.unicodeScalars.lexicographicallyPrecedes(b.unicodeScalars)
-}
-
-/// Any JSON value: a record field this version doesn't know, kept as it came (T10).
-enum AnyJSON: Codable, Equatable {
-  case null
-  case bool(Bool)
-  case int(Int64)
-  case double(Double)
-  case string(String)
-  case array([AnyJSON])
-  case object([String: AnyJSON])
-
-  init(from d: Decoder) throws {
-    let c = try d.singleValueContainer()
-    if c.decodeNil() {
-      self = .null
-    } else if let b = try? c.decode(Bool.self) {
-      self = .bool(b)
-    } else if let n = try? c.decode(Int64.self) {
-      self = .int(n)
-    } else if let n = try? c.decode(Double.self) {
-      self = .double(n)
-    } else if let s = try? c.decode(String.self) {
-      self = .string(s)
-    } else if let a = try? c.decode([AnyJSON].self) {
-      self = .array(a)
-    } else {
-      self = .object(try c.decode([String: AnyJSON].self))
-    }
-  }
-
-  func encode(to e: Encoder) throws {
-    var c = e.singleValueContainer()
-    switch self {
-    case .null: try c.encodeNil()
-    case .bool(let b): try c.encode(b)
-    case .int(let n): try c.encode(n)
-    case .double(let n): try c.encode(n)
-    case .string(let s): try c.encode(s)
-    case .array(let a): try c.encode(a)
-    case .object(let o): try c.encode(o)
-    }
-  }
-}
-
-/// One clip as it travels between devices (encrypted). Missing optional fields mean null.
-struct SyncRecord: Equatable {
-  /// The record format this app writes. A record from a newer app keeps its higher `v`.
-  static let version = 2
-  var v = SyncRecord.version
-  var id: String
-  var createdAt: Int64
-  var updatedAt: Int64
-  var lastUsedAt: Int64
-  var deviceId: String
-  var kind: String
-  var sourceApp: String?
-  var text: String?
-  var title: String?
-  var meta: String?
-  var contentHash: String
-  var pinned: Bool
-  var derivedFrom: String?
-  var deleted: Bool
-  /// Fields a newer app added: stored and sent back unchanged, so an older app never drops them.
-  var extra: [String: AnyJSON] = [:]
-  // v2 (T10). A v1 record reads as pinnedAt = titleAt = 0, titleSrc "auto" if titled, lastUsedBy = deviceId.
-  var pinnedAt: Int64 = 0
-  var titleAt: Int64 = 0
-  /// "auto" (made on a device) or "user"; nil without a title.
-  var titleSrc: String?
-  /// The device that last copied or pasted the clip (deviceId is the one that made it).
-  var lastUsedBy: String?
-  /// T38: when the user last sent this clip on purpose, and to which device (nil: any). They live in the
-  /// `extra` column, where an app from before T38 already kept them.
-  var explicitAt: Int64?
-  var sendTo: String?
-
-  mutating func makeTombstone() {
-    deleted = true
-    text = nil
-    title = nil
-    meta = nil
-    contentHash = "deleted:" + id
-  }
-}
-
-extension SyncRecord: Codable {
-  private struct Key: CodingKey {
-    let stringValue: String
-    init(_ s: String) { stringValue = s }
-    init?(stringValue s: String) { stringValue = s }
-    var intValue: Int? { nil }
-    init?(intValue: Int) { nil }
-  }
-  static let known: Set<String> = [
-    "v", "id", "createdAt", "updatedAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind",
-    "sourceApp",
-    "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt",
-    "derivedFrom",
-    "deleted", "explicitAt", "sendTo",
-  ]
-
-  init(from d: Decoder) throws {
-    let c = try d.container(keyedBy: Key.self)
-    func req<T: Decodable>(_ k: String) throws -> T { try c.decode(T.self, forKey: Key(k)) }
-    func opt<T: Decodable>(_ k: String) throws -> T? {
-      try c.decodeIfPresent(T.self, forKey: Key(k))
-    }
-    v = try opt("v") ?? 1
-    id = try req("id")
-    createdAt = try req("createdAt")
-    updatedAt = try req("updatedAt")
-    lastUsedAt = try req("lastUsedAt")
-    deviceId = try req("deviceId")
-    kind = try req("kind")
-    sourceApp = try opt("sourceApp")
-    text = try opt("text")
-    title = try opt("title")
-    meta = try opt("meta")
-    contentHash = try req("contentHash")
-    pinned = try req("pinned")
-    derivedFrom = try opt("derivedFrom")
-    deleted = try req("deleted")
-    pinnedAt = try opt("pinnedAt") ?? 0
-    titleAt = try opt("titleAt") ?? 0
-    titleSrc = try opt("titleSrc") ?? (title == nil ? nil : "auto")
-    lastUsedBy = try opt("lastUsedBy") ?? deviceId
-    explicitAt = try opt("explicitAt")
-    sendTo = try opt("sendTo")
-    if deleted { makeTombstone() }
-    for k in c.allKeys where !Self.known.contains(k.stringValue) {
-      extra[k.stringValue] = try c.decode(AnyJSON.self, forKey: k)
-    }
-  }
-
-  func encode(to e: Encoder) throws {
-    var c = e.container(keyedBy: Key.self)
-    for (k, x) in extra where !Self.known.contains(k) { try c.encode(x, forKey: Key(k)) }
-    try c.encode(max(v, Self.version), forKey: Key("v"))  // never down-converted
-    try c.encode(id, forKey: Key("id"))
-    try c.encode(createdAt, forKey: Key("createdAt"))
-    try c.encode(updatedAt, forKey: Key("updatedAt"))
-    try c.encode(lastUsedAt, forKey: Key("lastUsedAt"))
-    try c.encode(deviceId, forKey: Key("deviceId"))
-    try c.encode(kind, forKey: Key("kind"))
-    try c.encodeIfPresent(sourceApp, forKey: Key("sourceApp"))
-    try c.encodeIfPresent(text, forKey: Key("text"))
-    try c.encodeIfPresent(title, forKey: Key("title"))
-    try c.encodeIfPresent(meta, forKey: Key("meta"))
-    try c.encode(contentHash, forKey: Key("contentHash"))
-    try c.encode(pinned, forKey: Key("pinned"))
-    try c.encodeIfPresent(derivedFrom, forKey: Key("derivedFrom"))
-    try c.encode(deleted, forKey: Key("deleted"))
-    try c.encode(pinnedAt, forKey: Key("pinnedAt"))
-    try c.encode(titleAt, forKey: Key("titleAt"))
-    try c.encodeIfPresent(titleSrc, forKey: Key("titleSrc"))
-    try c.encode(lastUsedBy ?? deviceId, forKey: Key("lastUsedBy"))
-    try c.encodeIfPresent(explicitAt, forKey: Key("explicitAt"))
-    try c.encodeIfPresent(sendTo, forKey: Key("sendTo"))
-  }
-
-  /// The `extra` column: unknown fields, T38's two, plus `v` when it is newer than ours. Nil when empty.
-  var extraColumn: String? {
-    var x = extra
-    if v > Self.version { x["v"] = .int(Int64(v)) }
-    if let explicitAt { x["explicitAt"] = .int(explicitAt) }
-    if let sendTo { x["sendTo"] = .string(sendTo) }
-    guard !x.isEmpty else { return nil }
-    let e = JSONEncoder()
-    e.outputFormatting = .sortedKeys
-    return (try? e.encode(x)).flatMap { String(data: $0, encoding: .utf8) }
-  }
-
-  mutating func setExtra(column: String?) {
-    guard let column,
-      var x = try? JSONDecoder().decode([String: AnyJSON].self, from: Data(column.utf8))
-    else { return }
-    if case .int(let n)? = x.removeValue(forKey: "v") { v = max(v, Int(n)) }
-    if case .int(let n)? = x.removeValue(forKey: "explicitAt") { explicitAt = n }
-    if case .string(let s)? = x.removeValue(forKey: "sendTo") { sendTo = s }
-    extra = x
-  }
-}
-
-/// The per-field merge (T10, SYNC.md "Merge"), pure. Kotlin's SyncRules.merge and protocol/model.mjs
-/// make the same decisions: any difference would restamp the same clip back and forth forever.
-enum SyncRules {
-  /// Compares tuples left to right (see codePointLess for strings).
-  private static func greater(_ a: [Key], _ b: [Key]) -> Bool {
-    for (x, y) in zip(a, b) where x != y { return x.less(than: y) == false }
-    return false
-  }
-  enum Key: Equatable {
-    case n(Int64)
-    case s(String)
-    func less(than o: Key) -> Bool {
-      switch (self, o) {
-      case (.n(let a), .n(let b)): a < b
-      case (.s(let a), .s(let b)): codePointLess(a, b)
-      default: false
-      }
-    }
-  }
-  private static func b(_ x: Bool) -> Key { .n(x ? 1 : 0) }
-
-  /// Everything but `v` and `updatedAt`, which say nothing about the content.
-  static func same(_ a: SyncRecord, _ b: SyncRecord) -> Bool {
-    var a = a
-    a.v = b.v
-    a.updatedAt = b.updatedAt
-    if a.lastUsedBy == nil { a.lastUsedBy = a.deviceId }
-    var b = b
-    if b.lastUsedBy == nil { b.lastUsedBy = b.deviceId }
-    return a == b
-  }
-
-  /// T38: the later explicit send, with its target, wins.
-  private static func sentKey(_ r: SyncRecord) -> [Key] {
-    [b(r.explicitAt != nil), .n(r.explicitAt ?? 0), b(r.sendTo != nil), .s(r.sendTo ?? "")]
-  }
-  static func sentLater(_ a: SyncRecord, _ b: SyncRecord) -> Bool {
-    greater(sentKey(a), sentKey(b))
-  }
-
-  /// Merges two versions of one clip. `updatedAt` is the greater one; `needsPush`: the result
-  /// differs from `remote`, so it must be restamped and pushed (that's how both sides converge
-  /// without changing the relay).
-  static func merge(_ local: SyncRecord?, _ remote: SyncRecord) -> (
-    record: SyncRecord, needsPush: Bool
-  ) {
-    var r = remote
-    if r.deleted { r.makeTombstone() }
-    guard let l = local else { return (r, false) }
-    // Content is immutable: from the live side; two different live contents (never expected) by version.
-    var m =
-      l.deleted != r.deleted
-      ? (l.deleted ? r : l)
-      : greater([.n(r.updatedAt), .s(r.contentHash)], [.n(l.updatedAt), .s(l.contentHash)]) ? r : l
-    m.v = max(l.v, r.v)
-    m.updatedAt = max(l.updatedAt, r.updatedAt)
-    func pick(_ key: (SyncRecord) -> [Key]) -> SyncRecord { greater(key(r), key(l)) ? r : l }
-    let pin = pick { [.n($0.pinnedAt), b($0.pinned)] }
-    (m.pinned, m.pinnedAt) = (pin.pinned, pin.pinnedAt)
-    let t = pick {
-      [
-        b($0.titleSrc == "user"), .n($0.titleAt), b($0.title != nil), .s($0.title ?? ""),
-        .s($0.titleSrc ?? ""),
-      ]
-    }
-    (m.title, m.titleAt, m.titleSrc) = (t.title, t.titleAt, t.titleSrc)
-    let u = pick {
-      [
-        .n($0.lastUsedAt), .s($0.lastUsedBy ?? $0.deviceId), b($0.sourceApp != nil),
-        .s($0.sourceApp ?? ""),
-      ]
-    }
-    (m.lastUsedAt, m.lastUsedBy, m.sourceApp) = (
-      u.lastUsedAt, u.lastUsedBy ?? u.deviceId, u.sourceApp
-    )
-    let e = pick(sentKey)
-    (m.explicitAt, m.sendTo) = (e.explicitAt, e.sendTo)
-    // ponytail: unknown fields come whole from the newer side (a tie keeps ours: the restamp settles it).
-    m.extra = r.updatedAt > l.updatedAt ? r.extra : l.extra
-    if l.deleted || r.deleted { m.makeTombstone() }  // deleted is absorbing
-    return (m, !same(m, r))
-  }
-}
-
 extension Store {
   private static let syncCols = """
     id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, title, meta,
@@ -325,7 +53,7 @@ extension Store {
 
   /// Clips changed here since the last push. Secrets never leave the device; the deletion of one
   /// that came from another device does (a tombstone holds no content), so it goes there too.
-  func pendingSync(limit: Int) throws -> [SyncRecord] {
+  public func pendingSync(limit: Int) throws -> [SyncRecord] {
     try records(
       // T18: nothing inside an undo window goes out (Store.notPending).
       "WHERE dirty=1 AND (sensitive=0 OR (deleted=1 AND deviceId<>?))\(Self.notPending) ORDER BY updatedAt LIMIT ?",
@@ -333,10 +61,10 @@ extension Store {
     ).map { $0.withoutLocalSource() }  // T33
   }
 
-  func record(id: String) throws -> SyncRecord? { try records("WHERE id=?", [id]).first }
+  public func record(id: String) throws -> SyncRecord? { try records("WHERE id=?", [id]).first }
 
   /// One row as a record, for checks.
-  func records(forCheck id: String) throws -> SyncRecord {
+  public func records(forCheck id: String) throws -> SyncRecord {
     try records("WHERE id=?", [id])[0]
   }
 
@@ -359,7 +87,7 @@ extension Store {
   }
 
   /// Clears dirty for pushed rows, unless they changed again while the push was in flight.
-  func markSynced(_ records: [SyncRecord]) throws {
+  public func markSynced(_ records: [SyncRecord]) throws {
     for r in records {
       try run("UPDATE clips SET dirty=0 WHERE id=? AND updatedAt=?", [r.id, r.updatedAt])
     }
@@ -367,15 +95,15 @@ extension Store {
 
   /// Everything goes up again (new account after "unpair all").
   // Skips tombstones: prune leaves local-only ones that must never reach other devices.
-  func markAllDirty() throws { try run("UPDATE clips SET dirty=1 WHERE deleted=0") }
+  public func markAllDirty() throws { try run("UPDATE clips SET dirty=1 WHERE deleted=0") }
 
-  static let clockSkewKey = "clockSkew"
+  public static let clockSkewKey = "clockSkew"
 
   /// Merges a record from another device into this one (SyncRules.merge, then the same-content
   /// rule). Returns the merged record if anything changed here, else nil. If it gave way to our own clip
   /// of the same content and that took its send over (T38, `takeSend`), returns our clip.
   @discardableResult
-  func applyRemote(_ remote: SyncRecord, now: Int64 = nowMs()) throws -> SyncRecord? {
+  public func applyRemote(_ remote: SyncRecord, now: Int64 = nowMs()) throws -> SyncRecord? {
     // A clock far ahead elsewhere: noted once for Sync settings; ours moves at most 10 min.
     if remote.updatedAt - now > Hlc.maxAhead {
       try setKV(Self.clockSkewKey, String(remote.updatedAt - now))
@@ -520,7 +248,7 @@ extension Store {
 
   /// Images from other devices whose picture isn't here yet, newest first (the relay keeps them
   /// 7 days), with `meta.bytes` when the sender gave it (T14).
-  func missingBlobs(since: Int64, limit: Int) throws -> [(
+  public func missingBlobs(since: Int64, limit: Int) throws -> [(
     id: String, lastUsedAt: Int64, bytes: Int?
   )] {
     var out: [(String, Int64, Int?)] = []
@@ -543,7 +271,7 @@ extension Store {
 
   /// A downloaded picture. Not for a clip deleted while it downloaded (no orphan blob): false then.
   @discardableResult
-  func saveBlob(id: String, uti: String, data: Data) throws -> Bool {
+  public func saveBlob(id: String, uti: String, data: Data) throws -> Bool {
     try run(
       """
       INSERT OR REPLACE INTO blobs(clipId, uti, data)
@@ -554,17 +282,17 @@ extension Store {
     return true
   }
 
-  func deleteKV(prefix: String) throws {
+  public func deleteKV(prefix: String) throws {
     try run("DELETE FROM kv WHERE substr(key, 1, ?) = ?", [prefix.count, prefix])
   }
 
-  func kv(_ key: String) throws -> String? {
+  public func kv(_ key: String) throws -> String? {
     var v: String?
     try run("SELECT value FROM kv WHERE key=?", [key]) { v = self.text($0, 0) }
     return v
   }
 
-  func setKV(_ key: String, _ value: String?) throws {
+  public func setKV(_ key: String, _ value: String?) throws {
     if let value {
       try run("INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [key, value])
     } else {
@@ -577,7 +305,7 @@ extension Store {
   /// T11: a Universal Clipboard copy of a clip used in the last 2 min (`since`), e.g. one Kopumi just
   /// synced: never restamped or pushed, only labelled on this Mac (kv `via:<hash>`, never synced, for
   /// T12). True if there was one.
-  func labelUniversalClipboard(contentHash: String, since: Int64) throws -> Bool {
+  public func labelUniversalClipboard(contentHash: String, since: Int64) throws -> Bool {
     var found = false
     try run(
       // never a secret: the key would keep a hash of it after the row is gone

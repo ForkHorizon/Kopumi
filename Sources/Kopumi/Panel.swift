@@ -1,5 +1,6 @@
 // The floating Cmd+V panel window: show/hide, key handling, caret placement.
 import AppKit
+import KopumiCore
 import SwiftUI
 import Synchronization
 

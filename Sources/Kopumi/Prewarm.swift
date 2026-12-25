@@ -1,13 +1,7 @@
 // Prewarm (T16): during the ⌘V hold, compute off the main thread what the panel's first frame needs.
 import AppKit
+import KopumiCore
 import Synchronization
-
-extension Store {
-  /// Bumped after every write on any connection in this process (T16): a prewarmed panel list read
-  /// before the bump is stale.
-  static let version = Atomic<Int>(0)
-  static func bumpVersion() { version.add(1, ordering: .releasing) }
-}
 
 /// What the panel needs at show time, computed during the hold for the app frontmost at ⌘V-down.
 struct Prewarmed: Sendable {

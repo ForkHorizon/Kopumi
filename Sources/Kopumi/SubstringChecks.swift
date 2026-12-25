@@ -1,6 +1,7 @@
 // T26 self-checks: searchNorm and substring search against protocol/vectors/search.json, the
 // trigram index's guards (secrets, tombstones, 64 KB), every write path and the migration.
 import Foundation
+import KopumiCore
 import SQLite3
 
 private struct SubstringVectors: Decodable {
@@ -134,8 +135,8 @@ private func checkSubstringWritePaths() throws {
     expect(try s.search("cpt_tit", limit: 9).map(\.id) == [pic], "title substring")
     // A synced clip.
     let r = SyncRecord(
-      id: uuidv7(), createdAt: 4, updatedAt: 4, lastUsedAt: 4, deviceId: "phone", kind: "text",
-      text: "from phone remote_clip_xyz", contentHash: "h-remote", pinned: false, deleted: false)
+      id: uuidv7(), deviceId: "phone", at: 4, text: "from phone remote_clip_xyz",
+      contentHash: "h-remote")
     _ = try s.applyRemote(r, now: 5)
     expect(try s.search("ote_cli", limit: 9).map(\.id) == [r.id], "synced clip searchable")
     var gone = r

@@ -1,5 +1,6 @@
 // Self-checks for T07: tap-paste latency, the opt-in Auto hold delay, per-app and global native ⌘V.
 import AppKit
+import KopumiCore
 
 func checkNativeCmdV() {
   checkTapStats()

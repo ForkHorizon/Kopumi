@@ -1,6 +1,7 @@
 // Which physical key types "v" / "c" with ⌘ held on the user's keyboard layout (Dvorak: not 9/8).
 import AppKit
 import Carbon.HIToolbox
+import KopumiCore
 
 enum KeyLayout {
   /// kVK_ANSI_V / kVK_ANSI_C: the answer when no layout knows better.

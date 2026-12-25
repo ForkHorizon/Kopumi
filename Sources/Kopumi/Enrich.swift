@@ -1,5 +1,6 @@
 // Background enrichment: embeddings, OCR, and on-device titles for stored clips.
 import Foundation
+import KopumiCore
 import NaturalLanguage
 import Vision
 

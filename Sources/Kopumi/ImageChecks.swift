@@ -2,6 +2,7 @@
 // lazy paste types, sync payload, async previews). Part of `Kopumi --check`.
 import AppKit
 import ImageIO
+import KopumiCore
 import UniformTypeIdentifiers
 
 /// A w×h RGBA picture: a smooth gradient (PNG shrinks it a lot), or random noise (it can't).
@@ -149,7 +150,7 @@ private func checkLossyAndDepth() async throws -> CGImage {
   expect(
     noisy.lossy && noisy.type == .heic && noisy.data.count <= Watcher.maxBlobBytes,
     "noise: lossy HEIC \(noisy.type) \(noisy.data.count)")
-  let clip = Watcher.imageClip(encoded(noise, .tiff), uti: UTType.tiff.identifier, sourceApp: nil)!
+  let clip = imageClip(encoded(noise, .tiff), uti: UTType.tiff.identifier, sourceApp: nil)!
   expect(clip.meta["lossy"] == "1" && clip.blobs[0].uti == UTType.heic.identifier, "meta.lossy")
   let tiny = ImagePipeline.normalize(
     encoded(testImage(800, 600, noise: true), .png), maxBytes: 20_000)!
@@ -246,11 +247,11 @@ private func checkPreviewCache() async throws {
   let store = try Store(path: ":memory:", deviceId: "x")
   for i in 0..<3 {
     try store.upsert(
-      Watcher.imageClip(
+      imageClip(
         encoded(testImage(20 + i, 20), .png), uti: UTType.png.identifier, sourceApp: nil)!,
       now: Int64(i + 1))
   }
-  let big = Watcher.imageClip(
+  let big = imageClip(
     encoded(testImage(3000, 2000), .png), uti: UTType.png.identifier, sourceApp: nil)!
   try store.upsert(big, now: 10)  // the newest: selected
   let model = PanelModel(store: store, embedder: Embedder())
@@ -279,7 +280,7 @@ private func checkBackfill() throws {
   let blobs = try store.blobs(id: id)
   expect(blobs.map(\.uti) == [UTType.png.identifier], "TIFF row now PNG: \(blobs.map(\.uti))")
   expect(try store.has(contentHash: legacy), "contentHash kept")
-  let again = Watcher.imageClip(
+  let again = imageClip(
     encoded(testImage(50, 40), .png), uti: UTType.png.identifier, sourceApp: nil)!
   expect(try store.upsert(again) == id, "same pixels copied again: the old row")
 }

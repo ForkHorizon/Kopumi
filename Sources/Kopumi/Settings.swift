@@ -1,5 +1,6 @@
 // Settings window, and the small window helper Kopumi's windows share.
 import AppKit
+import KopumiCore
 import ServiceManagement
 import SwiftUI
 
@@ -103,16 +104,6 @@ enum Windows {
     main.addItem(root)
     NSApp.mainMenu = main
   }
-}
-
-func appDisplayName(_ bundle: String?) -> String? {
-  guard let bundle, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
-  else { return nil }
-  return appDisplayName(url: url)
-}
-
-func appDisplayName(url: URL) -> String {
-  FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
 }
 
 /// Settings state that isn't a stored preference. ObservableObject, not @State: SwiftUI's @State is

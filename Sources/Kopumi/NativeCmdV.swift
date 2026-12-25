@@ -1,5 +1,6 @@
 // T07: native-grade ⌘V — the trigger chord, tap-paste stats, and the paste the tap posts.
 import AppKit
+import KopumiCore
 
 /// The last 64 samples (ms), oldest overwritten first. Tap thread only; persisted on-device only.
 struct SampleRing {

@@ -1,5 +1,6 @@
 // T24 self-checks: suggested slots (decay, threshold, skips, row 0, privacy and cleanup).
 import AppKit
+import KopumiCore
 import SQLite3
 
 @MainActor

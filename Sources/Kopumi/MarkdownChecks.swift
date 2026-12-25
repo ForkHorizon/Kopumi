@@ -1,6 +1,7 @@
 // T32 checks: the fixture suite, TSV tables, Markdown detection, Markdown → rich, the per-target
 // defaults (every rich app byte-identical to before) and the panel's ⌥M.
 import AppKit
+import KopumiCore
 
 @MainActor
 func checkMarkdown() throws {
@@ -163,8 +164,7 @@ private func checkMarkdownToRich() {
 private func richClip(
   _ text: String, kind: ClipKind = .text, types: Set<String> = richTypes, secret: Bool = false
 ) -> Clip {
-  var c = Clip(
-    id: "c", kind: kind, text: text, title: nil, sourceApp: nil, sensitive: secret, lastUsedAt: 0)
+  var c = Clip(id: "c", kind: kind, text: text, sensitive: secret)
   c.blobTypes = types
   return c
 }

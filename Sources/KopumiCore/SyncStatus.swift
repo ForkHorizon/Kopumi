@@ -5,7 +5,7 @@ import Foundation
 import SQLite3
 
 /// What a failed relay call means. `Sync.relayError` only turns a code into text.
-enum RelayError: Error, Equatable {
+public enum RelayError: Error, Equatable, Sendable {
   case unpaired  // 401, 410
   case removed  // 410 "removed": another device took this one off the account (T39)
   case accountFull  // 413 on a records POST: the account's record budget
@@ -17,7 +17,7 @@ enum RelayError: Error, Equatable {
   case local  // not the relay: this Mac's database, a reply we couldn't read
 
   /// `blob` = a picture PUT; `hasId` = a 400 naming one record; `body` = the reply text.
-  init(_ code: Int?, blob: Bool = false, hasId: Bool = false, body: String? = nil) {
+  public init(_ code: Int?, blob: Bool = false, hasId: Bool = false, body: String? = nil) {
     switch code {
     case nil, 0: self = .network
     case 410 where body?.contains("\"removed\"") == true: self = .removed
@@ -33,7 +33,7 @@ enum RelayError: Error, Equatable {
     }
   }
 
-  var text: String {
+  public var text: String {
     switch self {
     case .unpaired: "this device was unpaired"
     case .removed: "this device was removed from sync"
@@ -48,7 +48,7 @@ enum RelayError: Error, Equatable {
   }
 }
 
-enum SyncState: Equatable {
+public enum SyncState: Equatable, Sendable {
   case off, syncing
   case healthy(lastSuccess: Date)
   case retrying(next: Date, cause: RelayError)
@@ -58,26 +58,26 @@ enum SyncState: Equatable {
 }
 
 /// The state plus what the loop and the diagnostics need around it.
-struct SyncStatus: Equatable {
-  var state = SyncState.off
+public struct SyncStatus: Equatable, Sendable {
+  public var state = SyncState.off
   /// Automatic kicks (timer, socket) wait until then.
-  var retryAt: Date?
-  var attempt = 0
+  public var retryAt: Date?
+  public var attempt = 0
   /// First failure of the current transient run (the 10-min hysteresis counts from here).
-  var failingSince: Date?
-  var lastSuccess: Date?
-  var lastErrorCode: Int?
-  var lastErrorAt: Date?
+  public var failingSince: Date?
+  public var lastSuccess: Date?
+  public var lastErrorCode: Int?
+  public var lastErrorAt: Date?
   /// Clips that stay on this device: too large for the relay (counted, never reset).
-  var skippedTooLarge = 0
+  public var skippedTooLarge = 0
   /// When the relay last turned out to have lost data (everything was sent again).
-  var relayResetAt: Date?
+  public var relayResetAt: Date?
 
   static let quietFor: TimeInterval = 600
   /// The menu-bar icon while a hint shows.
-  static let badgeSymbol = "exclamationmark.arrow.triangle.2.circlepath"
+  public static let badgeSymbol = "exclamationmark.arrow.triangle.2.circlepath"
 
-  enum Event: Equatable {
+  public enum Event: Equatable, Sendable {
     case start, stop, success
     case failure(RelayError, code: Int?)
     /// Wake, a network change, a new local clip, a live hint: retry now (never clears a block).
@@ -91,10 +91,10 @@ struct SyncStatus: Equatable {
     case relayReset
   }
 
-  var blocked: Bool { [.unpaired, .removed, .accountFull, .relayFull].contains(state) }
+  public var blocked: Bool { [.unpaired, .removed, .accountFull, .relayFull].contains(state) }
 
   /// Every transition. Pure: `now` and `jitter` (-1...1) come from the caller.
-  static func reduce(
+  public static func reduce(
     _ s: SyncStatus, _ e: Event, now: Date, jitter: Double = .random(in: -1...1)
   ) -> SyncStatus {
     var s = s
@@ -141,13 +141,13 @@ struct SyncStatus: Equatable {
   }
 
   /// 2 s doubling to 5 min, ±30%; `jitter` in -1...1.
-  static func nextDelay(attempt: Int, jitter: Double) -> TimeInterval {
+  public static func nextDelay(attempt: Int, jitter: Double) -> TimeInterval {
     let base = min(2 * pow(2, Double(min(attempt, 20))), 300)
     return base * (1 + 0.3 * max(-1, min(1, jitter)))
   }
 
   /// One line for Settings.
-  func text(host: String) -> String {
+  public func text(host: String) -> String {
     switch state {
     case .off: "Off"
     case .syncing: "Connecting…"
@@ -161,15 +161,15 @@ struct SyncStatus: Equatable {
     }
   }
 
-  enum Action: Equatable { case repair, otherRelay, settings }
-  struct Hint: Equatable {
-    let text: String
-    let action: Action?
+  public enum Action: Equatable, Sendable { case repair, otherRelay, settings }
+  public struct Hint: Equatable, Sendable {
+    public let text: String
+    public let action: Action?
   }
 
   /// Quiet by default: a hint only when sync is stopped, or has failed for over 10 min while
   /// something waits to go up (`pending`). `device`: "Mac" / "phone".
-  func hint(host: String, pending: Bool, device: String) -> Hint? {
+  public func hint(host: String, pending: Bool, device: String) -> Hint? {
     switch state {
     case .unpaired:
       Hint(text: "Sync stopped: this \(device) was unpaired.", action: .repair)
@@ -192,7 +192,7 @@ struct SyncStatus: Equatable {
   }
 
   /// Info only: clips that never leave this device.
-  func tooLargeNote(device: String) -> String? {
+  public func tooLargeNote(device: String) -> String? {
     skippedTooLarge == 0
       ? nil
       : "\(skippedTooLarge) clip\(skippedTooLarge == 1 ? " is" : "s are") too large to sync and "
@@ -201,17 +201,17 @@ struct SyncStatus: Equatable {
 
   // MARK: persisted (kv), so a restart and `Kopumi --diagnostics` see them
 
-  static let kvKey = "syncStatus"
+  public static let kvKey = "syncStatus"
 
-  struct Saved: Codable, Equatable {
+  public struct Saved: Codable, Equatable, Sendable {
     var lastSuccessAt, lastErrorAt, relayResetAt: Int64?
     var lastErrorCode: Int?
     var skippedTooLarge = 0
     /// Not secret, but only the host and 4 chars of the id are ever printed.
-    var relayHost, account: String?
+    public var relayHost, account: String?
   }
 
-  var saved: Saved {
+  public var saved: Saved {
     Saved(
       lastSuccessAt: lastSuccess.map(ms), lastErrorAt: lastErrorAt.map(ms),
       relayResetAt: relayResetAt.map(ms), lastErrorCode: lastErrorCode,
@@ -219,7 +219,7 @@ struct SyncStatus: Equatable {
   }
 
   /// Starts from what a previous run saved; the state itself never survives a restart.
-  init(saved v: Saved? = nil) {
+  public init(saved v: Saved? = nil) {
     guard let v else { return }
     lastSuccess = v.lastSuccessAt.map(date)
     lastErrorAt = v.lastErrorAt.map(date)
@@ -236,7 +236,7 @@ private func clock(_ d: Date) -> String { d.formatted(date: .omitted, time: .sho
 // MARK: diagnostics
 
 /// Everything "Copy Diagnostics" prints. Deliberately no account, key, token, link or clip field.
-struct SyncDiagnostics {
+public struct SyncDiagnostics: Sendable {
   var app =
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
   var platform = "macOS"
@@ -246,18 +246,23 @@ struct SyncDiagnostics {
   var live = true
   var pending = 0
   var cursor: Int64?
-  var socketConnected = false
-  var lastHintAt: Date?
-  var relayHost: String?
+  public var socketConnected = false
+  public var lastHintAt: Date?
+  public var relayHost: String?
   var accountPrefix: String?
   var clips = 0
   var blobs = 0
-  var blobRetries = 0
+  public var blobRetries = 0
   var clockSkewMs: Int64?
+
+  public init(status: SyncStatus, live: Bool = true) {
+    self.status = status
+    self.live = live
+  }
 }
 
 /// The redacted report. Pure, so a check scans it for secrets.
-func diagnosticsReport(_ d: SyncDiagnostics) -> String {
+public func diagnosticsReport(_ d: SyncDiagnostics) -> String {
   func t(_ x: Date?) -> String { x.map { $0.formatted(.iso8601) } ?? "never" }
   let s = d.status
   var state: String
@@ -302,7 +307,7 @@ func diagnosticsReport(_ d: SyncDiagnostics) -> String {
 
 extension Store {
   /// Clips waiting to go up (the same rows as `pendingSync`).
-  func pendingCount() throws -> Int {
+  public func pendingCount() throws -> Int {
     var n = 0
     try run(
       "SELECT count(*) FROM clips WHERE dirty=1 AND (sensitive=0 OR (deleted=1 AND deviceId<>?))",
@@ -313,7 +318,7 @@ extension Store {
 
   /// Remembers clips kept here as too large; returns how many live ones there are (a clip skipped
   /// again after a re-push or a paste counts once, a deleted one not at all).
-  func markTooLarge(_ ids: [String]) throws -> Int {
+  public func markTooLarge(_ ids: [String]) throws -> Int {
     for id in ids { try setKV("toolarge:" + id, "1") }
     // marks of clips deleted or pruned since go
     try run(
@@ -322,7 +327,7 @@ extension Store {
     return tooLargeCount()
   }
 
-  func tooLargeCount() -> Int {
+  public func tooLargeCount() -> Int {
     var n = 0
     try? run(
       "SELECT count(*) FROM kv JOIN clips ON clips.id = substr(kv.key, 10) "
@@ -332,7 +337,7 @@ extension Store {
   }
 
   /// T11 labels Universal Clipboard captures (`meta.via`): one in the last 24 h means it is on too.
-  func sawUniversalClipboard(now: Int64 = nowMs()) -> Bool {
+  public func sawUniversalClipboard(now: Int64 = nowMs()) -> Bool {
     var seen = false
     try? run(
       "SELECT 1 FROM clips WHERE createdAt>? AND meta LIKE '%\"via\":\"universal-clipboard\"%' LIMIT 1",
@@ -342,7 +347,7 @@ extension Store {
   }
 
   /// The counts and saved parts of the report. `account`: the paired id (nil: the saved one).
-  func fillDiagnostics(_ d: inout SyncDiagnostics, account: String?) {
+  public func fillDiagnostics(_ d: inout SyncDiagnostics, account: String?) {
     func count(_ sql: String) -> Int {
       var n = 0
       try? run(sql) { n = Int(sqlite3_column_int64($0, 0)) }
@@ -361,15 +366,4 @@ extension Store {
     d.clockSkewMs = (try? kv(Store.clockSkewKey)).flatMap { $0 }.flatMap { Int64($0) }
     if !d.live { d.status = SyncStatus(saved: saved) }
   }
-}
-
-/// `Kopumi --diagnostics`: the saved parts of the report, from the database opened read-only.
-@MainActor func printDiagnostics() throws {
-  let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    .appending(path: "Kopumi/kopumi.sqlite").path
-  let device = UserDefaults(suiteName: Paster.bundleId)?.string(forKey: "deviceId") ?? ""
-  let store = try Store(path: path, deviceId: device, readOnly: true)
-  var d = SyncDiagnostics(status: SyncStatus(), live: false)
-  store.fillDiagnostics(&d, account: nil)
-  print(diagnosticsReport(d), terminator: "")
 }

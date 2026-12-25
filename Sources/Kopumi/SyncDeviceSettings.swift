@@ -1,5 +1,6 @@
 // T39: Settings → Sync → the device list, Add Device (one-shot invite), Remove, direction.
 import AppKit
+import KopumiCore
 import SwiftUI
 
 struct DeviceRows: View {

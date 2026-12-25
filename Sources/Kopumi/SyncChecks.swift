@@ -3,6 +3,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import KopumiCore
 import SQLite3
 
 private let vectorsDir = URL(fileURLWithPath: #filePath)
@@ -74,6 +75,7 @@ func checkSync() throws {
   checkRemotePick()
   checkExplicitPick()  // T38 (ExplicitChecks.swift)
   try checkExplicitSend()
+  try checkSending()
   checkPayloads()
   checkFreshPick()
   try checkFreshnessVectors()
@@ -86,9 +88,9 @@ private func checkRemotePick() {
   func rec(_ id: String, _ dev: String, _ used: Int64, kind: String = "text", by: String? = nil)
     -> SyncRecord
   {
-    SyncRecord(
-      id: id, createdAt: used, updatedAt: used, lastUsedAt: used, deviceId: dev, kind: kind,
-      text: "t", contentHash: id, pinned: false, deleted: false, lastUsedBy: by ?? dev)
+    var r = SyncRecord(id: id, deviceId: dev, at: used, text: "t", contentHash: id)
+    (r.kind, r.lastUsedBy) = (kind, by ?? dev)
+    return r
   }
   let now: Int64 = 1_000_000_000
   func pick(_ rs: [SyncRecord], after: Int64 = 0) -> SyncRecord? {
@@ -406,15 +408,15 @@ private struct PackVector: Decodable {
 private func checkPackVectors() throws {
   let v = try vector("pack.json", PackVector.self)
   precondition(
-    Sync.maxSealedRecord == v.maxSealedRecord && Sync.maxBatchBytes == v.maxBatchBytes,
+    SyncWire.maxSealedRecord == v.maxSealedRecord && SyncWire.maxBatchBytes == v.maxBatchBytes,
     "pack limits")
   for c in v.cases {
     let recs = c.sizes.indices.map {
-      SyncRecord(
-        id: "\($0)", createdAt: 0, updatedAt: 0, lastUsedAt: 0, deviceId: "mac", kind: "text",
-        contentHash: "h\($0)", pinned: false, deleted: false)
+      SyncRecord(id: "\($0)", deviceId: "mac", at: 0, contentHash: "h\($0)")
     }
-    let p = Sync.pack(recs, writer: "me") { String(repeating: "A", count: c.sizes[Int($0.id)!]) }
+    let p = SyncWire.pack(recs, writer: "me") {
+      String(repeating: "A", count: c.sizes[Int($0.id)!])
+    }
     precondition(
       p.batch.map { Int($0.id)! } == c.batch && p.tooBig.map { Int($0.id)! } == c.tooBig
         && p.envelopes.count == p.batch.count, "pack vector \(c.name)")
@@ -519,7 +521,7 @@ func settleBlobs(_ s: Sync) async throws {
 
 @MainActor
 private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
-  let pic = Watcher.imageClip(
+  let pic = imageClip(
     encoded(testImage(1200, 800, noise: true), .png), uti: "public.png", sourceApp: "x")!
   let picId = try a.store.upsert(pic)
   let urlId = try a.store.upsert(clip("https://example.com/after-the-picture"))

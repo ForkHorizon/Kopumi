@@ -1,6 +1,7 @@
 // T35 self-checks (`--check`): the checklist rows, stale Accessibility grants, the practice's demo
 // clips (never stored) and the hold tip. Also the Readiness window's snapshots.
 import AppKit
+import KopumiCore
 import SwiftUI
 
 @MainActor

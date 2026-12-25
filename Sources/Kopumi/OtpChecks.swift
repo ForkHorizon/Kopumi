@@ -1,6 +1,7 @@
 // T23 self-checks: one-time codes from capture to purge (`Kopumi --check`), and over a real relay
 // (`--check-sync`): a code never leaves this Mac unless kept.
 import AppKit
+import KopumiCore
 import SQLite3
 
 @MainActor
@@ -111,9 +112,9 @@ private func checkOTPLabelsAndOrder() {
   expect(otpLabel("G-482913") == "Code G-482913", "a prefix stays")
   expect(codeCountdown(252_000) == "4:12" && codeCountdown(-5) == "0:00", "countdown")
   let mk = { (id: String, kind: ClipKind, exp: Int64?, pasted: Bool) in
-    Clip(
-      id: id, kind: kind, text: "1", title: nil, sourceApp: nil, sensitive: kind == .otp,
-      lastUsedAt: 0, expiresAt: exp, pasted: pasted)
+    var c = Clip(id: id, kind: kind, text: "1", sensitive: kind == .otp)
+    (c.expiresAt, c.pasted) = (exp, pasted)
+    return c
   }
   let rows = (0..<12).map { mk("t\($0)", .text, nil, false) }
   let live = mk("code", .otp, 10, false)
@@ -127,8 +128,7 @@ private func checkOTPLabelsAndOrder() {
   expect(PanelModel.codeFirst(pasted, now: 5)[0].id == "t", "a pasted code stays put")
   // T22's chip: a code in a recent long message (never the whole clip, never an old one).
   let long = "Your verification code is 482913. " + String(repeating: "Terms apply. ", count: 30)
-  let msg = Clip(
-    id: "m", kind: .text, text: long, title: nil, sourceApp: nil, sensitive: false, lastUsedAt: 0)
+  let msg = Clip(id: "m", kind: .text, text: long, sensitive: false)
   expect(subItems(of: msg, now: 1000).last == SubItem(kind: .code, value: "482913"), "code chip")
   expect(!subItems(of: msg, now: 11 * 60_000).contains { $0.kind == .code }, "old: no chip")
 }
@@ -139,8 +139,7 @@ private func checkOTPLabelsAndOrder() {
 private func checkCodePasteboard() throws {
   let pb = NSPasteboard(name: .init("kopumi-check-otp-paste"))
   defer { pb.releaseGlobally() }
-  let code = Clip(
-    id: "c", kind: .otp, text: "482913", title: nil, sourceApp: nil, sensitive: true, lastUsedAt: 0)
+  let code = Clip(id: "c", kind: .otp, text: "482913", sensitive: true)
   Paster.write(code, blobs: [], style: .asCopied, to: pb)
   let types = Set(pb.types ?? [])
   expect(

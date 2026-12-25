@@ -1,5 +1,6 @@
 // Cloud actions: run the user's own AI CLI (Codex, Claude Code, …) on their subscription.
 import Foundation
+import KopumiCore
 
 struct CloudError: LocalizedError {
   let message: String

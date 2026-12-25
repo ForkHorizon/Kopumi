@@ -1,6 +1,7 @@
 // Clip actions: Apple's on-device model, the action catalog, and local text transforms.
 import Foundation
 import FoundationModels
+import KopumiCore
 
 /// Apple's on-device model (Foundation Models). Free, private, offline; small context window.
 enum OnDeviceAI {

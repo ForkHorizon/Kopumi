@@ -2,11 +2,11 @@
 import Foundation
 
 extension Store {
-  static func notSecretKey(_ contentHash: String) -> String { "notSecret:" + contentHash }
+  public static func notSecretKey(_ contentHash: String) -> String { "notSecret:" + contentHash }
 
   /// ⌘U "Not a secret" holds for this content: a new copy isn't flagged (its rich text stays dropped).
   /// T23: so does a pinned clip with the same text as a new code (a pin is never deleted by a TTL).
-  func notSecretApplied(_ c: NewClip) -> NewClip {
+  public func notSecretApplied(_ c: NewClip) -> NewClip {
     guard c.sensitive,
       (try? kv(Self.notSecretKey(c.contentHash))) != nil || (c.kind == .otp && pinnedTwin(c))
     else { return c }
@@ -30,7 +30,7 @@ extension Store {
   /// id with a TTL and synthetic title; the old id becomes a synced tombstone so other devices drop it.
   // ponytail: always re-keys (whether a row was pushed isn't known); a stray tombstone is harmless.
   @discardableResult
-  func setSecret(id: String, _ secret: Bool, now: Int64 = nowMs()) throws -> String? {
+  public func setSecret(id: String, _ secret: Bool, now: Int64 = nowMs()) throws -> String? {
     try run("BEGIN IMMEDIATE")
     do {
       var row: (hash: String, text: String?, app: String?)?

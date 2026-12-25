@@ -2,6 +2,7 @@
 // same selection in the same field of the same window still has the keyboard.
 import AppKit
 import ApplicationServices
+import KopumiCore
 
 /// The editable selection a held ⌘C copied. It crosses threads: AX elements
 /// are immutable references, asked one read at a time.

@@ -4,24 +4,28 @@ import Foundation
 import SQLite3
 import Synchronization
 
+#if os(macOS)
+  import AppKit
+#endif
+
 /// Search box syntax: free text plus `type:url`, `app:xcode`, `today`, `pinned`, `-` negation.
 /// Anything not understood stays free text (protocol/SEARCH.md is the contract, Kotlin twin:
 /// Search.kt).
-struct SearchQuery: Equatable {
-  enum Day: String { case today, yesterday }
+public struct SearchQuery: Equatable, Sendable {
+  public enum Day: String, Sendable { case today, yesterday }
 
-  var text = ""
-  var kind: ClipKind?
-  var notKinds: Set<ClipKind> = []
-  var app: String?
-  var notApp: String?
-  var day: Day?
-  var notDay: Day?
-  var pinned: Bool?  // true: pinned only, false: `-pinned`
-  var from: String?  // T33: words of the source's label, URL or window title
-  var notFrom: String?
+  public var text = ""
+  public var kind: ClipKind?
+  public var notKinds: Set<ClipKind> = []
+  public var app: String?
+  public var notApp: String?
+  public var day: Day?
+  public var notDay: Day?
+  public var pinned: Bool?  // true: pinned only, false: `-pinned`
+  public var from: String?  // T33: words of the source's label, URL or window title
+  public var notFrom: String?
 
-  init(_ raw: String) {
+  public init(_ raw: String) {
     var words: [Substring] = []
     for w in raw.split(whereSeparator: \.isWhitespace) where !apply(w.lowercased()) {
       words.append(w)
@@ -64,7 +68,7 @@ struct SearchQuery: Equatable {
   static func kindWord(_ w: String) -> ClipKind? { kindAliases[w.lowercased()] }
 
   /// T25 implicit intent: the whole query is one kind word ("images", "links").
-  static func implicitKind(_ raw: String) -> ClipKind? {
+  public static func implicitKind(_ raw: String) -> ClipKind? {
     kindWord(raw.trimmingCharacters(in: .whitespaces))
   }
 
@@ -76,7 +80,7 @@ struct SearchQuery: Equatable {
     return (Int64(y.timeIntervalSince1970 * 1000), startOfToday)
   }
 
-  func matches(_ c: Clip, startOfToday: Int64) -> Bool {
+  public func matches(_ c: Clip, startOfToday: Int64) -> Bool {
     func on(_ d: Day) -> Bool {
       let (a, b) = Self.range(d, startOfToday: startOfToday)
       return c.lastUsedAt >= a && b.map { c.lastUsedAt < $0 } != false
@@ -96,7 +100,7 @@ struct SearchQuery: Equatable {
   }
 
   /// Local midnight of the day `now` (ms) falls on.
-  static func startOfToday(now: Int64 = nowMs()) -> Int64 {
+  public static func startOfToday(now: Int64 = nowMs()) -> Int64 {
     let d = Date(timeIntervalSince1970: Double(now) / 1000)
     return Int64(Calendar.current.startOfDay(for: d).timeIntervalSince1970 * 1000)
   }
@@ -107,10 +111,25 @@ struct SearchQuery: Equatable {
   }
 }
 
+/// An installed app's name (macOS; iOS can't look one up).
+public func appDisplayName(_ bundle: String?) -> String? {
+  #if os(macOS)
+    guard let bundle, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+    else { return nil }
+    return appDisplayName(url: url)
+  #else
+    return nil
+  #endif
+}
+
+public func appDisplayName(url: URL) -> String {
+  FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+}
+
 /// Bundle id → display name, cached: LaunchServices is slow and `app:` filters ask per keystroke.
-enum AppNames {
-  static let cache = Mutex<[String: String?]>([:])  // checks seed it
-  static func name(_ bundle: String) -> String? {
+public enum AppNames: Sendable {
+  public static let cache = Mutex<[String: String?]>([:])  // checks seed it
+  public static func name(_ bundle: String) -> String? {
     guard !bundle.isEmpty else { return nil }
     if let hit = cache.withLock({ $0[bundle] }) { return hit }
     let n = appDisplayName(bundle)
@@ -121,26 +140,42 @@ enum AppNames {
 
 /// What the history holds (T25), read once per panel open: counts per kind, the top 8 apps, and
 /// the pinned and today counts.
-struct Facets: Decodable, Equatable {
-  struct App: Decodable, Equatable {
-    var id: String
-    var name: String?
-    var count: Int
+public struct Facets: Decodable, Equatable, Sendable {
+  public struct App: Decodable, Equatable, Sendable {
+    public var id: String
+    public var name: String?
+    public var count: Int
   }
-  var kinds: [String: Int] = [:]
-  var apps: [App] = []
-  var pinned = 0
-  var today = 0
+  public var kinds: [String: Int] = [:]
+  public var apps: [App] = []
+  public var pinned = 0
+  public var today = 0
+
+  public init(
+    kinds: [String: Int] = [:], apps: [App] = [], pinned: Int = 0, today: Int = 0
+  ) {
+    self.kinds = kinds
+    self.apps = apps
+    self.pinned = pinned
+    self.today = today
+  }
 }
 
 /// A filter offered for the token being typed: "App: Safari (42)" adds `app:com.apple.safari`.
-struct FilterSuggestion: Equatable {
-  var label: String
-  var token: String
+public struct FilterSuggestion: Equatable, Sendable {
+  public var label: String
+  public var token: String
+
+  public init(
+    label: String, token: String
+  ) {
+    self.label = label
+    self.token = token
+  }
 }
 
 extension ClipKind {
-  var label: String {
+  public var label: String {
     switch self {
     case .url: "Link"
     case .json: "JSON"
@@ -151,7 +186,7 @@ extension ClipKind {
 }
 
 /// protocol/SEARCH.md "Facets and suggestions"; Kotlin twin: `filterSuggestions` in Search.kt.
-func filterSuggestions(_ lastToken: String, _ f: Facets) -> [FilterSuggestion] {
+public func filterSuggestions(_ lastToken: String, _ f: Facets) -> [FilterSuggestion] {
   let t = lastToken.lowercased()
   guard t.count >= 2, !t.hasPrefix("\""), !t.hasPrefix("-") else { return [] }
   func kinds(_ v: String) -> [FilterSuggestion] {
@@ -233,7 +268,7 @@ extension Store {
 
   /// Source apps whose display name contains `name` (lowercased). Resolving every id also warms
   /// `AppNames`, so `appIds(named: "")` off the main thread spares the panel's first `app:` key.
-  func appIds(named name: String) throws -> [String] {
+  public func appIds(named name: String) throws -> [String] {
     var ids: [String] = []
     try run("SELECT DISTINCT sourceApp FROM clips WHERE deleted=0 AND sourceApp IS NOT NULL") {
       if let id = self.text($0, 0) { ids.append(id) }
@@ -243,7 +278,7 @@ extension Store {
 
   /// One GROUP BY over the visible clips (T25). ponytail: the url count is `kind=url` only, while
   /// `type:url` alone also lists text with a link inside (T22); add a second count if it confuses.
-  func facets(now: Int64 = nowMs()) throws -> Facets {
+  public func facets(now: Int64 = nowMs()) throws -> Facets {
     var f = Facets()
     var apps: [String: Int] = [:]
     try run(
@@ -271,7 +306,7 @@ extension Store {
 /// NFKC, lowercase, ё→е, ς→σ (Kotlin's lowercase writes a final sigma, Swift's doesn't), quotes
 /// folded, whitespace runs → one space, trimmed. Whitespace is a spelled-out set: after NFKC every
 /// other space is U+0020, and Swift's and Java's own whitespace sets differ.
-func searchNorm(_ s: String) -> String {
+public func searchNorm(_ s: String) -> String {
   var out = String.UnicodeScalarView()
   var gap = false
   for u in s.precomposedStringWithCompatibilityMapping.lowercased().unicodeScalars {
@@ -294,12 +329,12 @@ private let normFold: [Unicode.Scalar: Unicode.Scalar] = [
 
 extension Store {
   /// clips_tri needs `contentless_delete` (SQLite 3.43); below it search scans instead.
-  static let trigramOK = sqlite3_libversion_number() >= 3_043_000
-  static let searchTextCap = 65_536  // bytes of UTF-8 indexed per clip
+  public static let trigramOK = sqlite3_libversion_number() >= 3_043_000
+  public static let searchTextCap = 65_536  // bytes of UTF-8 indexed per clip
   static let scanRows = 500  // the scan looks at this many most recent clips
 
   /// Never edit: databases already hold it (a change needs a new migration).
-  static let trigramSQL = """
+  public static let trigramSQL = """
     CREATE VIRTUAL TABLE clips_tri USING fts5(t, content='', contentless_delete=1, tokenize='trigram');
     CREATE TRIGGER clips_tri_ai AFTER INSERT ON clips
       WHEN new.searchText IS NOT NULL AND new.sensitive=0 AND new.deleted=0 BEGIN
@@ -321,7 +356,7 @@ extension Store {
 
   /// What substring search reads for a clip: nil for a secret (and a tombstone); else the normal
   /// form of text, title and OCR, the first 64 KB only.
-  static func searchTextFor(text: String?, title: String?, ocr: String?, sensitive: Bool)
+  public static func searchTextFor(text: String?, title: String?, ocr: String?, sensitive: Bool)
     -> String?
   {
     let parts = [text, title, ocr].compactMap { $0 }
@@ -367,7 +402,7 @@ extension Store {
     }
   }
 
-  static let backfillKey = "searchText.backfill"
+  public static let backfillKey = "searchText.backfill"
 
   /// One transaction over the live, non-secret clips; clears the v10 flag.
   private func backfillSearchText() throws {
@@ -391,7 +426,7 @@ extension Store {
   /// Tiers (T26): A = word-prefix FTS (`prefixSearch`), unchanged and first; B = substring hits
   /// below it, de-duplicated (trigram, and a bounded scan for short CJK, identifier-like or
   /// otherwise empty queries). The panel adds meaning-based hits (tier C) below both.
-  func search(_ q: SearchQuery, limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
+  public func search(_ q: SearchQuery, limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
     let a = try prefixSearch(q, limit: limit, now: now)
     let n = searchNorm(q.text)
     guard !n.isEmpty, a.count < limit else { return a }
@@ -454,4 +489,14 @@ extension Store {
     default: return false
     }
   }
+}
+
+extension Store {
+  /// `type:url` alone also finds clips with a link inside (never a secret, a picture or files), after
+  /// the real links.
+  static let kindOrLink = """
+    (clips.kind=? OR (clips.sensitive=0 AND clips.kind NOT IN ('image','files') \
+    AND (clips.text LIKE '%http://%' OR clips.text LIKE '%https://%')))
+    """
+  static let linksFirst = "clips.kind='url' DESC, "
 }

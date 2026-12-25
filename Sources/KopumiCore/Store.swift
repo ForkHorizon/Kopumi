@@ -3,36 +3,24 @@ import Foundation
 import SQLite3
 import UniformTypeIdentifiers
 
-typealias Blob = (uti: String, data: Data)
-
-struct NewClip {
-  var kind: ClipKind
-  var text: String?
-  var sourceApp: String?
-  var meta: [String: String] = [:]
-  var contentHash: String
-  var sensitive = false
-  var blobs: [Blob] = []
-  var derivedFrom: String?
-  /// Images: the same pixels already in history make this a re-copy of that clip (T13).
-  var pixelKey: String?
-  /// Set for secrets only: the searchable stand-in for their text ("secret Stripe key from 1Password").
-  var title: String?
-}
-
-struct DBError: LocalizedError {
+public struct DBError: LocalizedError, Sendable {
   let message: String
   /// SQLite's primary result code (SQLITE_CORRUPT, SQLITE_BUSY, …); 0 when not from SQLite.
   var code: Int32 = 0
-  var errorDescription: String? { message }
+
+  public init(message: String, code: Int32 = 0) {
+    self.message = message
+    self.code = code
+  }
+  public var errorDescription: String? { message }
   /// The file itself is damaged (repair it), as opposed to busy, full or unreadable just now.
   var isCorrupt: Bool { code == SQLITE_CORRUPT || code == SQLITE_NOTADB }
 }
 
-func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+public func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
 /// Time-sortable id (UUIDv7) — globally unique, safe for future sync.
-func uuidv7(now: Int64 = nowMs()) -> String {
+public func uuidv7(now: Int64 = nowMs()) -> String {
   var b = (0..<16).map { _ in UInt8.random(in: 0...255) }
   for i in 0..<6 { b[i] = UInt8(truncatingIfNeeded: now >> (40 - 8 * i)) }
   b[6] = (b[6] & 0x0F) | 0x70
@@ -40,29 +28,29 @@ func uuidv7(now: Int64 = nowMs()) -> String {
   return NSUUID(uuidBytes: b).uuidString.lowercased()
 }
 
-extension Array where Element == Float {
-  var data: Data { withUnsafeBufferPointer { Data(buffer: $0) } }
-  init(data: Data) { self = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } }
-}
-
 /// One SQLite connection. Rule: one instance per isolation domain (never share an instance across
 /// threads): the main thread has one for UI reads, the Capturer actor another for writes. WAL and
 /// busy_timeout let them work on the same file at once.
-final class Store: @unchecked Sendable {
-  static var sensitiveTTL: Int64 { Prefs.secretTTL }
+public final class Store: @unchecked Sendable {
+  public static let secretMinutesKey = "secretMinutes"
+  public static var sensitiveTTL: Int64 { minutes(secretMinutesKey, 10) }
+  /// A user setting in minutes, as ms.
+  static func minutes(_ key: String, _ fallback: Int) -> Int64 {
+    Int64(UserDefaults.standard.object(forKey: key) as? Int ?? fallback) * 60_000
+  }
   private(set) var db: OpaquePointer?
   /// The database file (repair and checks find it, its WAL and its markers from here).
-  let path: String
+  public let path: String
   private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-  let deviceId: String
+  public let deviceId: String
   /// Checks set this on the Capturer's store: any query on the main thread then fails loudly.
-  var forbidMain = false
+  public var forbidMain = false
   /// Every local version stamp comes from here (T10), shared with the other connection to this file.
-  private(set) var hlc = Hlc(0)
+  public private(set) var hlc = Hlc(0)
 
   /// Append-only: index i upgrades user_version i → i+1. Never edit a shipped entry.
   /// Frozen by checkMigrationsFrozen (a hash per entry).
-  static let migrations = [
+  public static let migrations = [
     // v1: enrichment (OCR, title, embeddings) + FTS over text/title/ocr
     """
     ALTER TABLE clips ADD COLUMN ocr TEXT;
@@ -209,7 +197,7 @@ final class Store: @unchecked Sendable {
     """
 
   /// `readOnly` (`Kopumi --diagnostics`): no setup, no migration, never a write.
-  init(path: String, deviceId: String, readOnly: Bool = false) throws {
+  public init(path: String, deviceId: String, readOnly: Bool = false) throws {
     self.deviceId = deviceId
     self.path = path
     if readOnly {
@@ -226,6 +214,11 @@ final class Store: @unchecked Sendable {
     // auto_vacuum here takes effect on a new file only (an old one: enableIncrementalVacuum).
     // secure_delete=ON (T08). FAST also passes T09's raw-bytes check; ON is kept as the safer one.
     // ponytail: mmap 64 MB, Mac only; a file truncated under the map can SIGBUS.
+    #if os(macOS)
+      let mmap = 67_108_864
+    #else
+      let mmap = 0
+    #endif
     try exec(
       """
       PRAGMA auto_vacuum=INCREMENTAL;
@@ -234,7 +227,7 @@ final class Store: @unchecked Sendable {
       PRAGMA synchronous=NORMAL;
       PRAGMA temp_store=MEMORY;
       PRAGMA cache_size=-8000;
-      PRAGMA mmap_size=67108864;
+      PRAGMA mmap_size=\(mmap);
       CREATE TABLE IF NOT EXISTS clips(
         id TEXT PRIMARY KEY,
         createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, lastUsedAt INTEGER NOT NULL,
@@ -273,7 +266,7 @@ final class Store: @unchecked Sendable {
   deinit { sqlite3_close_v2(db) }
 
   /// Moves the WAL into the database and empties it: deleted text no longer lingers there.
-  func checkpoint() throws {
+  public func checkpoint() throws {
     var busy = false
     try run("PRAGMA wal_checkpoint(TRUNCATE)") { busy = sqlite3_column_int($0, 0) != 0 }
     // A reader on the other connection: the WAL keeps old pages until the next checkpoint.
@@ -281,12 +274,12 @@ final class Store: @unchecked Sendable {
   }
 
   /// Search index = live, non-secret clips, from scratch. O(history).
-  func reindex() throws {
+  public func reindex() throws {
     try exec("BEGIN; \(Self.reindexSQL) \(Self.trigramOK ? Self.trigramFillSQL : "") COMMIT;")
   }
 
   /// Live clips a prune could remove (pinned ones never are).
-  func liveCount() throws -> Int {
+  public func liveCount() throws -> Int {
     var n = 0
     try run("SELECT count(*) FROM clips WHERE deleted=0 AND pinned=0") {
       n = Int(sqlite3_column_int64($0, 0))
@@ -297,7 +290,7 @@ final class Store: @unchecked Sendable {
   /// Insert, or bump the existing row if the same content was copied before. Returns the clip id.
   /// `id`: tests (shared sync vectors) and merges (T18); a new clip gets a fresh UUIDv7 otherwise.
   @discardableResult
-  func upsert(_ c: NewClip, now: Int64 = nowMs(), id: String? = nil) throws -> String {
+  public func upsert(_ c: NewClip, now: Int64 = nowMs(), id: String? = nil) throws -> String {
     let meta =
       c.meta.isEmpty ? nil : String(data: try JSONEncoder().encode(c.meta), encoding: .utf8)
     var id = id ?? uuidv7(now: now)
@@ -377,17 +370,17 @@ final class Store: @unchecked Sendable {
     if sqlite3_changes(db) > 0 { try used(t) }
   }
 
-  func recent(limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
+  public func recent(limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
     try search(SearchQuery(""), limit: limit, now: now)
   }
 
-  func search(_ query: String, limit: Int) throws -> [Clip] {
+  public func search(_ query: String, limit: Int) throws -> [Clip] {
     try search(SearchQuery(query), limit: limit)
   }
 
   /// Tier A: keyword search (word-prefix match over text, title, OCR) + filters, newest first.
   /// `search` (Search.swift) appends substring hits below these.
-  func prefixSearch(_ q: SearchQuery, limit: Int, now: Int64) throws -> [Clip] {
+  public func prefixSearch(_ q: SearchQuery, limit: Int, now: Int64) throws -> [Clip] {
     var from = "clips"
     var conds = [Self.visible]
     var args: [Any?] = [now]
@@ -417,10 +410,10 @@ final class Store: @unchecked Sendable {
     return out
   }
 
-  func clip(id: String) throws -> Clip? { try clips(ids: [id]).first }
+  public func clip(id: String) throws -> Clip? { try clips(ids: [id]).first }
 
   /// Live clips for the given ids, in the given order.
-  func clips(ids: [String], now: Int64 = nowMs()) throws -> [Clip] {
+  public func clips(ids: [String], now: Int64 = nowMs()) throws -> [Clip] {
     guard !ids.isEmpty else { return [] }
     var byId: [String: Clip] = [:]
     let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
@@ -434,7 +427,7 @@ final class Store: @unchecked Sendable {
     return ids.compactMap { byId[$0] }
   }
 
-  func blobs(id: String) throws -> [Blob] {
+  public func blobs(id: String) throws -> [Blob] {
     var out: [Blob] = []
     try run("SELECT uti, data FROM blobs WHERE clipId=?", [id]) { st in
       out.append((self.text(st, 0)!, self.blob(st, 1)))
@@ -443,7 +436,7 @@ final class Store: @unchecked Sendable {
   }
 
   /// Pins or unpins one clip (pinned stay at the top and are never pruned); syncs.
-  func setPinned(id: String, _ pinned: Bool, now: Int64 = nowMs()) throws {
+  public func setPinned(id: String, _ pinned: Bool, now: Int64 = nowMs()) throws {
     try stamped(
       """
       UPDATE clips SET pinned=?2, pinnedAt=max(?1, updatedAt + 1), updatedAt=max(?1, updatedAt + 1),
@@ -452,7 +445,7 @@ final class Store: @unchecked Sendable {
   }
 
   /// A paste or copy from history here: this Mac used it last.
-  func touch(id: String, now: Int64 = nowMs()) throws {
+  public func touch(id: String, now: Int64 = nowMs()) throws {
     try stamped(
       """
       UPDATE clips SET lastUsedAt=max(?1, lastUsedAt + 1), lastUsedBy=?2,
@@ -463,7 +456,7 @@ final class Store: @unchecked Sendable {
   // MARK: - Enrichment
 
   /// Newest clip that hasn't been through the enricher yet.
-  func nextToEnrich() throws -> (clip: Clip, blobs: [Blob])? {
+  public func nextToEnrich() throws -> (clip: Clip, blobs: [Blob])? {
     var c: Clip?
     try run(
       // An image from another device waits for its picture (QA #25): saveBlob clears enrichedAt.
@@ -478,7 +471,7 @@ final class Store: @unchecked Sendable {
     return (c, c.kind == .image ? try blobs(id: c.id) : [])
   }
 
-  func saveEnrichment(
+  public func saveEnrichment(
     id: String, title: String?, ocr: String?, embedding: (model: String, vector: [Float])?,
     now: Int64 = nowMs()
   ) throws {
@@ -523,7 +516,12 @@ final class Store: @unchecked Sendable {
     // T33: 15, T34: 16
     + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END, " + ocrBits
 
-  func clip(_ st: OpaquePointer) -> Clip {
+  /// `cols` 16: bit 0 = a code in the picture, bit 1 = text in it.
+  static let ocrBits =
+    "CASE WHEN clips.ocr IS NULL THEN 0 ELSE (instr(clips.ocr, char(30)) > 0) "
+    + "+ 2 * (instr(clips.ocr, char(30)) <> 1) END"
+
+  public func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
     return Clip(
       id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
@@ -542,11 +540,11 @@ final class Store: @unchecked Sendable {
   /// Rows the last statement changed.
   func changes() -> Int { Int(sqlite3_changes(db)) }
 
-  func text(_ st: OpaquePointer, _ i: Int32) -> String? {
+  public func text(_ st: OpaquePointer, _ i: Int32) -> String? {
     sqlite3_column_text(st, i).map { String(cString: $0) }
   }
 
-  func blob(_ st: OpaquePointer, _ i: Int32) -> Data {
+  public func blob(_ st: OpaquePointer, _ i: Int32) -> Data {
     let n = Int(sqlite3_column_bytes(st, i))
     return sqlite3_column_blob(st, i).map { Data(bytes: $0, count: n) } ?? Data()
   }
@@ -555,7 +553,7 @@ final class Store: @unchecked Sendable {
     DBError(message: String(cString: sqlite3_errmsg(db)), code: sqlite3_errcode(db) & 0xFF)
   }
 
-  func exec(_ sql: String) throws {
+  public func exec(_ sql: String) throws {
     defer { Self.bumpVersion() }
     guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
       let e = error()
@@ -564,7 +562,8 @@ final class Store: @unchecked Sendable {
     }
   }
 
-  func run(_ sql: String, _ args: [Any?] = [], row: ((OpaquePointer) -> Void)? = nil) throws {
+  public func run(_ sql: String, _ args: [Any?] = [], row: ((OpaquePointer) -> Void)? = nil) throws
+  {
     precondition(!(forbidMain && Thread.isMainThread), "DB call on the main thread: \(sql)")
     var st: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let st else { throw error() }

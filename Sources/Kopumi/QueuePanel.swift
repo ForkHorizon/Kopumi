@@ -1,5 +1,6 @@
 // T30: the paste queue in the panel: multi-select, ⌘↩ Queue, ⌥⌘↩ Paste all, the pinned section.
 import AppKit
+import KopumiCore
 import SwiftUI
 
 extension PanelModel {
@@ -127,9 +128,7 @@ func snapshotQueue(
   q.start(
     items: texts.enumerated().map { i, t in
       (
-        Clip(
-          id: "q\(i)", kind: .text, text: t, title: nil, sourceApp: nil, sensitive: i == 2,
-          lastUsedAt: 0), []
+        Clip(id: "q\(i)", kind: .text, text: t, sensitive: i == 2), []
       )
     })
   q.pasteNext()

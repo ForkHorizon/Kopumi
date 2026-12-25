@@ -1,6 +1,7 @@
 // T28: word-level diff of an AI edit against its original, and "meaning drift" flags (facts the
 // edit changed). Stdlib `CollectionDifference` plus NSDataDetector for links; pure and nonisolated.
 import Foundation
+import KopumiCore
 
 enum Diff {
   enum Kind { case same, removed, added }

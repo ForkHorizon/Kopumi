@@ -1,6 +1,7 @@
 // T34: the actions that aren't a plain text transform (open, call, QR, pictures, secrets), the new
 // local transforms, and the panel opened in Actions mode by a held ⌘C.
 import AppKit
+import KopumiCore
 import SwiftUI
 
 extension ClipAction {

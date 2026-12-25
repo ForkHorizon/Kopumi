@@ -1,8 +1,9 @@
 // Checks for T17: the stable keyword + meaning merge, the in-memory vector index, the query LRU.
 import Foundation
+import KopumiCore
 
 private func clip(_ id: String) -> Clip {
-  Clip(id: id, kind: .text, text: id, title: nil, sourceApp: nil, sensitive: false, lastUsedAt: 0)
+  Clip(id: id, kind: .text, text: id, sensitive: false)
 }
 
 /// Pure parts: merge contract, scoring on a hand-made matrix, LRU eviction, cache key, debounce.
