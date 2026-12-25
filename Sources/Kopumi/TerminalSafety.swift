@@ -1,5 +1,6 @@
 // T20 terminal paste safety: hidden-character cleaning, the risk regexes, the provenance gate,
 // the panel's badge state and its preview.
+import KopumiCore
 import SwiftUI
 
 /// What a terminal gets: CRLF and lone CR become LF (a lone CR is Enter), then C0 controls but tab
@@ -147,9 +148,7 @@ extension PanelModel {
   func commented(_ i: Int, forcePlain: Bool) -> Clip? {
     guard forcePlain, i == selection, risk != nil, let text = clips[i].text else { return nil }
     let c = clips[i]
-    return Clip(
-      id: c.id, kind: .text, text: commentedOut(text), title: nil, sourceApp: c.sourceApp,
-      sensitive: false, lastUsedAt: c.lastUsedAt)
+    return c.carrying(commentedOut(text), kind: .text, sensitive: false)
   }
 }
 

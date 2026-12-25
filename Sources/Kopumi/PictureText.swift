@@ -2,6 +2,7 @@
 // clipboard a quiet HUD offers ⌘⇧T for 4 s, and a picture picked for a terminal or an editor
 // pastes its text (⌥↩: the picture). Kopumi never captures the screen itself.
 import AppKit
+import KopumiCore
 import Synchronization
 
 @MainActor
@@ -135,8 +136,6 @@ extension PanelModel {
     guard pastesText(clip),
       let t = (try? store.ocr(id: clip.id)).flatMap({ $0 }).map(QR.split)?.text
     else { return nil }
-    return Clip(
-      id: clip.id, kind: .text, text: t, title: nil, sourceApp: clip.sourceApp,
-      sensitive: isSensitive(t), lastUsedAt: clip.lastUsedAt)
+    return clip.carrying(t, kind: .text, sensitive: isSensitive(t))
   }
 }

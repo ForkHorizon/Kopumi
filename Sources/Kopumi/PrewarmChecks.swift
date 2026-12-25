@@ -1,6 +1,7 @@
 // T16 checks: prewarm freshness, the slider floor, Store.version, and show() applying a prewarm
 // with no main-thread database read.
 import AppKit
+import KopumiCore
 
 /// Pure rules: when a prewarm may be shown, the cached caret, the hold slider's floor.
 func checkPrewarmRules() {
@@ -75,7 +76,7 @@ private func prewarmScenario(_ path: String) async throws {
   precondition(Store.version.load(ordering: .acquiring) > beforeCommit, "COMMIT bumps the version")
 
   let png = pngData(width: 2400, height: 1600)
-  let img = need(Watcher.imageClip(png, uti: "public.png", sourceApp: nil))
+  let img = need(imageClip(png, uti: "public.png", sourceApp: nil))
   let imageId = try store.upsert(img, now: 2)
   try store.upsert(textClip("newest"), now: 3)
 

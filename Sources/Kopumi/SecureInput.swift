@@ -3,6 +3,7 @@
 import AppKit
 import Carbon.HIToolbox
 import IOKit
+import KopumiCore
 import os
 
 enum SecureInput {

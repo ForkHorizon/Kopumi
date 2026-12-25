@@ -1,5 +1,6 @@
 // T25: the panel's filter pills, ghost suggestion row, ⌃P/⌃T toggles and implicit kind
 // (grammar: Search.swift, protocol/SEARCH.md).
+import KopumiCore
 import SwiftUI
 
 /// Filters accepted as pills, the implicit kind, and the facets read when the panel opened.

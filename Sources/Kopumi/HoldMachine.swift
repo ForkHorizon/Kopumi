@@ -1,6 +1,7 @@
 // The Cmd+V tap-vs-hold state machine and the replay queue: pure, so `--check` can drive them.
 // Also the tap's small helpers CleanGate and TapFuse.
 import Foundation
+import KopumiCore
 import Synchronization
 
 /// Cmd+V: quick tap = native paste, hold = open the panel. Pure state machine so it can be checked.

@@ -1,6 +1,7 @@
 // T14 checks: BlobFetcher (single-flight, the cap of 3, priority, retries), the eager policy, the
 // auto-apply follow-up rule, and the thumbnail in meta.
 import AppKit
+import KopumiCore
 import UniformTypeIdentifiers
 
 @MainActor
@@ -99,9 +100,9 @@ private func checkBlobRules() throws {
 /// T14 step 6: an image clip carries a ≤ 16 KB JPEG thumbnail and its size; a file only its size.
 func checkThumbMeta() throws {
   // A noisy 4K picture: its thumbnail needs the quality loop to fit.
-  let big = Watcher.imageClip(
+  let big = imageClip(
     encoded(testImage(3840, 2160, noise: true), .png), uti: "public.png", sourceApp: nil)!
-  let small = Watcher.imageClip(
+  let small = imageClip(
     encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: nil)!
   for c in [big, small] {
     let raw = Data(base64Encoded: c.meta["thumb"] ?? "")
@@ -112,7 +113,7 @@ func checkThumbMeta() throws {
     precondition(c.meta["bytes"] == "\(c.blobs[0].data.count)", "bytes = the stored picture")
   }
   // Transparent: on white, not black.
-  let clear = Watcher.imageClip(
+  let clear = imageClip(
     encoded(clearImage(64, 64), .png), uti: "public.png", sourceApp: nil)!
   let px = ImagePipeline.thumbnail(Data(base64Encoded: clear.meta["thumb"]!)!, maxPixel: 64)!
   let ctx = CGContext(

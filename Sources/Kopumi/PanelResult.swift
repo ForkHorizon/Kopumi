@@ -1,6 +1,7 @@
 // T28: an AI action's result: ↩ result, ⌥↩ plain, ⇧↩ the original, ⇥ through Diff → Result →
 // Original, and the word diff (off the main actor, only for the newest action). Kept out of
 // PanelModel/PanelView so they stay small.
+import KopumiCore
 import SwiftUI
 
 extension PanelModel {
@@ -43,9 +44,10 @@ extension PanelModel {
 
   func saveResult() -> Clip? {
     guard let r = result, let source = selected, source.id == actionClip else { return nil }
-    let new = NewClip(
+    var new = NewClip(
       kind: classify(r).kind, text: r, sourceApp: source.sourceApp,
-      contentHash: Watcher.hash("text", Data(r.utf8)), derivedFrom: source.id)
+      contentHash: Watcher.hash("text", Data(r.utf8)))
+    new.derivedFrom = source.id
     return (try? store.upsert(new)).flatMap { try? store.clip(id: $0) }
   }
 

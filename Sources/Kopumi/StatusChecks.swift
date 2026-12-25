@@ -2,6 +2,7 @@
 // --check), and the unpaired device against a real relay (part of --check-sync).
 import AppKit
 import Foundation
+import KopumiCore
 
 /// T12 (and T00 H8): every relay code → state, the backoff with jitter, the 10-min hysteresis, what
 /// clears a block, the saved parts, and a diagnostics report with nothing secret in it.

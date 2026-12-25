@@ -1,5 +1,6 @@
 // T04 self-checks: pasteboard access states, the silent-failure watchdog, ghosts, the read gate.
 import AppKit
+import KopumiCore
 
 @MainActor
 func checkAccessStateMap() {

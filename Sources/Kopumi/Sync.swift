@@ -3,21 +3,8 @@
 import AppKit
 import CryptoKit
 import Foundation
+import KopumiCore
 import UniformTypeIdentifiers
-
-/// A pulled record; the relay also sends seq/ts/dev, which only it needs.
-private struct Envelope: Decodable {
-  let id: String
-  let data: String
-}
-
-private struct PullReply: Decodable {
-  let records: [Envelope]
-  let seq: Int64
-  let more: Bool
-  let ep: Int?  // the account's key epoch (T39)
-  let account: Bool?  // false: the relay doesn't know this account
-}
 
 @MainActor
 final class Sync: ObservableObject {
@@ -95,7 +82,7 @@ final class Sync: ObservableObject {
   // MARK: account
 
   func use(_ a: SyncAccount?, persist: Bool = true) {
-    if persist { SyncKeychain.save(a) }
+    if persist { SyncKeychain.mac.save(a) }
     account = a
     devices.reset()
     generation += 1
@@ -121,7 +108,7 @@ final class Sync: ObservableObject {
   /// The same membership with newer keys: nothing restarts.
   func adopted(_ a: SyncAccount) {
     guard account?.device == a.device, a.epoch > account!.epoch else { return }
-    if self === Sync.shared { SyncKeychain.save(a) }
+    if self === Sync.shared { SyncKeychain.mac.save(a) }
     account = a
   }
 
@@ -278,11 +265,6 @@ final class Sync: ObservableObject {
     }
   }
 
-  /// A sealed record bigger than this stays on this device: the relay refuses it (its MAX_DATA).
-  nonisolated static let maxSealedRecord = 400_000
-  /// One POST stays well under the relay's 10 MB body limit.
-  nonisolated static let maxBatchBytes = 8_000_000
-
   private func push(_ paired: SyncAccount) async throws -> Int {
     var a = paired
     var pushed = 0
@@ -290,7 +272,7 @@ final class Sync: ObservableObject {
       let pending = try store.pendingSync(limit: 200)
       if pending.isEmpty { return pushed }
       a = current(a)  // the pull may have brought a new key
-      let (batch, envelopes, tooBig) = try Self.pack(
+      let (batch, envelopes, tooBig) = try SyncWire.pack(
         pending, writer: store.deviceId, epoch: a.epoch
       ) {
         try a.seal(try JSONEncoder().encode($0), id: $0.id)

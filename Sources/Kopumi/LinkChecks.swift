@@ -1,5 +1,6 @@
 // T21 checks: LinkCleaner against protocol/vectors/links.json (the same file Android runs).
 import AppKit
+import KopumiCore
 
 private struct LinkVector: Decodable {
   let `in`: String
@@ -45,9 +46,7 @@ func checkLinkCleaner() throws {
 
   // forPaste: never a secret, a picture or files; off with the pref
   func clip(_ text: String, kind: ClipKind = .url, sensitive: Bool = false) -> Clip {
-    Clip(
-      id: "c", kind: kind, text: text, title: nil, sourceApp: nil, sensitive: sensitive,
-      lastUsedAt: 0)
+    Clip(id: "c", kind: kind, text: text, sensitive: sensitive)
   }
   let dirty = "https://youtu.be/x?si=1"
   precondition(LinkCleaner.forPaste(clip(dirty), enabled: true)?.text == "https://youtu.be/x")
@@ -89,8 +88,7 @@ private func checkLinkPastes() throws {
   hud.set(3, forKey: "cleanedLinkHUDs")  // no toast windows from checks
   let dirty = "See https://www.youtube.com/watch?v=x&si=abc&utm_source=y now"
   let clean = "See https://www.youtube.com/watch?v=x now"
-  let rich = Clip(
-    id: "r", kind: .text, text: dirty, title: nil, sourceApp: nil, sensitive: false, lastUsedAt: 0)
+  let rich = Clip(id: "r", kind: .text, text: dirty, sensitive: false)
   let blobs: [Blob] = [
     ("public.html", Data("<a href=\"https://www.youtube.com/watch?v=x&si=abc\">l</a>".utf8)),
     ("public.rtf", Data("{\\rtf1 x}".utf8)),
@@ -103,9 +101,7 @@ private func checkLinkPastes() throws {
   _ = Paster.paste(rich, blobs: blobs, target: "com.apple.TextEdit", forcePlain: true, post: false)
   precondition(pb.string(forType: .string) == dirty && pb.data(forType: .html) == nil, "original")
   // a secret is never rewritten
-  let secret = Clip(
-    id: "s", kind: .url, text: "https://e.com/?fbclid=1", title: nil, sourceApp: nil,
-    sensitive: true, lastUsedAt: 0)
+  let secret = Clip(id: "s", kind: .url, text: "https://e.com/?fbclid=1", sensitive: true)
   precondition(Paster.paste(secret, blobs: [], post: false) == 0, "secret untouched")
   precondition(pb.string(forType: .string) == "https://e.com/?fbclid=1")
 

@@ -1,4 +1,5 @@
 // The panel's action rows (split out of PanelView.swift).
+import KopumiCore
 import SwiftUI
 
 struct ActionList: View {

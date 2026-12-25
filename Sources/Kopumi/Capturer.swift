@@ -1,5 +1,6 @@
 // The one writer for captures: builds clips off the main thread and stores them in order.
 import Foundation
+import KopumiCore
 import UniformTypeIdentifiers
 
 /// Serial: hashing, secret regexes, file reads and SQLite writes for every copy, screenshot and
@@ -46,7 +47,7 @@ actor Capturer {
     let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
     guard size <= ImagePipeline.maxInputBytes,
       let data = FileManager.default.contents(atPath: path),
-      let clip = Watcher.imageClip(
+      let clip = imageClip(
         data, uti: (UTType(filenameExtension: (path as NSString).pathExtension) ?? .png).identifier,
         sourceApp: "com.apple.screenshot.launcher")
     else { return nil }

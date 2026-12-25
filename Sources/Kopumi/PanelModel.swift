@@ -1,5 +1,6 @@
 // Panel state: search results, selection, and running clip actions.
 import AppKit
+import KopumiCore
 import UniformTypeIdentifiers
 
 @MainActor

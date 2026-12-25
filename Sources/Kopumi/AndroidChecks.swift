@@ -1,6 +1,7 @@
 // T37 self-checks (`--check`): what Settings → Android accepts, which adb it picks, and what it runs.
 // `--check-adb <ip:port>` runs the real grant on a connected test device or emulator.
 import Foundation
+import KopumiCore
 
 func checkAdbGrant() {
   for ok in ["192.168.1.5:37123", "10.0.0.1:1", "[fe80::1]:65535", "[2001:db8::10]:5555"] {

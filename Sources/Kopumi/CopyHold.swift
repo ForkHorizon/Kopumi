@@ -2,6 +2,7 @@
 // with the actions for what was just copied. The pure machine, its tap-thread half and the wait
 // for the copy to land.
 import AppKit
+import KopumiCore
 import Synchronization
 
 /// ⌘C down → still held after the delay → open the actions. Never swallows a fresh key-down: only

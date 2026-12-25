@@ -1,6 +1,7 @@
 // T31 Settings: the ⌥⇧⌘V toggle and the Smart paste recorder, with a check of the last app's menus.
 import AppKit
 import ApplicationServices
+import KopumiCore
 import SwiftUI
 
 struct ChordSection: View {

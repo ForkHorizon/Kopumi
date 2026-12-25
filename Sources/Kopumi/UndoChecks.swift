@@ -1,5 +1,6 @@
 // T18 self-checks: smart joiner, UndoCenter, hidden rows (deferred delete / clear), global ⌘⌥Z.
 import AppKit
+import KopumiCore
 import SQLite3
 
 @MainActor

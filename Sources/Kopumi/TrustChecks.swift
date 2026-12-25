@@ -1,5 +1,6 @@
 // T00 trust hotfix self-checks (H1–H7), part of `Kopumi --check`. Sync ones (H8, H9) are in SyncChecks.swift.
 import AppKit
+import KopumiCore
 import SQLite3
 
 /// Keys typed behind a ⌘V go out after the paste, in the order typed; nothing armed = nothing sent.
@@ -170,9 +171,8 @@ func checkSecretFlagAndFTS() throws {
     try s.clips(ids: [id], now: 0).first?.sensitive == true && hits(s) == 0, "MAX keeps the flag")
   // A record from a device that didn't flag it.
   let remote = SyncRecord(
-    id: "01936c2e-7b1a-7c00-8000-000000000501", createdAt: 4, updatedAt: 4, lastUsedAt: 4,
-    deviceId: "phone", kind: "text", text: "ghp_" + String(repeating: "c", count: 36),
-    contentHash: "text:remote-secret", pinned: false, deleted: false)
+    id: "01936c2e-7b1a-7c00-8000-000000000501", deviceId: "phone", at: 4,
+    text: "ghp_" + String(repeating: "c", count: 36), contentHash: "text:remote-secret")
   try s.applyRemote(remote, now: 4)
   expect(try s.clips(ids: [remote.id], now: 0).first?.sensitive == true, "remote secret flagged")
   expect(try s.pendingSync(limit: 9).isEmpty, "remote secret never pushed")
@@ -200,10 +200,8 @@ func checkSecretFlagAndFTS() throws {
         kind: .text, text: text, contentHash: Watcher.hash("text", Data(text.utf8)), sensitive: true
       ), now: 10)
     let twin = SyncRecord(
-      id: "00000000-0000-7000-8000-000000000001", createdAt: 11, updatedAt: 11, lastUsedAt: 11,
-      deviceId: "phone", kind: "text", text: text,
-      contentHash: Watcher.hash("text", Data(text.utf8)),
-      pinned: false, deleted: false)
+      id: "00000000-0000-7000-8000-000000000001", deviceId: "phone", at: 11, text: text,
+      contentHash: Watcher.hash("text", Data(text.utf8)))
     try t.applyRemote(twin, now: 12)
     expect(try t.clips(ids: [twin.id], now: 0).first?.sensitive == true, "kept twin is flagged")
     expect(try t.clip(id: local) == nil, "local copy gave way")

@@ -1,5 +1,6 @@
 // Dev tool: `Kopumi --snapshot <dir>` renders the panel offscreen to PNGs (light/dark, two states).
 import AppKit
+import KopumiCore
 import SwiftUI
 
 @MainActor
@@ -461,13 +462,11 @@ func panel(_ model: PanelModel) -> some View {
 @MainActor
 private func snapshotRemote(_ store: Store, _ model: PanelModel, _ dir: String) throws {
   let used = store.hlc.lastSeen + 1  // above the samples (their HLC stamps are all near now)
-  _ = try store.applyRemote(
-    SyncRecord(
-      id: "01936c2e-0000-7000-8000-0000000000aa", createdAt: used, updatedAt: used,
-      lastUsedAt: used,
-      deviceId: "phone", kind: "text", text: "Meet at the north entrance, 7:30",
-      contentHash: "remote",
-      pinned: false, deleted: false, lastUsedBy: "phone"))
+  var remote = SyncRecord(
+    id: "01936c2e-0000-7000-8000-0000000000aa", deviceId: "phone", at: used,
+    text: "Meet at the north entrance, 7:30", contentHash: "remote")
+  remote.lastUsedBy = "phone"
+  _ = try store.applyRemote(remote)
   model.reset()
   model.selection = 1
   try render(panel(model), "\(dir)/panel-remote-light.png", .aqua)
@@ -491,7 +490,7 @@ func settleThumbs(_ model: PanelModel, selecting kind: ClipKind? = nil) {
 func snapshotLossyImage(to dir: String) throws {
   let store = try Store(path: ":memory:", deviceId: "snapshot")
   try store.upsert(NewClip(kind: .text, text: "older", contentHash: "older"), now: 1)
-  var pic = Watcher.imageClip(
+  var pic = imageClip(
     encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: "com.apple.Preview")!
   pic.meta["lossy"] = "1"
   try store.upsert(pic)
@@ -507,16 +506,14 @@ func snapshotLossyImage(to dir: String) throws {
 func snapshotCloudImage(to dir: String) throws {
   let store = try Store(path: ":memory:", deviceId: "snapshot")
   try store.upsert(NewClip(kind: .text, text: "copied on this Mac", contentHash: "local"), now: 1)
-  let pic = Watcher.imageClip(
+  let pic = imageClip(
     encoded(testImage(320, 200), .png), uti: "public.png", sourceApp: "com.apple.Preview")!
   let meta = String(data: try JSONEncoder().encode(pic.meta), encoding: .utf8)
   let t = nowMs()
-  try store.applyRemote(
-    SyncRecord(
-      id: uuidv7(now: t), createdAt: t, updatedAt: t, lastUsedAt: t, deviceId: "phone",
-      kind: "image", sourceApp: nil, text: nil, title: nil, meta: meta,
-      contentHash: pic.contentHash, pinned: false, derivedFrom: nil, deleted: false,
-      lastUsedBy: "phone"))
+  var remote = SyncRecord(
+    id: uuidv7(now: t), deviceId: "phone", at: t, contentHash: pic.contentHash)
+  (remote.kind, remote.meta, remote.lastUsedBy) = ("image", meta, "phone")
+  try store.applyRemote(remote)
   let model = PanelModel(store: store, embedder: Embedder())
   model.reset()
   for c in model.clips { _ = model.cloudThumb(c) }

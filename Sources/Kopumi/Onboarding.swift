@@ -1,4 +1,5 @@
 // T35: the Readiness window: live permission rows, then the practice once the keyboard hook works.
+import KopumiCore
 import SwiftUI
 
 /// One checklist row; the first-run window and Settings ▸ Status show the same ones.

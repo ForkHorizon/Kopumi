@@ -1,5 +1,6 @@
 // T02 self-checks: capture, writes and enrichment off the main thread (part of `Kopumi --check`).
 import AppKit
+import KopumiCore
 import SQLite3
 import UniformTypeIdentifiers
 
@@ -65,8 +66,9 @@ func checkCaptureParity() throws {
   same(
     Watcher.capture(pb, sourceApp: nil),
     NewClip(
-      kind: .url, text: "https://example.com/a", meta: url.meta,
-      contentHash: Watcher.hash("text", Data("https://example.com/a".utf8))), "url")
+      kind: .url, text: "https://example.com/a",
+      contentHash: Watcher.hash("text", Data("https://example.com/a".utf8))
+    ).with(meta: url.meta), "url")
   // A secret: flagged, rich text dropped.
   let secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"
   pb.clearContents()
@@ -75,8 +77,9 @@ func checkCaptureParity() throws {
   same(
     Watcher.capture(pb, sourceApp: nil),
     NewClip(
-      kind: classify(secret).kind, text: secret, meta: classify(secret).meta,
-      contentHash: Watcher.hash("text", Data(secret.utf8)), sensitive: true), "secret")
+      kind: classify(secret).kind, text: secret,
+      contentHash: Watcher.hash("text", Data(secret.utf8)), sensitive: true
+    ).with(meta: classify(secret).meta), "secret")
   // Image bytes.
   let rep = NSBitmapImageRep(
     bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
@@ -87,9 +90,10 @@ func checkCaptureParity() throws {
   same(
     Watcher.capture(pb, sourceApp: "x"),
     NewClip(
-      kind: .image, text: nil, sourceApp: "x", meta: pngMeta(png),
+      kind: .image, text: nil, sourceApp: "x",
       contentHash: Watcher.hash("image", png),
-      blobs: [(NSPasteboard.PasteboardType.png.rawValue, png)]), "image")
+      blobs: [(NSPasteboard.PasteboardType.png.rawValue, png)]
+    ).with(meta: pngMeta(png)), "image")
   // Concealed (password manager): nothing at all.
   pb.clearContents()
   pb.setString("hunter2", forType: .string)
@@ -126,9 +130,10 @@ private func checkCaptureParityFiles(_ pb: NSPasteboard, png: Data) throws {
   same(
     Watcher.capture(pb, sourceApp: nil),
     NewClip(
-      kind: .files, text: file.path, meta: ["count": "1", "file": "notes.txt", "bytes": "9"],
+      kind: .files, text: file.path,
       contentHash: Watcher.hash("files", Data((file.path + stamp).utf8)),
-      blobs: [(UTType.plainText.identifier, Data("file body".utf8))]), "small file")
+      blobs: [(UTType.plainText.identifier, Data("file body".utf8))]
+    ).with(meta: ["count": "1", "file": "notes.txt", "bytes": "9"]), "small file")
   // One image file: an image clip plus its file URL.
   let picture = URL(fileURLWithPath: dir + "/shot.png")
   try png.write(to: picture)
@@ -137,12 +142,13 @@ private func checkCaptureParityFiles(_ pb: NSPasteboard, png: Data) throws {
   same(
     Watcher.capture(pb, sourceApp: nil),
     NewClip(
-      kind: .image, text: nil, meta: pngMeta(png).merging(["file": "shot.png"]) { a, _ in a },
+      kind: .image, text: nil,
       contentHash: Watcher.hash("image", png),
       blobs: [
         (UTType.png.identifier, png),
         (NSPasteboard.PasteboardType.fileURL.rawValue, Data(picture.absoluteString.utf8)),
-      ]), "image file")
+      ]
+    ).with(meta: pngMeta(png).merging(["file": "shot.png"]) { a, _ in a }), "image file")
 }
 
 /// A 10 MB copy: the main-thread part only reads the pasteboard; the Capturer builds and stores it.
@@ -351,9 +357,8 @@ func checkTwoConnections() async throws {
         let t = Int64(i + 1)
         try s.applyRemote(
           SyncRecord(
-            id: uuidv7(now: t), createdAt: t, updatedAt: t, lastUsedAt: t, deviceId: "phone",
-            kind: "text", text: "remote \(i)", contentHash: "remote:\(i)", pinned: false,
-            deleted: false))
+            id: uuidv7(now: t), deviceId: "phone", at: t, text: "remote \(i)",
+            contentHash: "remote:\(i)"))
       }
     }
     return seen

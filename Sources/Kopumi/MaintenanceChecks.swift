@@ -1,6 +1,7 @@
 // T09 self-checks: shredding (raw file bytes), incremental auto-vacuum, tombstone purge rules,
 // the maintenance budget, the FTS integrity check and corruption self-repair.
 import Foundation
+import KopumiCore
 import SQLite3
 
 @MainActor
@@ -111,9 +112,8 @@ private func checkTombstonePurge(_ path: String) throws {
   let remote = try s.upsert(textClip("remote"), now: 7)
   try s.tombstone(where: "id=?", [remote], now: 8, sync: false)  // as prune does
   expect(try s.int("SELECT localOnly FROM clips WHERE id='\(remote)'") == 1, "local first")
-  let r = SyncRecord(
-    id: remote, createdAt: 7, updatedAt: now - day, lastUsedAt: 7, deviceId: "phone", kind: "text",
-    contentHash: "deleted:" + remote, pinned: false, deleted: true)
+  var r = SyncRecord(id: remote, deviceId: "phone", at: 7, contentHash: "deleted:" + remote)
+  (r.updatedAt, r.deleted) = (now - day, true)
   try s.applyRemote(r, now: now)
   expect(
     try s.int("SELECT localOnly FROM clips WHERE id='\(remote)'") == 0, "remote tombstone is synced"

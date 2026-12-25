@@ -2,6 +2,7 @@
 // browser site remembers the choice after two picks, and "Copy as Markdown". Kept out of
 // PanelModel/PanelView so they stay small.
 import AppKit
+import KopumiCore
 
 struct MarkdownState {
   /// ⌥M pressed on this clip: its Markdown is on or off, whatever the default.

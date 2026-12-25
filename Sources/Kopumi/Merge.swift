@@ -1,5 +1,6 @@
 // Double ⌘C: append the new selection to the clip before it, guarded, undoable (T00 H1, T18).
 import AppKit
+import KopumiCore
 
 extension Watcher {
   /// The copy the second press of a double Cmd+C at `pressAt` stored, or nil when unsure: it stored
@@ -77,10 +78,13 @@ extension Watcher {
       !nonText.contains(new.kind), let a = previous.text, let b = new.text, a != b
     else { return nil }
     let text = a + joiner(a, b) + b
-    return NewClip(
+    var merged = NewClip(
       kind: classify(text).kind, text: text, sourceApp: new.sourceApp,
-      meta: new.meta["src"] != nil && new.meta["src"] == previous.meta["src"]  // T33: one page
-        ? new.meta.filter { SourceContext.keys.contains($0.key) } : [:],
-      contentHash: hash("text", Data(text.utf8)), derivedFrom: previous.id)
+      contentHash: hash("text", Data(text.utf8)))
+    if new.meta["src"] != nil, new.meta["src"] == previous.meta["src"] {  // T33: one page
+      merged.meta = new.meta.filter { SourceContext.keys.contains($0.key) }
+    }
+    merged.derivedFrom = previous.id
+    return merged
   }
 }

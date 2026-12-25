@@ -1,5 +1,6 @@
 // App entry: wiring, menu bar item, and the clip history menu.
 import AppKit
+import KopumiCore
 import Network
 import UniformTypeIdentifiers
 
@@ -421,7 +422,7 @@ NotificationCenter.default.addObserver(
 watcher.onPending = { panelController.model.pendingChanged($0) }
 Paster.onCleanWrite = { watcher.lastCount = $0 }  // T21: the tap's cleaned link
 Paster.onCodePaste = { try? store.expireSoon(id: $0) }  // T23: the tap's code from a message
-let sync = Sync(store: store, account: SyncKeychain.load())
+let sync = Sync(store: store, account: SyncKeychain.mac.load())
 Sync.shared = sync
 sync.onChange = refreshStatusIcon
 /// A fresh remote picture picked before it downloaded (T14): applied when BlobFetcher brings it.

@@ -1,6 +1,7 @@
 // T11 checks: freshness/echo shared vectors, the echo ring on private pasteboards (never `.general`),
 // and the Watcher end to end. Part of --check (split out of SyncChecks.swift).
 import AppKit
+import KopumiCore
 
 private struct FreshnessVectors: Decodable {
   struct Pick: Decodable {
@@ -120,11 +121,10 @@ func checkEchoWatcher() async throws {
     var changes = 0
     w.onChange = { changes += 1 }
     let used = nowMs() - 1_000
-    let r = SyncRecord(
-      id: "01936c2e-0000-7000-8000-00000000e001", createdAt: used, updatedAt: used,
-      lastUsedAt: used, deviceId: "phone", kind: "text", text: "phone text",
-      contentHash: Watcher.hash("text", Data("phone text".utf8)), pinned: false, deleted: false,
-      lastUsedBy: "phone")
+    var r = SyncRecord(
+      id: "01936c2e-0000-7000-8000-00000000e001", deviceId: "phone", at: used, text: "phone text",
+      contentHash: Watcher.hash("text", Data("phone text".utf8)))
+    r.lastUsedBy = "phone"
     _ = try store.applyRemote(r)
     try store.markSynced(try store.pendingSync(limit: 100))
     let item = NSPasteboardItem()
@@ -170,9 +170,9 @@ func checkEchoWatcher() async throws {
 /// T11 picks: only a live pull (WS hint) under 2 min, never past the skew cap; the panel badge.
 func checkFreshPick() {
   func rec(_ id: String, _ dev: String, _ used: Int64, kind: String = "text") -> SyncRecord {
-    SyncRecord(
-      id: id, createdAt: used, updatedAt: used, lastUsedAt: used, deviceId: dev, kind: kind,
-      text: "t", contentHash: id, pinned: false, deleted: false, lastUsedBy: dev)
+    var r = SyncRecord(id: id, deviceId: dev, at: used, text: "t", contentHash: id)
+    (r.kind, r.lastUsedBy) = (kind, dev)
+    return r
   }
   let now: Int64 = 1_000_000_000
   let b = rec("b", "phone", now - 1_000)
@@ -194,8 +194,8 @@ func checkFreshPick() {
   precondition(!Sync.isLive(hintAt: 0, pullAt: now), "no hint")
   // The panel badge: last used elsewhere in the last 10 min.
   var c = Clip(
-    id: "c", kind: .image, text: nil, title: nil, sourceApp: "Screenshot", sensitive: false,
-    lastUsedAt: now - 12_000)
+    id: "c", kind: .image, text: nil, sensitive: false, lastUsedAt: now - 12_000)
+  c.sourceApp = "Screenshot"
   precondition(remoteBadge(c, now: now) == nil, "used here: no badge")
   c.lastUsedElsewhere = true
   precondition(

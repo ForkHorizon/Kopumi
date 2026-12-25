@@ -2,6 +2,7 @@
 // whose kind fits it) go in rows 1–2, each with a "why" caption. Deterministic, local-only, never
 // synced (the v9 tables have no dirty column and SyncStore never reads them).
 import AppKit
+import KopumiCore
 import SQLite3
 import SwiftUI
 

@@ -1,5 +1,6 @@
 // T19 trust cues: where ↩ pastes and how, app names and icons looked up off the render path.
 import AppKit
+import KopumiCore
 
 /// App names and icons by bundle id, and the held-modifier hint filter. The panel observes it.
 @MainActor

@@ -1,5 +1,6 @@
 // Global keyboard tap (its Cmd+V state machine is in HoldMachine.swift).
 import AppKit
+import KopumiCore
 import Synchronization
 import os
 

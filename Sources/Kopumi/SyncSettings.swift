@@ -1,5 +1,6 @@
 // Settings → Sync: turn on or join, status, options, unpair. Devices: SyncDeviceSettings.swift.
 import AppKit
+import KopumiCore
 import SwiftUI
 
 /// Text field state (ObservableObject: @State is a macro the Command Line Tools can't expand).

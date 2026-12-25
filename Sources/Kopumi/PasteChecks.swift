@@ -1,9 +1,9 @@
 // T19 checks: the ↩ label, ⌥↩, the hint filter and what Paster writes all come from one pastePlan.
 import AppKit
+import KopumiCore
 
 private func c(_ text: String?, _ kind: ClipKind = .text, secret: Bool = false) -> Clip {
-  Clip(
-    id: "p", kind: kind, text: text, title: nil, sourceApp: nil, sensitive: secret, lastUsedAt: 0)
+  Clip(id: "p", kind: kind, text: text, sensitive: secret)
 }
 
 private let rtf: Set<String> = ["public.rtf"]
@@ -132,11 +132,10 @@ private func checkPanelPlan() throws {
     let mine = try store.clip(id: id)
     precondition(mine?.deviceId == "check" && mine?.blobTypes == ["public.rtf"], "cols 11, 12")
     let t = store.hlc.lastSeen + 1
-    _ = try store.applyRemote(
-      SyncRecord(
-        id: uuidv7(now: t), createdAt: t, updatedAt: t, lastUsedAt: t, deviceId: "phone",
-        kind: "text", text: "from the phone", contentHash: "phone", pinned: false, deleted: false,
-        lastUsedBy: "phone"))
+    var r = SyncRecord(
+      id: uuidv7(now: t), deviceId: "phone", at: t, text: "from the phone", contentHash: "phone")
+    r.lastUsedBy = "phone"
+    _ = try store.applyRemote(r)
     let model = PanelModel(store: store, embedder: Embedder())
     model.reset()
     let remote = model.clips.first { $0.text == "from the phone" }

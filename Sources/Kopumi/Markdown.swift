@@ -1,6 +1,7 @@
 // T32: rich text ↔ Markdown, deterministic and local. Pure (no UI), never on the capture path:
 // conversions run lazily, when the panel previews or pastes a clip.
 import AppKit
+import KopumiCore
 
 /// Inputs bigger than this are never converted: the paste stays as before.
 let markdownMaxBytes = 2_000_000
@@ -72,9 +73,7 @@ func markdownVariant(_ clip: Clip, _ r: MarkdownResult) -> (Clip, [Blob]) {
     case .markdown(let md): (md, [])
     case .rich(let html, let rtf, let t): (t, [("public.rtf", rtf), ("public.html", html)])
     }
-  let c = Clip(
-    id: clip.id, kind: clip.kind, text: text, title: nil, sourceApp: clip.sourceApp,
-    sensitive: false, lastUsedAt: clip.lastUsedAt)
+  let c = clip.carrying(text, kind: clip.kind, sensitive: false)
   return (c, blobs)
 }
 

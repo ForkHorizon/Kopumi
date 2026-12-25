@@ -1,11 +1,11 @@
 // Instant rule-based clip typing, secret detection, and context-aware paste rules.
 import Foundation
 
-enum ClipKind: String, CaseIterable {
+public enum ClipKind: String, CaseIterable, Sendable {
   case text, url, email, phone, address, date, color, json, code, table, image, files
   case otp  // T23: a one-time code (Otp.swift); never synced, so older devices never see it
 
-  var symbol: String {
+  public var symbol: String {
     switch self {
     case .text: "text.alignleft"
     case .url: "link"
@@ -24,100 +24,26 @@ enum ClipKind: String, CaseIterable {
   }
 }
 
-struct Classification: Equatable {
-  var kind: ClipKind
-  var meta: [String: String] = [:]
+public struct Classification: Equatable, Sendable {
+  public var kind: ClipKind
+  public var meta: [String: String] = [:]
 }
 
-let terminalApps: Set<String> = [
+public let terminalApps: Set<String> = [
   "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
   "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
 ]
-let editorApps: Set<String> = [
+public let editorApps: Set<String> = [
   "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed",
   "com.sublimetext.4", "com.panic.Nova",
 ]
 
-func isCodeApp(_ bundle: String) -> Bool {
+public func isCodeApp(_ bundle: String) -> Bool {
   terminalApps.contains(bundle) || editorApps.contains(bundle) || bundle.hasPrefix("com.jetbrains.")
 }
 
-enum PasteStyle: Equatable {
-  case asCopied  // every representation we stored (rich text etc.)
-  case plain  // string only
-  case terminal  // string only, trailing newlines dropped so a paste never runs a command
-}
-
-// Rich apps (Slack, Notion, Mail…) take the rich copy as is; Markdown (T32) is never automatic there:
-// it is ⌥M in the panel, on by default only where `markdownOffer` says so (Markdown.swift).
-func pasteStyle(for bundle: String?, forcePlain: Bool) -> PasteStyle {
-  guard let bundle else { return forcePlain ? .plain : .asCopied }
-  if terminalApps.contains(bundle) { return .terminal }
-  return forcePlain || isCodeApp(bundle) ? .plain : .asCopied
-}
-
-/// T19: the one paste decision. `Paster.paste` writes `style`; the panel shows `label` (what lands).
-struct PastePlan: Equatable {
-  var style: PasteStyle
-  var label: String
-  /// T20: hidden characters a terminal paste drops (the HUD and "· cleaned" say so).
-  var cleaned = 0
-}
-
-let richTypes: Set<String> = ["public.rtf", "public.html"]
-
-func pastePlan(
-  for clip: Clip, blobTypes: Set<String>, target: String?, forcePlain: Bool,
-  clean: Bool = Prefs.terminalClean
-) -> PastePlan {
-  let style = pasteStyle(for: target, forcePlain: forcePlain)
-  // Mirrors Paster.write's branches: pictures always go as pictures, secrets as their string.
-  if clip.kind == .image { return .init(style: style, label: "image") }
-  if style == .terminal {
-    let t = clip.text ?? ""
-    let safe = clean ? terminalSafe(t) : (text: dropTrailingNewlines(t), removed: 0)
-    let n = safe.text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
-    let label = n == 1 ? "plain, 1 line" : "plain, \(n) lines"
-    return .init(
-      style: style, label: label + (safe.removed > 0 ? " · cleaned" : ""), cleaned: safe.removed)
-  }
-  if style == .plain { return .init(style: style, label: "plain text") }
-  if clip.sensitive { return .init(style: style, label: "") }
-  if clip.kind == .files, let paths = clip.text {
-    let n = paths.split(separator: "\n").count
-    return .init(style: style, label: n == 0 ? "" : n == 1 ? "file" : "\(n) files")
-  }
-  return .init(style: style, label: blobTypes.isDisjoint(with: richTypes) ? "" : "formatted")
-}
-
-/// ⌥↩'s plan, only when it changes what lands: an empty label means only the string is written,
-/// the same as plain.
-func plainAlternative(for clip: Clip, blobTypes: Set<String>, target: String?) -> PastePlan? {
-  let main = pastePlan(for: clip, blobTypes: blobTypes, target: target, forcePlain: false)
-  let plain = pastePlan(for: clip, blobTypes: blobTypes, target: target, forcePlain: true)
-  return main.label.isEmpty || main.label == plain.label ? nil : plain
-}
-
-/// "Paste to Slack · formatted"; just "Paste" when the target is unknown (no promise we can't keep).
-func pasteHint(app: String?, _ plan: PastePlan) -> String {
-  guard let app else { return "Paste" }
-  return "Paste to \(app)" + (plan.label.isEmpty ? "" : " · \(plan.label)")
-}
-
-/// `clean`: T20's hidden-character filter for terminals (Settings can turn it off).
-func pasteText(_ text: String, _ style: PasteStyle, clean: Bool = Prefs.terminalClean) -> String {
-  guard style == .terminal else { return text }
-  return clean ? terminalSafe(text).text : dropTrailingNewlines(text)
-}
-
-func dropTrailingNewlines(_ text: String) -> String {
-  var t = Substring(text)
-  while let last = t.last, last.isNewline { t.removeLast() }
-  return String(t)
-}
-
 /// Instant, rule-based type detection. No LLM on the copy path.
-func classify(_ raw: String, sourceApp: String? = nil) -> Classification {
+public func classify(_ raw: String, sourceApp: String? = nil) -> Classification {
   let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !s.isEmpty else { return .init(kind: .text) }
 
@@ -187,7 +113,7 @@ private func looksLikeCode(_ s: String, sourceApp: String?) -> Bool {
 
 /// Known token formats. Group 1, when present, is the prefix a masked label may show.
 /// The patterns below are constants that `--check` runs, so a typo crashes there, not later.
-func re(_ pattern: String) -> Regex<AnyRegexOutput> {
+public func re(_ pattern: String) -> Regex<AnyRegexOutput> {
   do { return try Regex(pattern) } catch { preconditionFailure("bad regex \(pattern): \(error)") }
 }
 
@@ -272,13 +198,13 @@ private func secretLikeValue(_ v: String, hashOK: Bool) -> Bool {
   return entropy(v) >= minEntropy
 }
 
-struct SecretMatch {
-  let kind: String
+public struct SecretMatch: Sendable {
+  public let kind: String
   let prefix: String?  // a known token prefix, safe to show
-  let value: String  // the secret itself
+  public let value: String  // the secret itself
 }
 
-func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
+public func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
   let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   if isHashOrUUID(s) { return nil }  // never a secret
   for (re, kind) in secretPatterns {
@@ -327,7 +253,7 @@ nonisolated(unsafe) private let cardNumber = re("\\b(?:\\d[ \\-]?){12,18}\\d\\b"
 
 /// T29: every secret in a longer text, sorted and merged where they overlap: token formats, keyed
 /// values (`api_key=…`, Bearer, `.env`) and Luhn-valid card numbers. Masked before a cloud CLI.
-func secretRanges(_ s: String) -> [Range<String.Index>] {
+public func secretRanges(_ s: String) -> [Range<String.Index>] {
   var found = (maskOnly + secretPatterns.map(\.0)).flatMap { s.matches(of: $0).map(\.range) }
   for (re, kind) in secretContexts {
     for m in s.matches(of: re) {
@@ -351,16 +277,16 @@ func secretRanges(_ s: String) -> [Range<String.Index>] {
 }
 
 /// What kind of secret this is ("Stripe key", "password", …), or nil when it isn't one.
-func secretKind(_ s: String, sourceApp: String?) -> String? {
+public func secretKind(_ s: String, sourceApp: String?) -> String? {
   secretMatch(s, sourceApp: sourceApp)?.kind
 }
 
 /// Likely secret: API keys, tokens, private keys, card numbers.
-func isSensitive(_ s: String) -> Bool { secretKind(s, sourceApp: nil) != nil }
+public func isSensitive(_ s: String) -> Bool { secretKind(s, sourceApp: nil) != nil }
 
 /// A secret's one-line label: `sk_live_…9f2A`, else `•••• card · …1111`. Never the value; a
 /// password never shows its end (half of a short one).
-func maskedLabel(_ text: String?, sourceApp: String?) -> String {
+public func maskedLabel(_ text: String?, sourceApp: String?) -> String {
   // ponytail: the first 4 KB decide; a huge clip marked by hand doesn't run every regex per render.
   let m = secretMatch(String((text ?? "").prefix(4096)), sourceApp: sourceApp)
   let kind = m?.kind ?? "secret"
@@ -371,7 +297,7 @@ func maskedLabel(_ text: String?, sourceApp: String?) -> String {
 }
 
 /// The searchable stand-in for a secret's text: "secret Stripe key from 1Password".
-func secretTitle(kind: String?, app: String?) -> String {
+public func secretTitle(kind: String?, app: String?) -> String {
   (["secret", kind] + [app.map { "from " + $0 }]).compactMap { $0 }.joined(separator: " ")
 }
 

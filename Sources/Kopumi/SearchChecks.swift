@@ -1,6 +1,7 @@
 // T25 self-checks: the shared filter grammar (protocol/vectors/search-grammar.json), the store's
 // filters and facets, and the panel's pills, ghost row and implicit kind.
 import AppKit
+import KopumiCore
 
 private struct GrammarVectors: Decodable {
   struct Parse: Decodable {

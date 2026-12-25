@@ -1,6 +1,7 @@
 // T33 self-checks: cleaning, labels, fragments, citations, `from:`, what is stored and synced, and
 // the capture path with a stand-in for Accessibility (part of `Kopumi --check`), plus snapshots.
 import AppKit
+import KopumiCore
 
 private let prURL = "https://github.com/apple/swift/pull/123"
 private let prLabel = "github.com › apple/swift › PR #123"
@@ -174,9 +175,9 @@ private func checkTextFragments() {
 @MainActor
 private func checkSourceOpening() throws {
   func clip(_ src: String, app: String? = nil, kind: ClipKind = .text) -> Clip {
-    Clip(
-      id: "1", kind: kind, text: "hi there", title: nil, sourceApp: app, sensitive: false,
-      lastUsedAt: 0, meta: ["src": src])
+    var c = Clip(id: "1", kind: kind, text: "hi there", sensitive: false)
+    (c.sourceApp, c.meta) = (app, ["src": src])
+    return c
   }
   expect(
     sourceOpening(clip(prURL)) == .open(URL(string: prURL + "#:~:text=hi%20there")!), "web")

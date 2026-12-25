@@ -1,6 +1,7 @@
 // Picture and file downloads (T14), out of the sync loop: text records are applied, pushed and
 // auto-applied at once, and pictures follow. 3 downloads at a time, one per id, fresh first.
 import Foundation
+import KopumiCore
 
 /// Download priority, higher first.
 enum BlobPriority: Int, Comparable {

@@ -1,6 +1,7 @@
 // T20 checks: hidden characters dropped for terminals (RTL marks and emoji joiners kept), the risk
 // regexes, the provenance gate, warn-once and ⌥↩ commented out.
 import AppKit
+import KopumiCore
 
 @MainActor
 func checkTerminalSafety() throws {
@@ -28,9 +29,7 @@ private func checkTerminalClean() {
   precondition(pasteText("ls -la\n\n", .terminal) == "ls -la")
   precondition(pasteText("a\u{1B}b\r\n", .terminal, clean: false) == "a\u{1B}b", "toggle off")
   precondition(pasteText("a\u{1B}b", .plain) == "a\u{1B}b", "only terminals are cleaned")
-  let term = Clip(
-    id: "t", kind: .text, text: "echo\u{1B}[31m hi\n", title: nil, sourceApp: nil, sensitive: false,
-    lastUsedAt: 0)
+  let term = Clip(id: "t", kind: .text, text: "echo\u{1B}[31m hi\n", sensitive: false)
   let plan = pastePlan(for: term, blobTypes: [], target: "com.apple.Terminal", forcePlain: false)
   precondition(plan == PastePlan(style: .terminal, label: "plain, 1 line · cleaned", cleaned: 1))
   let raw = pastePlan(
@@ -91,9 +90,9 @@ private func checkTerminalRisk() {
 private func checkTerminalGate() {
   let now: Int64 = 10_000_000
   func clip(_ src: String?, age: Int64, _ text: String = riskyCmd, secret: Bool = false) -> Clip {
-    Clip(
-      id: "w", kind: .code, text: text, title: nil, sourceApp: src, sensitive: secret,
-      lastUsedAt: now - age)
+    var c = Clip(id: "w", kind: .code, text: text, sensitive: secret, lastUsedAt: now - age)
+    c.sourceApp = src
+    return c
   }
   func warns(_ c: Clip, _ target: String? = terminal) -> Bool {
     shouldWarn(clip: c, target: target, now: now)

@@ -1,6 +1,7 @@
 // T35: the 30-second practice with the real ⌘V tap and three demo clips, and the first-week tip for
 // people who only ever tap ⌘V.
 import AppKit
+import KopumiCore
 
 /// What the user's fingers did with the trigger, from `HoldMachine`'s effects (observed only).
 enum HoldGesture: Equatable {
@@ -45,7 +46,7 @@ final class Practice: ObservableObject {
   /// Only here, never in `Store`: the panel shows them while its `demo` is set.
   static let clips: [Clip] = texts.enumerated().map { i, text in
     Clip(
-      id: "demo-\(i + 1)", kind: .text, text: text, title: nil, sourceApp: nil, sensitive: false,
+      id: "demo-\(i + 1)", kind: .text, text: text, sensitive: false,
       lastUsedAt: nowMs() - Int64(i) * 60_000)
   }
 

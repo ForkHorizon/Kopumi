@@ -2,6 +2,7 @@
 // user-bound "Smart paste" chord cleans it first. Both opt-in. The clipboard is put back after,
 // and nothing is stored or synced. Settings and the recorder are in ChordSettings.swift.
 import AppKit
+import KopumiCore
 import Synchronization
 
 enum ChordAction: Sendable, Equatable { case plain, smart }

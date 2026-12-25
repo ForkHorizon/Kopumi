@@ -1,5 +1,6 @@
 // T15 hold-to-cycle self-checks (`--check`).
 import AppKit
+import KopumiCore
 
 private typealias E = HoldMachine.Event
 private let down = E.vDown(trigger: true, isRepeat: false)
@@ -120,9 +121,7 @@ func checkCycleModel() throws {
   expect(model.selection == 2, "step clamps at the bottom")
   model.step(-1)
   // late meaning-based results: frozen while armed
-  let late = Clip(
-    id: "late", kind: .text, text: "late", title: nil, sourceApp: nil, sensitive: false,
-    lastUsedAt: 0)
+  let late = Clip(id: "late", kind: .text, text: "late", sensitive: false)
   model.mergeIn([late])
   expect(model.clips.map(\.id) == ids && model.selection == 1, "rows frozen while armed")
   expect(model.armedId == ids[1], "the commit target is the armed id")

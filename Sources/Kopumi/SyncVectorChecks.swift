@@ -1,6 +1,7 @@
 // Shared protocol vectors replayed on real Stores: sync scenarios and fuzz, and the pure merge cases
 // (split out of SyncChecks.swift; part of --check).
 import Foundation
+import KopumiCore
 import SQLite3
 
 private struct MergeVector: Decodable {

@@ -1,6 +1,7 @@
 // T22: sub-item chips. The selected clip's link, email and phone, pasted alone (⌥1–3) or copied as
 // their own clip (⇧⌥1–3). Computed for one clip at a time, never stored or synced.
 import AppKit
+import KopumiCore
 import SwiftUI
 
 struct SubItem: Equatable {
@@ -124,9 +125,7 @@ extension PanelModel {
   func subClip(_ n: Int) -> Clip? {
     guard let c = selected, chips.indices.contains(n) else { return nil }
     let code = chips[n].kind == .code
-    return Clip(
-      id: c.id, kind: code ? .otp : .text, text: chips[n].value, title: nil, sourceApp: c.sourceApp,
-      sensitive: code, lastUsedAt: c.lastUsedAt)
+    return c.carrying(chips[n].value, kind: code ? .otp : .text, sensitive: code)
   }
 
   /// ⌥1–3: pastes chip `n` alone, as plain text. Nothing new is stored: the source clip moves to the
@@ -157,8 +156,9 @@ extension PanelModel {
     guard let part = subClip(n), !part.sensitive, let v = part.text else { return nil }
     let c = classify(v)
     let new = NewClip(
-      kind: c.kind, text: v, sourceApp: selected?.sourceApp, meta: c.meta,
-      contentHash: Watcher.hash("text", Data(v.utf8)))
+      kind: c.kind, text: v, sourceApp: selected?.sourceApp,
+      contentHash: Watcher.hash("text", Data(v.utf8))
+    ).with(meta: c.meta)
     guard let id = try? store.upsert(new) else { return nil }
     let pb = Paster.pasteboard
     pb.clearContents()
@@ -167,16 +167,6 @@ extension PanelModel {
     Sync.shared?.kick()
     return id
   }
-}
-
-extension Store {
-  /// `type:url` alone also finds clips with a link inside (never a secret, a picture or files), after
-  /// the real links.
-  static let kindOrLink = """
-    (clips.kind=? OR (clips.sensitive=0 AND clips.kind NOT IN ('image','files') \
-    AND (clips.text LIKE '%http://%' OR clips.text LIKE '%https://%')))
-    """
-  static let linksFirst = "clips.kind='url' DESC, "
 }
 
 /// Above the preview text: one capsule per chip; a click pastes it. One line when it fits, else the

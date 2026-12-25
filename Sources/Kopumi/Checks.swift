@@ -1,5 +1,6 @@
 // Self-checks: `Kopumi --check` (logic, no UI) and `Kopumi --check-ai` (real on-device models).
 import AppKit
+import KopumiCore
 import UniformTypeIdentifiers
 
 /// Uses precondition (not assert) so the checks also fail in release builds.
@@ -163,9 +164,9 @@ private func checkCapture() {
 }
 
 func textClip(_ t: String, secret: Bool = false) -> NewClip {
-  NewClip(
-    kind: .text, text: t, contentHash: "text:" + t, sensitive: secret,
-    blobs: [("public.rtf", Data(t.utf8))])
+  var c = NewClip(kind: .text, text: t, contentHash: "text:" + t, sensitive: secret)
+  c.blobs = [("public.rtf", Data(t.utf8))]
+  return c
 }
 
 /// Runs `body` against a throwaway database.
@@ -183,6 +184,9 @@ private func checkStoreBasics() throws {
     try store.upsert(textClip("B"), now: 2)
     let idA2 = try store.upsert(textClip("A"), now: 3)
     precondition(idA2 == idA, "dedupe keeps id")
+    // Two processes share the file (on iOS: the app and its extensions): a write waits, not fails.
+    let wait = try store.int("PRAGMA busy_timeout")
+    precondition(wait >= 2000, "busy_timeout \(wait)")
     let order = try store.recent(limit: 10).map(\.text)
     precondition(order == ["A", "B"], "recent order \(order)")
     let blob = try store.blobs(id: idA).first?.data
@@ -321,9 +325,9 @@ private func checkPrefsAndAppend() {
   precondition(presses == [false, true, false, false, true], "double tap \(presses)")
 
   func clip(_ text: String?, _ kind: ClipKind = .text, secret: Bool = false) -> Clip {
-    Clip(
-      id: text ?? "img", kind: kind, text: text, title: nil, sourceApp: "app", sensitive: secret,
-      lastUsedAt: 0)
+    var c = Clip(id: text ?? "img", kind: kind, text: text, sensitive: secret)
+    c.sourceApp = "app"
+    return c
   }
   let merged = Watcher.appended(clip("first"), to: clip("second"))
   precondition(merged?.text == "first second" && merged?.derivedFrom == "first", "append")
@@ -446,8 +450,8 @@ private func checkQAFixes() throws {
 
   // QA #25: an image from another device isn't enriched before its picture arrives.
   var remote = SyncRecord(
-    id: "01936c2e-7b1a-7c00-8000-000000000301", createdAt: 5, updatedAt: 5, lastUsedAt: 5,
-    deviceId: "phone", kind: "image", contentHash: "image:x", pinned: false, deleted: false)
+    id: "01936c2e-7b1a-7c00-8000-000000000301", deviceId: "phone", at: 5, contentHash: "image:x")
+  remote.kind = "image"
   remote.sourceApp = "Screenshot"
   try store.applyRemote(remote)
   while let job = try store.nextToEnrich() {

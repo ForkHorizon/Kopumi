@@ -1,5 +1,6 @@
 // Paster: put a clip back on the pasteboard and paste it.
 import AppKit
+import KopumiCore
 import Synchronization
 import UniformTypeIdentifiers
 
@@ -57,9 +58,7 @@ enum Paster {
     let (clip, blobs) =
       link.map {
         (
-          Clip(
-            id: clip.id, kind: clip.kind, text: $0.text, title: nil, sourceApp: clip.sourceApp,
-            sensitive: false, lastUsedAt: clip.lastUsedAt), [Blob]()
+          clip.carrying($0.text, kind: clip.kind, sensitive: false), [Blob]()
         )
       } ?? (clip, blobs)
     defer { if let link { cleanedHUD(link.removed) } }
@@ -180,46 +179,6 @@ extension Paster {
   /// A synthetic ⌘V lands nowhere useful in a VM / remote desktop: there we only fill the clipboard.
   nonisolated static func shouldPostPaste(target: String?, passthrough: (String?) -> Bool) -> Bool {
     !passthrough(target)
-  }
-}
-
-/// T11 constants, the same in Kotlin and in protocol/vectors/freshness.json (checked there).
-enum Freshness {
-  /// A remote copy older than this never takes over the pasteboard.
-  static let freshMs: Int64 = 2 * 60_000
-  /// Nor one stamped further ahead than the clock-skew cap (T10).
-  static let futureMs: Int64 = Hlc.maxAhead
-  /// A pull is live when a WS hint started it less than this before.
-  static let liveMs: Int64 = 10_000
-  /// Our own pasteboard write coming back within this is skipped.
-  static let echoMs: Int64 = 10_000
-  static let echoRing = 8
-}
-
-/// The last few Kopumi pasteboard writes (T11; same rules as Kotlin's echoAdd/isEcho and
-/// protocol/vectors/freshness.json). A hash or record id written less than 10 s ago is our own echo.
-struct EchoRing: Equatable {
-  struct Entry: Equatable {
-    var hash: String?
-    var id: String?
-    var at: Int64
-  }
-  private(set) var entries: [Entry] = []
-
-  mutating func add(hash: String?, id: String?, at: Int64) {
-    entries = Array((entries + [Entry(hash: hash, id: id, at: at)]).suffix(Freshness.echoRing))
-  }
-
-  func isEcho(hash: String?, id: String?, now: Int64) -> Bool {
-    entries.contains {
-      ((hash != nil && $0.hash == hash) || (id != nil && $0.id == id))
-        && abs(now - $0.at) < Freshness.echoMs
-    }
-  }
-
-  /// The hashes still inside the window, handed to the off-main build with a snapshot.
-  func hashes(now: Int64) -> Set<String> {
-    Set(entries.filter { abs(now - $0.at) < Freshness.echoMs }.compactMap(\.hash))
   }
 }
 

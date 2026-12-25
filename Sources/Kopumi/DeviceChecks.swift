@@ -2,6 +2,7 @@
 // `Kopumi --check`; the relay part in `Kopumi --check-sync <local relay>`.
 import AppKit
 import CryptoKit
+import KopumiCore
 import SwiftUI
 
 private struct InviteVector: Decodable {
@@ -78,9 +79,7 @@ func checkInviteVectors() throws {
   precondition(SyncAccount(link: v.link) == nil, "an invite is not an account")
   precondition(joinQuestion(name: "", platform: nil) == "Add this device?", "nameless")
   let (alert, lost) = removeAlert(
-    RelayDevice(
-      devId: "b", name: "Pixel", platform: "Android", pub: "", lastSeen: 0, gone: false,
-      legacy: false), legacyLive: true)
+    RelayDevice(devId: "b", name: "Pixel", platform: "Android"), legacyLive: true)
   precondition(
     alert.buttons[0].title == "Cancel" && alert.buttons[0].keyEquivalent == "\r"
       && lost.state == .off, "Cancel is the default")
@@ -397,8 +396,8 @@ func snapshotDevices(_ sync: Sync, _ section: some View, to dir: String) throws 
   }
   func row(_ id: String, _ name: String, _ platform: String, _ ago: Int64) -> RelayDevice {
     RelayDevice(
-      devId: id, name: name, platform: platform, pub: "", lastSeen: nowMs() - ago * 1000,
-      gone: false, legacy: id == "legacy")
+      devId: id, name: name, platform: platform, lastSeen: nowMs() - ago * 1000,
+      legacy: id == "legacy")
   }
   let list = [
     row(sync.store.deviceId, "Studio Mac", "macOS", 3), row("p", "Pixel 8", "Android", 7200),

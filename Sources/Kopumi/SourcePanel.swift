@@ -1,6 +1,7 @@
 // T33 in the panel: the source in the preview header, ⌘O opens it at the passage, ⌥⇧↩ pastes the
 // clip with a citation. Reading and cleaning the source: SourceContext.swift.
 import AppKit
+import KopumiCore
 import UniformTypeIdentifiers
 
 extension Clip {
@@ -207,9 +208,7 @@ extension PanelModel {
       label: label,
       style: citeStyle(target: targetBundle, text: raw, markdownSite: site))
     // links are cleaned above, by the clip's own kind; `.code` keeps `paste` from doing it again
-    let out = Clip(
-      id: c.id, kind: .code, text: r.text, title: nil, sourceApp: c.sourceApp, sensitive: false,
-      lastUsedAt: c.lastUsedAt)
+    let out = c.carrying(r.text, kind: .code, sensitive: false)
     cancelDownload()
     close()
     used(c)

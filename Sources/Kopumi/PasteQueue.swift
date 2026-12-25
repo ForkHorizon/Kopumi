@@ -1,6 +1,7 @@
 // T30: the paste queue. Copy N things (or pick them in the panel), then each quick ⌘V pastes the
 // next one. Ends by itself, is never stored or synced, and puts the pre-queue clipboard back.
 import AppKit
+import KopumiCore
 import Synchronization
 
 /// The queue's pure core (no AppKit), so `--check` drives it. Times are system uptime seconds.
@@ -208,9 +209,7 @@ final class PasteQueue: ObservableObject {
     start(
       items: parts.map {
         (
-          Clip(
-            id: clip.id, kind: .text, text: $0, title: nil, sourceApp: clip.sourceApp,
-            sensitive: clip.sensitive, lastUsedAt: clip.lastUsedAt), []
+          clip.carrying($0, kind: .text, sensitive: clip.sensitive), []
         )
       })
   }
@@ -284,9 +283,7 @@ final class PasteQueue: ObservableObject {
     guard running, !rest.isEmpty else { return }
     let text = Self.joined(rest.compactMap(\.text), separator)
     Paster.paste(
-      Clip(
-        id: "queue", kind: .text, text: text, title: nil, sourceApp: nil,
-        sensitive: rest.contains(where: \.sensitive), lastUsedAt: 0),
+      Clip(id: "queue", kind: .text, text: text, sensitive: rest.contains(where: \.sensitive)),
       blobs: [], target: target, post: post)
     noteWrite()
     end(.pasteAll)

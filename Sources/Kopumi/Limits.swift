@@ -2,6 +2,7 @@
 // oldest, drop pictures and files first, or archive the oldest to files first), and how much the
 // sync account may keep on the relay and what the relay does when it's full.
 import Foundation
+import KopumiCore
 import SQLite3
 import SwiftUI
 import UniformTypeIdentifiers

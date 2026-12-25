@@ -1,6 +1,7 @@
 // Search by meaning (T17): clip vectors in memory, one matrix per model, scored off the main thread.
 import Accelerate
 import Foundation
+import KopumiCore
 
 /// All stored clip vectors of each model in one contiguous row-major matrix, scored with one
 /// `vDSP_mmul` per model. Loads lazily through its own read-only connection (never the main one),

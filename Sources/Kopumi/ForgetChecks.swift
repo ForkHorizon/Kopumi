@@ -1,6 +1,7 @@
 // T27 self-checks: copiedAt, Forget Recent / Last through the held delete, age retention, Ignore
 // Next Copy, pause text, the v11 backfill, and a forget reaching another store (and the relay).
 import AppKit
+import KopumiCore
 import SQLite3
 
 @MainActor

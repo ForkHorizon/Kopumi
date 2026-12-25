@@ -1,6 +1,7 @@
 // T22 checks: subItems against protocol/vectors/subitems.json (the same file Android runs), the
 // panel's chips, and type:url finding links inside a text.
 import AppKit
+import KopumiCore
 
 private struct SubItemVector: Decodable {
   struct Item: Decodable {
@@ -50,9 +51,7 @@ func checkSubItems() throws {
   // secrets, pictures and files: never any chip
   let message = "Meeting link: https://zoom.us/j/1 — call +1 415 555 0100 or mail bob@x.com"
   func clip(_ kind: ClipKind, sensitive: Bool = false) -> Clip {
-    Clip(
-      id: "c", kind: kind, text: message, title: nil, sourceApp: nil, sensitive: sensitive,
-      lastUsedAt: 0)
+    Clip(id: "c", kind: kind, text: message, sensitive: sensitive)
   }
   precondition(subItems(of: clip(.text)).count == 3)
   precondition(subItems(of: clip(.text, sensitive: true)).isEmpty, "secret")
@@ -60,7 +59,7 @@ func checkSubItems() throws {
   // a clip marked "Not a secret" can still hold one: that part is never a chip
   let creds = Clip(
     id: "k", kind: .text, text: "repo https://bob:hunter2pass@git.example.com/x or mail bob@x.com",
-    title: nil, sourceApp: nil, sensitive: false, lastUsedAt: 0)
+    sensitive: false)
   precondition(subItems(of: creds).map(\.kind) == [.email], "\(subItems(of: creds))")
 
   // ⌥ held: the chord shows with the chips, and alone when ⌥↩ changes nothing

@@ -1,6 +1,7 @@
 // Self-checks for T06: layout-aware ⌘V/⌘C/⌘X keycodes and passthrough apps.
 import AppKit
 import Carbon.HIToolbox
+import KopumiCore
 
 /// ⌘V/⌘C keycodes per layout (T06): the key that types v/c with ⌘ held, else the ASCII layout,
 /// else 9/8. The fallback is passed explicitly, so the user's own layout doesn't matter.

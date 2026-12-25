@@ -2,6 +2,7 @@
 // `--check` all show `readinessRows`. The probes live elsewhere (T04, T05, T12); this reads them.
 import AppKit
 import Combine
+import KopumiCore
 
 struct ReadinessRow: Identifiable, Equatable {
   enum ID: String { case hook, secureInput, clipboard, sync }
