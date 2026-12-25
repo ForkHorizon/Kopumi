@@ -24,6 +24,16 @@ public enum SyncWire: Sendable {
   /// A single file's contents, or a picture as sent.
   public static let maxFileBytes = 8_000_000
 
+  /// A sealed record up to this long fits into a push to an iPhone (T41).
+  public static let maxInline = 3072
+
+  /// Spaces after the JSON, so that short records have one of three sizes: sealed 1, 2 or 3 KB
+  /// (protocol/SYNC.md, "Padding"). Every record, or the relay would see which ones go to an iPhone.
+  public static func padded(_ json: Data) -> Data {
+    guard let size = [740, 1508, 2276].first(where: { json.count <= $0 }) else { return json }
+    return json + Data(repeating: 0x20, count: size - json.count)
+  }
+
   /// Splits pending records into one POST's worth: sealed envelopes up to maxBatchBytes, and the
   /// records too big to ever sync.
   public static func pack(

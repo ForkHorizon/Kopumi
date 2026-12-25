@@ -67,6 +67,8 @@ Clips sync end-to-end encrypted between the Mac and Android through a small rela
 
 On the Mac: Settings → Sync → enter the relay address → Turn On Sync → Add Device, scan the QR code from the Android app (Settings → Scan Pairing Code) and click Add when the Mac asks. A code works once, for 10 minutes. The same list removes a device; for a lost one, also change the sync key. The relay must be up to date before devices can be added.
 
+With an iPhone on the account, ⇧⌘↩ in the panel, "Send to iPhone" in a clip's actions or "Send Latest to iPhone" in the menu shows the clip there as a notification, even while Kopumi is closed on it. Secrets are never sent. The relay needs an Apple key for it (its README, "Push to iPhones").
+
 Settings → Android grants the phone what only adb can (saving every copy needs READ_LOGS): turn on Wireless debugging on the phone and enter its pairing code, pairing address and connect address. Kopumi runs your own `adb` (Android platform-tools). `.build/debug/Kopumi --check-adb <ip:port> [<pairing ip:port> <code>]` runs the same steps from a terminal.
 
 ```sh

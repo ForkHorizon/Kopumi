@@ -39,6 +39,9 @@ final class Sync: ObservableObject {
   private(set) var requests = 0
   /// Live runs (T11), applied or not (checks count them).
   private(set) var liveRuns = 0
+  /// Clips on their way to an iPhone (T41, SendToPhone.swift), and when a copy was last announced.
+  var pushed: [String: Pushed] = [:]
+  var lastCopyNotice: Int64 = 0
 
   enum Kick {
     /// Timer, socket reconnect: respects the block and the backoff.
@@ -275,7 +278,7 @@ final class Sync: ObservableObject {
       let (batch, envelopes, tooBig) = try SyncWire.pack(
         pending, writer: store.deviceId, epoch: a.epoch
       ) {
-        try a.seal(try JSONEncoder().encode($0), id: $0.id)
+        try a.seal(SyncWire.padded(try JSONEncoder().encode($0)), id: $0.id)
       }
       if !tooBig.isEmpty {
         // ponytail: a huge clip (a log, a dump) stays here instead of blocking every later sync.
@@ -306,6 +309,11 @@ final class Sync: ObservableObject {
       guard code == 200 else {
         // 413 "account full" stops sync; a 413 for the body's size doesn't (RelayError)
         throw SyncError(code: code, body: data)
+      }
+      for e in envelopes {  // T41: the same bytes go on to the iPhone
+        guard let id = e["id"] as? String, self.pushed[id] != nil else { continue }
+        self.pushed[id] = Pushed(
+          seq: (reply?["seq"] as? NSNumber)?.int64Value ?? 0, sealed: e["data"] as? String)
       }
       try store.markSynced(batch)
       pushed += batch.count

@@ -506,6 +506,11 @@ func snapshotCopyActions(to dir: String) throws {
     try shoot(secret, "secret-light")
     try shoot(pic, "picture-dark", .darkAqua)
     try shoot(link, "link-qr-light", .aqua, "url.qr")
+    try withPhone {  // T41
+      try shoot(link, "link-iphone-light")
+      model.reset()
+      try render(panel(model), "\(dir)/panel-iphone-hint-dark.png", .darkAqua)
+    }
     let e = AXUIElementCreateApplication(1)
     model.reset()
     model.openActions(text, edit: EditTarget(pid: 1, window: e, element: e, selection: [0, 5]))

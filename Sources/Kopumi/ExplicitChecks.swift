@@ -97,6 +97,12 @@ func checkExplicitSend() throws {
   let order = try store.pendingSync(limit: 10).map(\.id).filter { $0 == "a0" || $0 == "c0" }
   precondition(order == ["a0", "c0"], "the clip goes out before the tombstone")
   expect(try store.record(id: "c0")?.deleted == true, "the smaller id stays")
+  // T41: how the iPhone finds the clip a notification is about.
+  let same = sent("c0", at: now + 1, text: "already here")
+  expect(try store.liveId(of: same) == "a0", "a notification about c0 opens our copy")
+  expect(try store.liveId(of: sent("b1", at: now, text: "hello")) == "b1", "or the clip itself")
+  try store.delete(id: "a0", now: now + 2)
+  expect(try store.liveId(of: same) == nil, "not a deleted one")
 }
 
 /// T40: the sending side (KopumiCore/Sending.swift), which only the iPhone uses.
