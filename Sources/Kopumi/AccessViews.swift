@@ -1,5 +1,4 @@
 // Pasteboard access UI: panel banner and ghost rows, the explainer window.
-import KopumiCore
 import SwiftUI
 
 /// One line under the search field while macOS blocks reading copies; nothing otherwise.

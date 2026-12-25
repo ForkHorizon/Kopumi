@@ -1,6 +1,5 @@
 // Latency budgets (T16): signpost intervals on the hot paths, and the numbers for the debug overlay.
 import Foundation
-import KopumiCore
 import os
 
 /// Intervals, viewable in Instruments (Logging / os_signpost): `show` (main-thread work at show

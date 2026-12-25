@@ -297,7 +297,7 @@ public func maskedLabel(_ text: String?, sourceApp: String?) -> String {
 }
 
 /// The searchable stand-in for a secret's text: "secret Stripe key from 1Password".
-public func secretTitle(kind: String?, app: String?) -> String {
+func secretTitle(kind: String?, app: String?) -> String {
   (["secret", kind] + [app.map { "from " + $0 }]).compactMap { $0 }.joined(separator: " ")
 }
 

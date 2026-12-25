@@ -1,5 +1,4 @@
 // T26: the preview's text with the searched text bold and tinted, scrolled to its line.
-import KopumiCore
 import SwiftUI
 
 struct MatchText: View {

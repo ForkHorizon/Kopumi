@@ -91,7 +91,7 @@ public func base64url(_ d: Data) -> String {
     .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
 }
 
-public func base64url(_ s: String) -> Data? {
+func base64url(_ s: String) -> Data? {
   var b = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
   b += String(repeating: "=", count: (4 - b.count % 4) % 4)
   return Data(base64Encoded: b)

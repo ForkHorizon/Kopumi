@@ -1,7 +1,6 @@
 // T37 (S29): Settings → Android. Grants Kopumi on the phone what only adb can (READ_LOGS), with the
 // user's own adb over Wireless debugging, so nobody has to type commands.
 import AppKit
-import KopumiCore
 import SwiftUI
 
 enum AdbGrant {

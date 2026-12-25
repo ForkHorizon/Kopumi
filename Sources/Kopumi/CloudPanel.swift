@@ -1,7 +1,6 @@
 // T29: the panel's cloud flow: secrets masked before the prompt is built, the consent sheet
 // (exact command, size, masked count) and the live "leaves this Mac" line. Kept out of
 // PanelModel/PanelView so they stay small.
-import KopumiCore
 import SwiftUI
 
 extension PanelModel {

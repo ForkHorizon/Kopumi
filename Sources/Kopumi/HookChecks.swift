@@ -1,6 +1,5 @@
 // T05 self-checks: Secure Input detection, the keyboard-hook state, the tap watchdog.
 import AppKit
-import KopumiCore
 
 /// T05: Secure Input debounce, fix copy, the one-per-day HUD, hook state, watchdog rule, restart.
 @MainActor

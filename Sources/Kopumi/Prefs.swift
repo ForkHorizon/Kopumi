@@ -37,7 +37,6 @@ enum Prefs {
   static let copyLandKey = "copyLandMs"  // T34: then wait this long for a slow copy (no UI)
   static let syncSourceTitlesKey = SourceContext.syncTitlesKey  // T33: titles sync too; default off
 
-  static var syncSourceTitles: Bool { SourceContext.syncTitles }
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The tap's code for the queue chord (`QueueKey.classify`): 0 off, 1 ⇧⌘C, 2 ⌃⌥⌘C.
   static var queueChord: UInt8 {
@@ -78,7 +77,6 @@ enum Prefs {
     TapStats.holdDelay(manual: manualHoldDelayMs, auto: holdAuto, taps: ints(tapDurationsKey))
   }
   static var nativeMode: Bool { UserDefaults.standard.bool(forKey: nativeModeKey) }
-  static var secretTTL: Int64 { Store.sensitiveTTL }
   static var otpTTL: Int64 { Store.otpTTL }
   /// "When a clip arrives from another device": Replace clipboard (true) or Only show in Kopumi.
   static var remoteReplaces: Bool {
