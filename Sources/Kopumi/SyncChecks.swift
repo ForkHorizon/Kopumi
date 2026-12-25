@@ -81,6 +81,7 @@ func checkSync() throws {
   try checkFreshnessVectors()
   checkEchoRing()
   try checkSyncStatusReducer()
+  try checkPhones()  // T41 (PhoneChecks.swift)
 }
 
 /// Cmd+V after a phone copy: newest fresh text from another device, never older than our own copy.
@@ -504,6 +505,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   await deleteAccount(a)
   try await checkUnpairedRelay(b, second)
   try await checkDevicesRelay(relay)  // T39
+  try await checkPhonesRelay(relay)  // T41
   print("relay sync passed:", relay.absoluteString)
 }
 

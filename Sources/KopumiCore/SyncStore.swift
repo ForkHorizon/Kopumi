@@ -63,6 +63,17 @@ extension Store {
 
   public func record(id: String) throws -> SyncRecord? { try records("WHERE id=?", [id]).first }
 
+  /// The clip that holds this record's content here: itself, or the same content under another id.
+  public func liveId(of r: SyncRecord) throws -> String? {
+    var id: String?
+    try run(
+      """
+      SELECT id FROM clips WHERE deleted=0 AND (id=?1 OR contentHash=?2) ORDER BY id<>?1 LIMIT 1
+      """, [r.id, r.contentHash]
+    ) { id = String(cString: sqlite3_column_text($0, 0)) }
+    return id
+  }
+
   /// One row as a record, for checks.
   public func records(forCheck id: String) throws -> SyncRecord {
     try records("WHERE id=?", [id])[0]

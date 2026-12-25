@@ -134,6 +134,25 @@ final class SyncDevices: ObservableObject {
       let reply = try? await fetch(a), sync.account?.device == a.device
     else { return }
     list = reply.devices.filter { !$0.gone }
+    known = nil
+    let saved = try? JSONEncoder().encode(
+      list.filter { $0.platform == "iOS" }.map { [$0.devId, $0.name] })
+    try? sync.store.setKV("phones:" + a.id, saved.map { String(decoding: $0, as: UTF8.self) })
+  }
+
+  private var known: (account: String, phones: [RelayDevice])?
+
+  /// The account's iPhones (T41); before the relay was asked, or without a network, the last known.
+  var phones: [RelayDevice] {
+    guard list.isEmpty else { return list.filter { $0.platform == "iOS" } }
+    guard let a = sync.account else { return [] }
+    if let known, known.account == a.id { return known.phones }  // the panel asks while it draws
+    let json = (try? sync.store.kv("phones:" + a.id)) ?? nil
+    let saved = try? JSONDecoder().decode([[String]].self, from: Data((json ?? "[]").utf8))
+    let phones = (saved ?? []).filter { $0.count == 2 }
+      .map { RelayDevice(devId: $0[0], name: $0[1], platform: "iOS") }
+    known = (a.id, phones)
+    return phones
   }
 
   func isMe(_ d: RelayDevice) -> Bool { d.devId == sync.store.deviceId }

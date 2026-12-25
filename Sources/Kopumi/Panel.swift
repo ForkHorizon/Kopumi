@@ -251,6 +251,12 @@ final class PanelController {
     }
   }
 
+  private func returnKey(_ flags: NSEvent.ModifierFlags) {
+    let (option, shift) = (flags.contains(.option), flags.contains(.shift))
+    if flags.contains(.command) { return model.queueReturn(option: option, shift: shift) }  // T30
+    Latency.measure("enterToPost") { model.enter(forcePlain: option, shift: shift) }  // ⇧↩ T28
+  }
+
   /// Returns true when the key was ours (not typed into the search field).
   func handleKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String) -> Bool {
     if model.demo != nil, !PanelModel.demoAllows(code: code, flags: flags, chars: chars) {
@@ -266,12 +272,12 @@ final class PanelController {
     case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
     case 48 where model.result != nil: model.cycleView()  // ⇥ on a result: Diff/Result/Original
     case 48: if !model.acceptGhost() { model.toggleActions() }  // ⇥: the ghost filter (T25)
-    case 36 where flags.contains(.command), 76 where flags.contains(.command):  // T30: ⌘↩ Queue
-      model.queueReturn(option: flags.contains(.option), shift: flags.contains(.shift))
     case 36, 76:
-      Latency.measure("enterToPost") {
-        model.enter(forcePlain: flags.contains(.option), shift: flags.contains(.shift))  // ⇧↩ T28
+      // T41: ⇧⌘↩ Send to iPhone (with picks or no iPhone it stays T30's)
+      if flags.isSuperset(of: [.command, .shift]), !flags.contains(.option), model.sendToPhone() {
+        return true
       }
+      returnKey(flags)
     case 53: if !model.back() { hide() }  // esc
     // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()

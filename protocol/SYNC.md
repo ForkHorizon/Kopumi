@@ -94,6 +94,8 @@ Readers treat all of them as optional (older records have none) and never show o
 
 Sealed record = base64( nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16) ), key `encKey`, AAD = UTF-8 bytes of the clip `id` (the relay can't move a record to another id).
 
+**Padding (T41).** So that a pushed clip's size says little to Apple, a sender may add spaces to the end of the plaintext JSON before sealing: up to 740, 1508 or 2276 bytes, whichever comes first, so the sealed text is exactly 1024, 2048 or 3072 characters. Longer records aren't padded. A sender pads **every** record of that size, not just the ones it sends to an iPhone, or the relay would see which ones those are. Readers need nothing: spaces after JSON are JSON. Today the Mac pads (`pack.json`).
+
 ## Order and merge
 **Clock.** Every stamp a device writes (`updatedAt`, `pinnedAt`, `lastUsedAt`, …) comes from a hybrid logical clock:
 plain Int64 milliseconds (safe as a JS number), `next = max(now, lastSeen + 1)`. Applying a remote record sets
@@ -132,6 +134,16 @@ the two versions field by field.
 
 **Same content on two devices** (`contentHash` is unique per device): when a live merged clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(next, its updatedAt + 1)` and pushed. Both devices reach the same result. The clip that stays takes over the other's `explicitAt` and `sendTo` if they are the later send (T38, same order as the merge) and is then restamped, before the tombstone, and pushed too; a secret never does.
 
+## Push to iPhones (T41)
+iOS closes a background app's socket, so a clip sent to an iPhone on purpose goes through Apple's push service (APNs). The relay holds the APNs key; the clip in a push is the same sealed record, opened on the iPhone by a notification extension. Without a key the relay works as before and `/notify` answers `queued`.
+
+- **Token**: the iPhone sends its APNs token (hex) with `PUT /devices/<its own devId>/push` after the user allowed notifications, and again whenever the app opens. `env` is `sandbox` for debug builds. `silent` (default false) asks for silent pushes. `DELETE` when notifications are turned off. One phone, one row: the same token under another account or device id is removed. Removing the device or wiping the account removes it too.
+- **Send**: push the record first, then `POST /notify {"to": <devId>, "seq", "id", "data"}`. `data` is the sealed record exactly as pushed, or left out when it is longer than 3072 characters. The relay sends it on only if it equals what it stores under `id`, and always with the `seq` it has stored.
+- **Payload**: `{"aps": {"alert": {"title": "Kopumi", "body": "New clip"}, "mutable-content": 1, "category": "KOPUMI_CLIP", "sound": "default", "thread-id": <sender devId>}, "k": {"seq", "id", "d"?}}`, `apns-collapse-id` = the sender's devId (a newer send replaces the older alert). Without `d` the extension asks `GET /records?since=<seq-1>&limit=1`. It merges the record like any pull but leaves the cursor alone, then writes the real title and text; if anything fails, the alert only says which device a clip came from.
+- **Answer**: `delivered` = Apple took it (not: the phone showed it), `queued` = it is in the mailbox and comes with the next sync (`reason` says why no push went), `token-dead` = Apple no longer knows the token; it is forgotten until the app opens again. At most 6 a minute per account, then `429`.
+- **Silent pushes**: after an accepted push, devices that asked for it and have no open socket get `{"aps": {"content-available": 1}}`, at most one per 15 minutes each. iOS may drop them: never rely on them.
+- Apple sees: which phone, when, the relay's topic, the sender's devId, the record's id and seq, and the padded size. Never a clip or a key.
+
 ## HTTP API
 All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authToken`, see **Devices**); only an invite's `join` needs none. The first **write** (POST records, PUT blob, PUT limits, POST devices) to an unknown `accountId` claims it (stores the token's hash); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h, unless a device registered.
 
@@ -148,6 +160,8 @@ All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authTok
 | GET | `/v1/a/<accountId>/devices` | — | `{"ep":N,"devices":[{"devId","name","platform","pub","lastSeen","gone","legacy"}]}`; `lastSeen` is written at most once a minute |
 | POST | `/v1/a/<accountId>/devices` | `{"devId","tokenHash","pub","name","platform"}` | `200`; `410` if that device was removed |
 | DELETE | `/v1/a/<accountId>/devices/<devId>` | `devId` or `legacy` | `204` |
+| PUT, DELETE | `/v1/a/<accountId>/devices/<devId>/push` | `{"token","env":"sandbox"\|"production","silent":bool?}` | `200`; `204`; `403` if it isn't the caller's own device |
+| POST | `/v1/a/<accountId>/notify` | `{"to","seq","id","data"?}` | `{"state":"delivered"\|"queued"\|"token-dead","reason"?}`; `404` no such device or record; `429` over 6 a minute |
 | POST | `/v1/a/<accountId>/invites` | `{"id":<inviteId>}` | `{"ttl":ms}`; `429` when 5 are open |
 | GET, DELETE | `/v1/a/<accountId>/invites/<inviteId>` | — | `{"joined":false}`, or `true` with the join's fields; `204` |
 | POST | `/v1/a/<accountId>/invites/<inviteId>/join` | see **Invites**, no token | `200`; `404` no such invite, `409` used, `429` over 20 joins a minute per account |
@@ -188,7 +202,7 @@ Echo suppression: each app remembers its last 8 clipboard writes (content hash, 
 
 ## Test vectors
 All in `vectors/`, Node scripts with no deps, byte-identical on every run (the Mac CI regenerates them and fails on any diff). Mac (`Kopumi --check`) and Android (JVM unit tests) both run all of them; neither runs JS.
-- `hash.json`, `crypto.json`, `classify.json`: content hashes, keys/sealing/pairing link, the classifier. `pack.json`: the push batch rule (sealed sizes in, which records go in the batch and which stay local as too big). All from `gen-vectors.mjs`.
+- `hash.json`, `crypto.json`, `classify.json`: content hashes, keys/sealing/pairing link, the classifier. `pack.json`: the push batch rule (sealed sizes in, which records go in the batch and which stay local as too big), the padding (`pad`: plaintext bytes before and after, sealed characters) and one padded record, sealed with `crypto.json`'s key, that every reader must open. All from `gen-vectors.mjs`.
 - `invite.json` (T39): one invite from both ends (link, invite id, MAC, wrap key, the sealed key) and one key epoch with a record sealed by it.
 - `sync-scenarios.json`: named merge/prune/upload scenarios. Their expectations are **hand-written** in `gen-vectors.mjs`, and the reference model `model.mjs` (this file made executable) must agree with each one, or generation fails.
 - `sync-fuzz.json`: 200 seeded random op sequences over two devices from `gen-fuzz.mjs`, each ending with two full exchanges; the expected states are computed by `model.mjs`, and generation fails unless both devices then have nothing to push and hold the same clips.

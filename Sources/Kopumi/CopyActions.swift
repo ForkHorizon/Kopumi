@@ -100,7 +100,9 @@ extension PanelModel {
     case "image.qr": copyFromPicture(clip, codes: true)
     case "secret.once": pasteOnce(clip)
     case "secret.forget": forgetSecret(clip)
-    default: return false
+    default:
+      guard let phone = action.phone else { return false }
+      sendToPhone(clip, phone)  // T41
     }
     return true
   }

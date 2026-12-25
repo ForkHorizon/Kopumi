@@ -207,6 +207,7 @@ final class MenuController: NSObject, NSMenuDelegate {
       if !c.sensitive, let t = c.text { item.toolTip = String(t.prefix(500)) }
     }
     menu.addItem(.separator())
+    addPhoneRows()  // T41 (SendToPhone.swift)
     addForgetRows()  // T27 (Forget.swift): forget, pause, Clear History
     addPauseRows()
     add(syncOn ? "Clear History on All Devices…" : "Clear History", #selector(clearHistory))
@@ -476,6 +477,7 @@ sync.fetcher.onBlob = { id in
 }
 watcher.onChange = {
   enricher.kick()
+  sync.notifyCopy()  // T41: only if the user turned it on
   sync.kick(.fresh)  // a new local clip skips the backoff (never a block)
 }
 watcher.start()
@@ -484,10 +486,19 @@ let screenshots = Screenshots(capturer: capturer)
 screenshots.onChange = watcher.onChange
 screenshots.start()
 sync.start()
+/// T41: is there an iPhone to send to. One that another device added shows up after the next wake or
+/// network change, or when Settings opens.
+@MainActor func refreshDevices() { Task { await sync.devices.refresh() } }
+refreshDevices()
 // The socket rarely survives sleep: reconnect and pull what other devices sent meanwhile.
 NSWorkspace.shared.notificationCenter.addObserver(
   forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-) { _ in MainActor.assumeIsolated { sync.reconnect(wake: true) } }
+) { _ in
+  MainActor.assumeIsolated {
+    sync.reconnect(wake: true)
+    refreshDevices()
+  }
+}
 // A network change (Wi-Fi back, another network): retry now, not after the backoff. The first
 // update is the network at launch: sync.start() already covers it.
 var lastPath: NWPath?
@@ -497,7 +508,10 @@ pathMonitor.pathUpdateHandler = { path in
     MainActor.assumeIsolated {
       defer { lastPath = path }
       sync.expensive = path.isExpensive || path.isConstrained  // T14: big pictures wait for Wi-Fi
-      if lastPath != nil, path != lastPath, path.status == .satisfied { sync.reconnect() }
+      if lastPath != nil, path != lastPath, path.status == .satisfied {
+        sync.reconnect()
+        refreshDevices()
+      }
     }
   }
 }

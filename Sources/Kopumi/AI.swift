@@ -183,7 +183,8 @@ struct ClipAction: Identifiable {
   @MainActor static func available(for clip: Clip) -> [ClipAction] {
     guard !clip.sensitive else { return clip.text == nil ? [] : secret }
     if clip.kind == .image {  // a picture not downloaded yet can't be read
-      return clip.cloud ? [] : picture.filter { $0.id != "image.qr" || clip.hasQR }
+      return (clip.cloud ? [] : picture.filter { $0.id != "image.qr" || clip.hasQR })
+        + phones(for: clip)
     }
     guard clip.text != nil else { return [] }
     let pool = link + all + local + (CloudAI.isReady ? cloud : [])
@@ -192,7 +193,7 @@ struct ClipAction: Identifiable {
         && ($0.id != splitId || PasteQueue.canSplit(clip.text ?? ""))
         && ($0.id != markdownId || canCopyAsMarkdown(clip))
         && ($0.id != "json.validate" || looksLikeJSON(clip.text ?? ""))
-    }
+    } + phones(for: clip)  // T41
   }
 }
 

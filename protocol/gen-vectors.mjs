@@ -213,7 +213,20 @@ save("classify.json", {
 // QA #2: a record too big for the relay stays local; a batch stays under the body limit.
 // Sizes are sealed lengths; batch/tooBig are indices into sizes.
 const rep = (n, size) => Array(n).fill(size);
+// T41: plaintexts are padded with spaces so that sealed ones have three sizes, up to what a push holds.
+const buckets = [740, 1508, 2276];
+const padded = (n) => buckets.find((b) => n <= b) ?? n;
+const sealedLength = (n) => 4 * Math.ceil((12 + n + 16) / 3);
+const padNonce = Buffer.from("18191a1b1c1d1e1f20212223", "hex");
+const c3 = createCipheriv("aes-256-gcm", encKey, padNonce);
+c3.setAAD(Buffer.from(id, "utf8"));
+const padPlain = Buffer.from(plaintext, "utf8");
+const padSealed = Buffer.concat([padNonce, c3.update(padPlain),
+  c3.update(Buffer.alloc(padded(padPlain.length) - padPlain.length, " ")), c3.final(), c3.getAuthTag()]);
 save("pack.json", {
+  pad: [1, 739, 740, 741, 1508, 1509, 2276, 2277, 5000]
+    .map((plain) => ({ plain, padded: padded(plain), sealed: sealedLength(padded(plain)) })),
+  paddedRecord: { id, text: "https://example.com/👋", sealed: padSealed.toString("base64") },
   maxSealedRecord: 400000,
   maxBatchBytes: 8000000,
   cases: [

@@ -189,6 +189,7 @@ struct PanelView: View {
       + (model.markdownHint.map { [("⌥M", $0)] } ?? [])  // T32
       + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
       + (model.picked.isEmpty ? [] : [("⌘↩", "Queue \(model.picked.count)")])  // T30
+      + model.phoneHint  // T41
       + [
         (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
         ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌃P ⌃T", "Pinned, Today"),

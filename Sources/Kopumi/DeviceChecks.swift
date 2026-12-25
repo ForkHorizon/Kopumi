@@ -351,7 +351,7 @@ private func checkEpochs(_ a: Sync, _ c: Sync, _ d: Sync, _ e: Sync) async throw
 }
 
 /// Cross-device check: pushes "from mac", prints an invite, says yes to the device that answers it
-/// (≤ 3 min) and waits for its "from android". `Kopumi --check-sync-pair <relay URL>`
+/// (≤ 3 min) and waits for its "from android"; an iPhone gets what is typed here (PhoneChecks.swift). `Kopumi --check-sync-pair <relay URL>`
 @MainActor
 func checkSyncPair(_ relay: URL) async throws {
   let path = NSTemporaryDirectory() + "kopumi-pair-\(UUID()).sqlite"
@@ -370,6 +370,7 @@ func checkSyncPair(_ relay: URL) async throws {
     if let ask = mac.devices.asking {
       print("yes to:", joinQuestion(name: ask.name, platform: ask.platform))
       await mac.devices.answer(true)
+      if ask.platform == "iOS" { return try await sendTypedLines(mac) }  // T41
     }
     await mac.syncNow()
     let texts = try mac.store.recent(limit: 9).compactMap(\.text)
@@ -401,6 +402,7 @@ func snapshotDevices(_ sync: Sync, _ section: some View, to dir: String) throws 
   }
   let list = [
     row(sync.store.deviceId, "Studio Mac", "macOS", 3), row("p", "Pixel 8", "Android", 7200),
+    row("i", "iPhone", "iOS", 600),
     row("legacy", "", "", 90_000),
   ]
   sync.force(SyncStatus.reduce(SyncStatus(), .success, now: .now))

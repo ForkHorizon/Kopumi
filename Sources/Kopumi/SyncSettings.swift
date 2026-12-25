@@ -40,6 +40,7 @@ struct SyncSection: View {
   @StateObject private var form = SyncForm()
   @AppStorage(Prefs.remoteReplacesKey) private var remoteReplaces = true
   @AppStorage(Prefs.syncSourceTitlesKey) private var sourceTitles = false
+  @AppStorage(Prefs.notifyEveryCopyKey) private var notifyEveryCopy = false
 
   var body: some View {
     Section("Sync") {
@@ -122,6 +123,12 @@ struct SyncSection: View {
       note(
         "Only a copy made in the last 2 minutes that arrives live replaces the clipboard. Anything "
           + "older, or caught up after sleep, waits in Kopumi's list.")
+      if !sync.phones.isEmpty {
+        Toggle("Notify iPhone for every copy", isOn: $notifyEveryCopy)
+        note(
+          "Off, only what you send with Send to iPhone (⇧⌘↩ in the panel) shows a notification there. "
+            + "On, new copies do too, at most one every 20 seconds.")
+      }
       Toggle("Sync source window titles", isOn: $sourceTitles)
       note(
         "Where a clip was copied (a web page) syncs encrypted with it. Window titles and file "
