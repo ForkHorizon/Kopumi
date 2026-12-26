@@ -4,82 +4,13 @@ import AppKit
 import KopumiCore
 import SwiftUI
 
-struct SubItem: Equatable {
-  /// In chip order. `.code`: S15's one-time code in a recent message (T23), blurred until hovered.
-  enum Kind: CaseIterable {
-    case link, email, phone, code
-
-    var symbol: String {
-      switch self {
-      case .link: "link"
-      case .email: "envelope"
-      case .phone: "phone"
-      case .code: ClipKind.otp.symbol
-      }
-    }
-  }
-
-  let kind: Kind
-  let value: String
-}
-
-/// Created once: an NSDataDetector is slow to make. Immutable, so safe from any thread.
-private let subItemDetector = try? NSDataDetector(
-  types: NSTextCheckingResult.CheckingType([.link, .phoneNumber]).rawValue)
-
-/// Up to 3 links, emails and phone numbers in `text` (its first 20k UTF-16 units), deduplicated,
-/// links first. None when the only one is the whole clip (a plain URL clip needs no chip). Links come
-/// without trackers when `clean` (T21's LinkCleaner).
+/// Up to 3 links, emails and phone numbers in `text`, links first (KopumiCore's `textParts`). Links
+/// come without trackers when `clean` (T21's LinkCleaner).
 func subItems(
   _ text: String, clean: Bool = Prefs.cleanLinksOnPaste, sourceApp: String? = nil
 ) -> [SubItem] {
-  guard let d = subItemDetector else { return [] }
-  let ns = text as NSString
-  var scan = NSRange(location: 0, length: min(ns.length, LinkCleaner.scanLimit))
-  if scan.length < ns.length {  // end at a space: a link or number cut by the limit isn't whole
-    let space = ns.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards, range: scan)
-    scan.length = space.location == NSNotFound ? 0 : space.location
-  }
-  var found: [(item: SubItem, raw: String)] = []
-  for m in d.matches(in: text, range: scan) {
-    let raw = ns.substring(with: m.range)
-    let scheme = m.url?.scheme?.lowercased()
-    switch m.resultType {
-    case .link where scheme == "mailto":
-      let address = raw.replacing(/^mailto:/.ignoresCase(), with: "").split(separator: "?").first
-      guard let address, !address.isEmpty else { continue }
-      found.append((.init(kind: .email, value: String(address)), raw))
-    // written with its scheme or www. (like Android's finder): a bare "example.com" is no chip
-    case .link
-    where ["http", "https"].contains(scheme) && raw.prefixMatch(of: /(?i)https?:\/\/|www\./) != nil:
-      // sentence punctuation after a link isn't part of it (LinkCleaner's rule)
-      let url = ns.substring(
-        with: NSRange(
-          location: m.range.location, length: LinkCleaner.trimEnd(ns, m.range) - m.range.location))
-      let value = clean ? LinkCleaner.clean(url)?.url ?? url : url
-      found.append((.init(kind: .link, value: value), raw))
-    case .link where scheme == "tel":
-      let number = String(raw.dropFirst(4))
-      if isPhone(number) { found.append((.init(kind: .phone, value: number), raw)) }
-    case .phoneNumber where isPhone(raw):
-      found.append((.init(kind: .phone, value: raw), raw))
-    default: continue
-    }
-  }
-  if found.count == 1, found[0].raw == text.trimmingCharacters(in: .whitespacesAndNewlines) {
-    return []
-  }
-  var seen: Set<String> = []
-  // a part that is a secret on its own (`user:pass@` in a link) never takes a chip slot
-  let unique = found.map(\.item).filter {
-    secretKind($0.value, sourceApp: sourceApp) == nil && seen.insert($0.value).inserted
-  }
-  return Array(SubItem.Kind.allCases.flatMap { k in unique.filter { $0.kind == k } }.prefix(3))
-}
-
-/// 7–15 digits, and not digits alone without a `+` (an order number or an id, as on Android).
-private func isPhone(_ s: String) -> Bool {
-  (7...15).contains(s.count(where: \.isNumber)) && !s.allSatisfy(\.isNumber)
+  let link = { (url: String) in clean ? LinkCleaner.clean(url)?.url ?? url : url }
+  return Array(textParts(text, sourceApp: sourceApp, link: link).prefix(3))
 }
 
 /// Chips only for a clip shown as text: never a secret, a picture or files, nor a part that is a

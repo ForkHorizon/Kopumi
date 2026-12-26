@@ -5,7 +5,7 @@ import Foundation
 public struct Clip: Sendable {
   public let id: String
   public let kind: ClipKind
-  public let text: String?
+  public internal(set) var text: String?
   public let title: String?
   public var sourceApp: String?
   public let sensitive: Bool
@@ -31,6 +31,11 @@ public struct Clip: Sendable {
   /// T34: a picture with a QR code or text in it, as the enricher found (QR.swift).
   public var hasQR = false
   public var hasText = false
+  /// Last copied or received here; unlike `lastUsedAt`, not moved by a paste.
+  public var copiedAt: Int64?
+
+  /// T42: when it was last new: copied here, or last used on another device.
+  public var newAt: Int64 { lastUsedElsewhere ? lastUsedAt : copiedAt ?? lastUsedAt }
 
   /// One-line title for menus and lists.
   public var label: String {
@@ -69,6 +74,16 @@ extension Clip {
     self = Clip(
       id: id, kind: kind, text: text, title: nil, sourceApp: nil, sensitive: sensitive,
       lastUsedAt: lastUsedAt)
+  }
+
+  /// For a list in little memory: a longer text ends at the last whole word within `limit` bytes.
+  func cut(to limit: Int) -> Clip {
+    guard let t = text, t.utf8.count > limit else { return self }
+    let head = t.prefix(limit)  // characters, so at least as much as `limit` bytes
+    if head.endIndex == t.endIndex { return self }
+    var c = self
+    c.text = String(head.lastIndex(where: \.isWhitespace).map { head[..<$0] } ?? head)
+    return c
   }
 
   /// The same clip for a paste with another text; its title, pin and marks don't come along.

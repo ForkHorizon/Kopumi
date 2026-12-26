@@ -21,7 +21,7 @@ func checkLinkCleaner() throws {
     let found = LinkCleaner.finder!.matches(
       in: v.in, range: NSRange(location: 0, length: ns.length))
     guard found.count == 1, found[0].range.length == ns.length,
-      LinkCleaner.trimEnd(ns, found[0].range) == ns.length
+      trimLinkEnd(ns, found[0].range) == ns.length
     else { continue }
     let url = LinkCleaner.clean(v.in)
     precondition(url?.url == v.out && (url?.removed.count ?? 0) == v.removed, "clean \(v.in)")

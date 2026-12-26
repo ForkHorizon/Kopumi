@@ -380,7 +380,9 @@ public final class Store: @unchecked Sendable {
 
   /// Tier A: keyword search (word-prefix match over text, title, OCR) + filters, newest first.
   /// `search` (Search.swift) appends substring hits below these.
-  public func prefixSearch(_ q: SearchQuery, limit: Int, now: Int64) throws -> [Clip] {
+  public func prefixSearch(
+    _ q: SearchQuery, limit: Int, now: Int64, textLimit: Int = .max  // see Clip.cut
+  ) throws -> [Clip] {
     var from = "clips"
     var conds = [Self.visible]
     var args: [Any?] = [now]
@@ -406,7 +408,7 @@ public final class Store: @unchecked Sendable {
       SELECT \(Self.cols) FROM \(from) WHERE \(conds.joined(separator: " AND "))
       ORDER BY clips.pinned DESC, \(linkInside ? Self.linksFirst : "")clips.lastUsedAt DESC LIMIT ?
       """, args + [limit]
-    ) { out.append(self.clip($0)) }
+    ) { out.append(self.clip($0).cut(to: textLimit)) }
     return out
   }
 
@@ -513,8 +515,9 @@ public final class Store: @unchecked Sendable {
     + ", clips.deviceId, (SELECT group_concat(uti, ' ') FROM blobs WHERE blobs.clipId=clips.id)"
     // T23: 13, 14
     + ", clips.expiresAt, coalesce(instr(clips.meta, '\"pasted\":\"1\"'), 0) > 0"
-    // T33: 15, T34: 16
+    // T33: 15, T34: 16, T42: 17
     + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END, " + ocrBits
+    + ", clips.copiedAt"
 
   /// `cols` 16: bit 0 = a code in the picture, bit 1 = text in it.
   static let ocrBits =
@@ -525,8 +528,7 @@ public final class Store: @unchecked Sendable {
     let cloud = cloudMeta(st)
     return Clip(
       id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
-      title: text(st, 3),
-      sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
+      title: text(st, 3), sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
       lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
       lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false,
       lossy: sqlite3_column_int(st, 9) != 0, cloud: sqlite3_column_type(st, 10) != SQLITE_NULL,
@@ -534,7 +536,8 @@ public final class Store: @unchecked Sendable {
       blobTypes: Set((text(st, 12) ?? "").split(separator: " ").map(String.init)),
       expiresAt: sqlite3_column_type(st, 13) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 13),
       pasted: sqlite3_column_int(st, 14) != 0, meta: meta(st, 15),
-      hasQR: sqlite3_column_int(st, 16) & 1 != 0, hasText: sqlite3_column_int(st, 16) & 2 != 0)
+      hasQR: sqlite3_column_int(st, 16) & 1 != 0, hasText: sqlite3_column_int(st, 16) & 2 != 0,
+      copiedAt: sqlite3_column_type(st, 17) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 17))
   }
 
   /// Rows the last statement changed.

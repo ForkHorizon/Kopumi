@@ -16,7 +16,7 @@ enum LinkCleaner {
     "x-amz-signature", "x-amz-credential", "signature", "sig", "token",
   ]
   /// Links in a text are looked for in its first 20k UTF-16 units only.
-  static let scanLimit = 20_000
+  static let scanLimit = linkScanLimit
   /// The link finder, character for character the same as LinkCleaner.kt's (ICU on both): http(s)
   /// not inside another URL or word, then URL characters only (ASCII), stopping before a second link
   /// glued on with a separator. NSDataDetector isn't used: it swallows text after a link (`**`,
@@ -53,30 +53,13 @@ enum LinkCleaner {
     for m in finder.matches(in: text, range: scan).reversed() {
       // a link cut by the scan limit isn't whole: leave it
       if NSMaxRange(m.range) == scan.length, scan.length < ns.length { continue }
-      let r = NSRange(location: m.range.location, length: trimEnd(ns, m.range) - m.range.location)
+      let r = NSRange(
+        location: m.range.location, length: trimLinkEnd(ns, m.range) - m.range.location)
       guard let (url, removed) = clean(ns.substring(with: r)) else { continue }
       ns.replaceCharacters(in: r, with: url)
       total += removed.count
     }
     return total == 0 ? nil : (ns as String, total)
-  }
-
-  /// Sentence punctuation after a link isn't part of it, nor an unbalanced `)` or `]`.
-  static func trimEnd(_ s: NSString, _ r: NSRange) -> Int {
-    func count(_ c: String, _ end: Int) -> Int {
-      s.substring(with: NSRange(location: r.location, length: end - r.location)).count {
-        String($0) == c
-      }
-    }
-    var e = NSMaxRange(r)
-    while e > r.location {
-      let c = s.substring(with: NSRange(location: e - 1, length: 1))
-      let unbalanced =
-        (c == ")" && count("(", e) < count(")", e)) || (c == "]" && count("[", e) < count("]", e))
-      guard ".,;:!?'*_~".contains(c) || unbalanced else { break }
-      e -= 1
-    }
-    return e
   }
 
   /// Kinds never cleaned: pictures, files, and code/JSON (a URL in code or config is meant as is).
