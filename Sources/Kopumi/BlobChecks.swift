@@ -112,6 +112,11 @@ func checkThumbMeta() throws {
     precondition(t != nil && max(t!.width, t!.height) <= 256, "thumb decodes, ≤ 256 px")
     precondition(c.meta["bytes"] == "\(c.blobs[0].data.count)", "bytes = the stored picture")
   }
+  // Read back alone, as the iPhone keyboard does (T42).
+  let st = try Store(path: ":memory:", deviceId: "me")
+  let kept = try st.upsert(small)
+  expect(try st.recordThumb(id: kept)?.base64EncodedString() == small.meta["thumb"], "read")
+  expect(try st.recordThumb(id: "gone") == nil, "no clip")
   // Transparent: on white, not black.
   let clear = imageClip(
     encoded(clearImage(64, 64), .png), uti: "public.png", sourceApp: nil)!
