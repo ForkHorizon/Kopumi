@@ -239,6 +239,18 @@ extension Store {
   }
 }
 
+extension Store {
+  /// The thumbnail in an image's record, here or not: the picture itself isn't read (T42).
+  public func recordThumb(id: String) throws -> Data? {
+    var base64: String?
+    try run(
+      "SELECT json_extract(meta, '$.thumb') FROM clips WHERE id=? AND deleted=0 AND json_valid(meta)",
+      [id]
+    ) { base64 = self.text($0, 0) }
+    return base64.flatMap { Data(base64Encoded: $0) }
+  }
+}
+
 /// The picture among an image clip's blobs (a Finder copy also keeps its file URL).
 public func pictureData(_ blobs: [Blob]) -> Data? {
   blobs.first { UTType($0.uti)?.conforms(to: .image) == true }?.data
