@@ -93,6 +93,18 @@ final class SyncDevices: ObservableObject {
     }
   }
 
+  /// Takes `a`, a new account, on its relay (`Sync.move`); the current pairing doesn't notice. Throws
+  /// unless a relay that knows devices answers.
+  func claim(_ a: SyncAccount) async throws {
+    let (code, data) = try await post(a, "/devices", try me(a))
+    guard code == 200 else { throw SyncError(code: code, body: data) }
+    mark(a, a.device.tokenHash)
+    do { _ = try await fetch(a) } catch {  // some other server said 200
+      mark(a, nil)
+      throw error
+    }
+  }
+
   private func me(_ a: SyncAccount) throws -> [String: Any] {
     [
       "devId": sync.store.deviceId, "tokenHash": a.device.tokenHash,

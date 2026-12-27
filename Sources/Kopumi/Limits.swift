@@ -194,7 +194,9 @@ struct RelayLimitRows: View {
   var body: some View {
     Group {
       if let l = limits {
-        LabeledContent("On the relay", value: "\(megabytes(l.used)) of \(megabytes(l.maxBytes))")
+        if sync.usage == nil {  // a relay without /usage: no bar, still the number
+          LabeledContent("On the relay", value: "\(megabytes(l.used)) of \(megabytes(l.maxBytes))")
+        }
         Picker("Keep on the relay", selection: bind(\.maxBytes)) {
           ForEach(mbOptions.filter { $0 > 0 && Int64($0) << 20 < l.cap }, id: \.self) {
             Text(megabytes(Int64($0) << 20)).tag(Int64($0) << 20)
@@ -208,7 +210,7 @@ struct RelayLimitRows: View {
       }
       if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
     }
-    .task { await load(nil) }
+    .task(id: sync.account?.id) { await load(nil) }
   }
 
   private func bind<T>(_ k: WritableKeyPath<RelayLimits, T>) -> Binding<T> {
@@ -226,6 +228,7 @@ struct RelayLimitRows: View {
     do {
       limits = try await sync.relayLimits(set: new)
       error = nil
+      sync.refreshUsage(now: true)
       if new != nil, sync.state == .accountFull { sync.kick(.user) }
     } catch { self.error = "Relay limits: \(error.localizedDescription)" }
   }

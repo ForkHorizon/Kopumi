@@ -10,6 +10,8 @@ final class SyncForm: ObservableObject {
   @Published var error: String?
   @Published var confirmRotate = false
   @Published var skew: String?
+  @Published var askMove = false
+  @Published var moveTo = ""
 }
 
 /// T10: a record stamped more than 10 min ahead of this Mac's clock (Store.clockSkewKey). Shown once.
@@ -58,12 +60,7 @@ struct SyncSection: View {
       TextField("Relay", text: $relay, prompt: Text("https://relay.example.com"))
       HStack {
         Button("Turn On Sync") {
-          let address = relay.trimmingCharacters(in: .whitespaces)
-          guard
-            let url = URL(
-              string: address.hasSuffix("/") ? String(address.dropLast()) : address),
-            SyncAccount.allowed(url)
-          else {
+          guard let url = relayAddress(relay) else {
             form.error = "Enter your relay's https:// address."
             return
           }
@@ -107,6 +104,7 @@ struct SyncSection: View {
       LabeledContent("Status", value: sync.status.text(host: host))
       health
       LabeledContent("Relay", value: host)
+      if let u = sync.usage { RelayUsageBar(usage: u) }
       LabeledContent("Diagnostics") {
         Button("Copy") {  // no key, token, link or clip text (diagnosticsReport)
           let pb = NSPasteboard.general
@@ -135,11 +133,12 @@ struct SyncSection: View {
           + "locations can name people and documents, so they stay on this Mac unless this is on.")
       if let skew = form.skew { note(skew) }
       RelayLimitRows(sync: sync)
+      MoveRelayRow(sync: sync, form: form)
       HStack {
         Button("Sync Now") { sync.kick(.user) }  // also clears "unpaired" / "account full"
         Button("Turn Off on This Mac") { Task { await sync.devices.leave() } }
         Spacer()
-        Button("Unpair All Devices…") { form.confirmRotate = true }
+        Button("Unpair All Devices…") { form.confirmRotate = true }.disabled(sync.moving)
       }
       .confirmationDialog(
         "Unpair all devices?", isPresented: $form.confirmRotate
@@ -152,6 +151,7 @@ struct SyncSection: View {
       }
     }
     .onAppear {
+      if let note = sync.unfinishedMove() { form.error = note }
       // One time: shown while this section is open, then forgotten until it happens again.
       guard let ms = (try? sync.store.kv(Store.clockSkewKey)).flatMap({ $0.flatMap(Int64.init) })
       else { return }
