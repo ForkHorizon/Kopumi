@@ -136,7 +136,9 @@ extension PanelModel {
   }
   /// Live rows only: a clip deleted or a secret expired since the index loaded never shows.
   /// Secrets are never embedded; `!sensitive` also covers one marked after it was.
-  static func liveMeaning(ids: [String], store: Store, _ q: SearchQuery, limit: Int = 10)
+  nonisolated static func liveMeaning(
+    ids: [String], store: Store, _ q: SearchQuery, limit: Int = 10
+  )
     -> [Clip]
   {
     let today = SearchQuery.startOfToday()
@@ -151,7 +153,9 @@ extension PanelModel {
   }
 
   /// Keyword rows as they are, then the meaning hits not already listed. No keyword: meaning fills.
-  static func mergeStable(keyword: [Clip], meaning: [Clip]) -> (clips: [Clip], relatedStart: Int) {
+  nonisolated static func mergeStable(keyword: [Clip], meaning: [Clip]) -> (
+    clips: [Clip], relatedStart: Int
+  ) {
     var seen = Set(keyword.map(\.id))
     return (keyword + meaning.filter { seen.insert($0.id).inserted }, keyword.count)
   }

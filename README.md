@@ -72,6 +72,20 @@ At ⌘C Kopumi reads the front window through Accessibility, off the main thread
 - Copying the same text again elsewhere keeps the first source.
 - Window titles and file locations don't sync unless Settings → Sync → "Sync source window titles" is on.
 
+### AI agents (MCP)
+
+Settings → Agent access (off by default) lets AI agents on this Mac, such as Claude Code, Codex and Cursor, read the clipboard history over MCP. The section has a button per agent that copies its setup command:
+
+```sh
+claude mcp add kopumi -- "/Applications/Kopumi.app/Contents/MacOS/Kopumi" --mcp
+```
+
+- Tools: `recent`, `search`, `get_clip` (in parts) and `add_clip`. `add_clip` never changes the clipboard, here or on paired devices, and leaves text that is already in the history as it is; it can offer the clip with a button for you to click.
+- The first call of each agent asks you: Allow for session, Always or Deny. Until you answer, the agent is told to try again.
+- Agents see clips used in the last 24 hours (or 1 hour, 7 days) and pins. They never see secrets, one-time codes, or clips from ignored, password-manager and banking apps. Secrets recognised inside other clips become `[redacted:api-key]`. That is a safety net, not a guarantee: what an agent reads goes to its AI model.
+- Pausing Kopumi pauses agents too. The menu-bar icon shows a dot after each read, and Settings lists the calls of the last 7 days.
+- `Kopumi --mcp` only passes lines between the agent and the running app, over `~/Library/Application Support/Kopumi/agent.sock` (readable only by you). It never opens the database.
+
 ## Release
 
 ```sh

@@ -185,6 +185,7 @@ public final class Store: @unchecked Sendable {
     """,
     copiedAtMigration,  // v11 (T27, Forget.swift)
     actionUsageMigration,  // v12 (T44, StoreActions.swift)
+    agentLogMigration,  // v13 (T45, StoreAgentLog.swift)
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -539,9 +540,6 @@ public final class Store: @unchecked Sendable {
       hasQR: sqlite3_column_int(st, 16) & 1 != 0, hasText: sqlite3_column_int(st, 16) & 2 != 0,
       copiedAt: sqlite3_column_type(st, 17) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 17))
   }
-
-  /// Rows the last statement changed.
-  func changes() -> Int { Int(sqlite3_changes(db)) }
 
   public func text(_ st: OpaquePointer, _ i: Int32) -> String? {
     sqlite3_column_text(st, i).map { String(cString: $0) }

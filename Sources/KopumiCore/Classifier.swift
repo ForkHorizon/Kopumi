@@ -162,7 +162,7 @@ nonisolated(unsafe) private let uuid = re(
   "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 /// Their copies count as secrets on any platform (Mac bundle ids and Android packages).
-let passwordManagers: Set<String> = [
+public let passwordManagers: Set<String> = [
   "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
   "com.lastpass.LastPass", "org.keepassxc.keepassxc", "com.apple.Passwords",
   "me.proton.pass.electron", "com.x8bit.bitwarden", "com.agilebits.onepassword",
@@ -223,9 +223,8 @@ public func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
       return SecretMatch(kind: name.contains("passw") ? "password" : kind, prefix: nil, value: v)
     }
   }
-  // `NAME=value`: the value alone decides (a path, hash or dotted name there isn't a password).
   if let v = s.firstMatch(of: envLine)?.output[1].substring.map(String.init) {
-    if passwordLike(v), !"/~.".contains(v.first!), v.wholeMatch(of: dotted) == nil {
+    if envPassword(v) {
       return SecretMatch(kind: "password", prefix: nil, value: v)
     }
   } else if passwordLike(s) {
@@ -245,35 +244,88 @@ public func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
 
 // T29: masking also covers a whole private key (to its END line, else to the end of the text)
 // and a whole pairing link (detection needs less).
-nonisolated(unsafe) private let maskOnly = [
-  re("-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\\s\\S]*)"),
-  re("kopumi://(?:pair|join)\\?\\S*"),
-]
+nonisolated(unsafe) private let maskOnly: [(Regex<AnyRegexOutput>, String)] = [
+  (
+    "-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\\s\\S]*)",
+    "private key"
+  ),
+  ("kopumi://(?:pair|join)\\?\\S*", "pairing link"),
+].map { (re($0.0), $0.1) }
 nonisolated(unsafe) private let cardNumber = re("\\b(?:\\d[ \\-]?){12,18}\\d\\b")
 
 /// T29: every secret in a longer text, sorted and merged where they overlap: token formats, keyed
 /// values (`api_key=…`, Bearer, `.env`) and Luhn-valid card numbers. Masked before a cloud CLI.
-public func secretRanges(_ s: String) -> [Range<String.Index>] {
-  var found = (maskOnly + secretPatterns.map(\.0)).flatMap { s.matches(of: $0).map(\.range) }
+public func secretRanges(_ s: String) -> [Range<String.Index>] { secretSpans(s).map(\.range) }
+
+/// `secretRanges` with what each one is (the first pattern that found it).
+private func secretSpans(_ s: String) -> [(range: Range<String.Index>, kind: String)] {
+  var found = (maskOnly + secretPatterns).flatMap { re, kind in
+    s.matches(of: re).map { (range: $0.range, kind: kind) }
+  }
   for (re, kind) in secretContexts {
     for m in s.matches(of: re) {
       if let r = m.output[1].range, secretLikeValue(String(s[r]), hashOK: kind != "env secret") {
-        found.append(r)
+        let name = s[m.range.lowerBound..<r.lowerBound].lowercased()
+        found.append((r, name.contains("passw") ? "password" : kind))
       }
     }
   }
   found += s.matches(of: cardNumber).map(\.range).filter {
     luhn(String(s[$0].filter(\.isNumber)))
-  }
-  var merged: [Range<String.Index>] = []
-  for r in found.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-    if let last = merged.last, r.lowerBound <= last.upperBound {
-      merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
+  }.map { ($0, "card") }
+  var merged: [(range: Range<String.Index>, kind: String)] = []
+  let sorted = found.enumerated().sorted {
+    ($0.element.range.lowerBound, $0.offset) < ($1.element.range.lowerBound, $1.offset)
+  }.map(\.element)
+  for (r, kind) in sorted {
+    if let last = merged.last?.range, r.lowerBound <= last.upperBound {
+      merged[merged.count - 1].range = last.lowerBound..<max(last.upperBound, r.upperBound)
     } else {
-      merged.append(r)
+      merged.append((r, kind))
     }
   }
   return merged
+}
+
+nonisolated(unsafe) private let envLines = re(
+  "(?m)^[ \\t]*(?:export[ \\t]+)?[A-Z][A-Z0-9_]*=[\"']?([^\\s\"']+)[\"']?[ \\t]*$")
+
+/// T45: text for an AI agent, each secret in it as `[redacted:api-key]`. The same rules as
+/// `isSensitive`: what comes back never counts as a secret itself.
+public func redactSecrets(_ s: String) -> String {
+  func replaced(_ s: String, _ spans: [(range: Range<String.Index>, kind: String)]) -> String {
+    var out = ""
+    var at = s.startIndex
+    for (r, kind) in spans {
+      out += s[at..<r.lowerBound] + redactedTag(kind, String(s[r]))
+      at = r.upperBound
+    }
+    return out + s[at...]
+  }
+  let out = replaced(s, secretSpans(s))
+  // `NAME=value` passwords, on any line (secretMatch looks only at a one-line clip)
+  let env = out.matches(of: envLines).compactMap { m in
+    m.output[1].range.flatMap { r in envPassword(String(out[r])) ? (r, "password") : nil }
+  }
+  let clean = replaced(out, env)
+  return secretMatch(clean, sourceApp: nil).map { redactedTag($0.kind, $0.value) } ?? clean
+}
+
+private func redactedTag(_ kind: String, _ value: String) -> String {
+  let tag =
+    switch kind {
+    case "private key": "private-key"
+    case "password": value.contains("://") ? "url-credentials" : "password"
+    case "card": "card"
+    case _ where kind.hasSuffix("key"): "api-key"
+    default: "token"
+    }
+  return "[redacted:\(tag)]"
+}
+
+/// The value after `NAME=` alone decides: a path, hash or dotted name there isn't a password.
+private func envPassword(_ v: String) -> Bool {
+  passwordLike(v) && !"/~.".contains(v.first!) && v.wholeMatch(of: dotted) == nil
 }
 
 /// What kind of secret this is ("Stripe key", "password", …), or nil when it isn't one.

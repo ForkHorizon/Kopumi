@@ -118,6 +118,11 @@ final class Enricher {
     }
   }
 
+  /// A picture's title: its first line of text.
+  nonisolated static func title(ocr: String?) -> String? {
+    ocr?.split(whereSeparator: \.isNewline).first.map { "Image — " + $0.prefix(50) }
+  }
+
   private func enrich(_ clip: Clip, image: Data?) async throws {
     guard !clip.sensitive else {
       return try await capturer.saveEnrichment(id: clip.id, title: nil, ocr: nil, embedding: nil)
@@ -130,7 +135,7 @@ final class Enricher {
       ocr = await capturer.ocrText(clip.id)
       if ocr == nil { ocr = await OCR.text(image) }
       payloads = await QR.payloads(image)
-      title = ocr?.split(whereSeparator: \.isNewline).first.map { "Image — " + $0.prefix(50) }
+      title = Self.title(ocr: ocr)
       // never the payload itself: it may be a password or a login code, and titles sync
       if title == nil, !payloads.isEmpty { title = "Image — QR code" }
     }

@@ -71,23 +71,8 @@ enum Toast {
   private static func presentUndo(
     _ view: UndoHUDView, caret: CGRect?, gen: Int, seconds: Double
   ) {
-    let p =
-      undoPanel
-      ?? {
-        let p = HUDPanel(
-          contentRect: NSRect(x: 0, y: 0, width: 300, height: 48),
-          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        p.level = .statusBar
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        p.ignoresMouseEvents = false  // the Undo button; the panel still never becomes key
-        p.hidesOnDeactivate = false
-        p.backgroundColor = .clear
-        p.isOpaque = false
-        p.hasShadow = true
-        p.isReleasedWhenClosed = false
-        undoPanel = p
-        return p
-      }()
+    let p = undoPanel ?? hudPanel()
+    undoPanel = p
     p.sharingType = Prefs.sharingType
     let host = HUDHost(rootView: view)
     host.onHover = { inside in
@@ -100,6 +85,22 @@ enum Toast {
     p.alphaValue = 1
     p.orderFrontRegardless()  // never makeKey: the target app keeps focus
     scheduleUndoHide(p, after: seconds, gen: gen)
+  }
+
+  /// A panel with buttons (also AgentHUD's): takes clicks, never becomes key.
+  static func hudPanel() -> HUDPanel {
+    let p = HUDPanel(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 48),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    p.level = .statusBar
+    p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    p.ignoresMouseEvents = false
+    p.hidesOnDeactivate = false
+    p.backgroundColor = .clear
+    p.isOpaque = false
+    p.hasShadow = true
+    p.isReleasedWhenClosed = false
+    return p
   }
 
   private static func scheduleUndoHide(_ p: NSPanel, after seconds: Double, gen: Int) {
@@ -217,7 +218,7 @@ final class HUDPanel: NSPanel {
 }
 
 /// Takes the first click (a non-key panel) and reports hover for pausing the HUD.
-final class HUDHost: NSHostingView<UndoHUDView> {
+final class HUDHost<Content: View>: NSHostingView<Content> {
   var onHover: (Bool) -> Void = { _ in }
   private var area: NSTrackingArea?
 

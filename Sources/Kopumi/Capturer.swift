@@ -76,6 +76,7 @@ actor Capturer {
 
   func prune() {
     try? store.prune(maxItems: Prefs.maxItems, maxAgeDays: Prefs.maxAgeDays)
+    try? store.pruneAgentLog()  // T45
     do {
       try store.enforceSize(
         maxBytes: Prefs.maxBytes, onFull: Prefs.onFull, archiveDir: Prefs.archiveDir)
