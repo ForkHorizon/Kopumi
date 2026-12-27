@@ -1,7 +1,7 @@
 // Instant rule-based clip typing, secret detection, and context-aware paste rules.
 import Foundation
 
-public enum ClipKind: String, CaseIterable, Sendable {
+public enum ClipKind: String, CaseIterable, Codable, Sendable {
   case text, url, email, phone, address, date, color, json, code, table, image, files
   case otp  // T23: a one-time code (Otp.swift); never synced, so older devices never see it
 

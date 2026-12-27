@@ -188,7 +188,9 @@ extension PanelController {
   /// ⌘C was held: the panel on that copy, with its actions focused.
   func showActions(clipId: String, edit: EditTarget?) {
     guard !model.isOpen() else { return }
-    guard let clip = try? model.store.clip(id: clipId), !ClipAction.available(for: clip).isEmpty
+    let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    guard let clip = try? model.store.clip(id: clipId),
+      PanelModel.canAsk(clip) || !ClipAction.available(for: clip, app: app).isEmpty
     else { return Toast.showAtCaret(text: "No actions for this copy", subtitle: nil) }
     show()
     model.openActions(clipId, edit: edit)
@@ -201,8 +203,7 @@ extension PanelModel {
     guard let i = clips.firstIndex(where: { $0.id == id }) else { return }
     selection = i
     justCopied = JustCopied(id: id, edit: edit)
-    focus = actions.isEmpty ? .clips : .actions
-    actionSelection = 0
+    if canAsk || !actions.isEmpty { enterActions() }
     // the enricher waits while the panel is open: look for a code now
     guard clips[i].kind == .image, !clips[i].hasQR else { return }
     Task {
@@ -211,11 +212,15 @@ extension PanelModel {
     }
   }
 
+  /// The keys 1–9 above the letters, on any layout.
+  static let digitRow: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+
   /// 1–9 with the actions focused: runs action N. By the digit row's keys, so on any layout. After
   /// a held ⌘C also with ⌘ still down.
   func actionKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool {
-    let row: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
-    guard focus == .actions, running == nil, consent == nil, let n = row.firstIndex(of: code),
+    guard focus == .actions, running == nil, consent == nil,
+      !typesText,  // T44: digits are part of the prompt there
+      let n = Self.digitRow.firstIndex(of: code),
       flags.isDisjoint(with: [.option, .control, .shift]),
       !flags.contains(.command) || justCopied.id != nil
     else { return false }

@@ -4,10 +4,12 @@ import SwiftUI
 
 struct ActionList: View {
   @ObservedObject var model: PanelModel
+  let field: FocusState<PanelField?>.Binding  // T44
 
   var body: some View {
     let copied = model.focus == .actions && model.selected?.id == model.justCopied.id
     section(copied ? "Actions for what you just copied" : "Actions") {
+      if model.canAsk { AskRow(model: model, field: field) }  // T44: always first
       // Full list when it fits; otherwise a scroll view that follows the keyboard selection.
       ViewThatFits(in: .vertical) {
         rows

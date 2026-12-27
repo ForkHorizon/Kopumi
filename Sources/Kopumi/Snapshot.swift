@@ -81,6 +81,7 @@ func snapshotPanel(to dir: String) throws {
   try snapshotAccess(model, to: dir)
   try snapshotHook(to: dir)
   try snapshotCloud(store, model, dir)
+  try snapshotUserActions(store, model, dir)  // T44
 }
 
 /// T29: per-clip badges, the consent sheet (exact command, size, a masked key) and the running

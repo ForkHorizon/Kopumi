@@ -108,6 +108,12 @@ final class PanelController {
     panel.contentView = ResizeGrip.wrap(host)
     panel.contentMinSize = NSSize(width: 560, height: 300)
     panel.setFrameAutosaveName("KopumiPanel")  // drag any edge to resize; the size is remembered
+    model.pasteIntoField = { [weak self] in
+      guard let text = Paster.pasteboard.string(forType: .string),
+        let editor = self?.panel.firstResponder as? NSTextView
+      else { return }
+      editor.insertText(text, replacementRange: editor.selectedRange())
+    }
     model.close = { [weak self] in self?.hide() }
     model.isOpen = { [weak self] in self?.monitor != nil }
     NotificationCenter.default.addObserver(
@@ -270,6 +276,7 @@ final class PanelController {
     case 126 where flags.contains(.option): model.queueReorder(-1)
     case 125: Latency.measure("arrowToPreview") { model.move(1) }  // ↓
     case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
+    case 48 where model.skill.form != nil: break  // T44
     case 48 where model.result != nil: model.cycleView()  // ⇥ on a result: Diff/Result/Original
     case 48: if !model.acceptGhost() { model.toggleActions() }  // ⇥: the ghost filter (T25)
     case 36, 76:
@@ -281,6 +288,7 @@ final class PanelController {
     case 53: if !model.back() { hide() }  // esc
     // ⌘, ⌘P and ⌘U by the key that types them with ⌘ on this layout (not QWERTY 43/35)
     case KeyLayout.commaKey where flags.contains(.command): model.openSettings()
+    case 51 where model.typesText: return false  // T44: ⌫ and ⌘⌫ edit the Ask, never the history
     case 51 where flags.contains(.command): model.deleteSelected()  // ⌘⌫
     case 51: return model.backspace()  // T25: drops a pill, else typed
     // ⌘Z: Kopumi's undo while one is pending, else the search field's own
@@ -290,12 +298,15 @@ final class PanelController {
     case KeyLayout.uKey where flags.contains(.command): model.toggleSecret()
     case KeyLayout.kKey where flags.contains(.command): model.keepCode()  // T23: a code stays
     case KeyLayout.oKey where flags.contains(.command): return model.openSource()  // T33
+    case KeyLayout.sKey where flags.contains(.command): return model.startSave()  // T44
+    case KeyLayout.rKey where flags.contains(.command): return model.retryInCloud()
     case KeyLayout.pKey where flags.contains(.control): model.togglePill("pinned")  // T25
     case KeyLayout.tKey where flags.contains(.control): model.togglePill("today")
     case KeyLayout.mKey where flags.contains(.option) && !flags.contains(.command):
       return model.toggleMarkdown()  // T32
     default:
       if model.actionKey(code, flags) { return true }  // T34: 1–9 run an action
+      if model.actionChord(code, flags, chars) { return true }  // T44: ⌘⇧1–9 too
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed
         return k.copy ? model.copySub(k.n) : model.pasteSub(k.n)
       }
@@ -339,6 +350,12 @@ final class PanelController {
   func layoutOffscreen(_ frame: NSRect? = nil) {
     if let frame { panel.setFrame(frame, display: false) }
     panel.contentView?.layoutSubtreeIfNeeded()
+  }
+
+  /// Checks: the text of the field that has the keyboard, laid out off screen.
+  var focusedText: String? {
+    layoutOffscreen()
+    return (panel.firstResponder as? NSTextView)?.string
   }
 
   /// Below the text caret if the app exposes it, else at the mouse; kept on screen.

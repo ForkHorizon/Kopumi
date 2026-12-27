@@ -64,6 +64,17 @@ struct ClipAction: Identifiable {
     case local(@Sendable (String) -> String?)  // instant, deterministic
     case onDevice(String)  // prompt for the on-device model
     case cloud(String)  // task for the user's AI CLI (heavier, slower, leaves the Mac)
+    case chain([Step], ActionFile.AI?)  // T44: local steps, then maybe a prompt (UserActions.swift)
+
+    /// Where the model runs, if there is one, and whether it gets the clip's whole text.
+    var ai: (place: ActionFile.Engine, whole: Bool)? {
+      switch self {
+      case .local, .chain(_, nil): nil
+      case .onDevice: (.onDevice, true)
+      case .cloud: (.cloud, true)
+      case .chain(let steps, let ai?): (ai.engine, steps.isEmpty)
+      }
+    }
   }
   let id: String
   let title: String
@@ -72,23 +83,23 @@ struct ClipAction: Identifiable {
   let engine: Engine
   /// T28: an edit of the clip (fix, shorter, formal, friendly): its result is shown as a diff.
   var diffable = false
+  /// T44: what ↩ does with its result, and the apps it shows for (nil: all).
+  var output = ActionFile.Output.paste
+  var apps: Set<String>?
 
   /// T29: where it runs for this clip, shown next to the action: nothing for instant local
   /// transforms; "<CLI> ↗" whenever the text would leave this Mac (always after asking).
   @MainActor func badge(for clip: Clip) -> String? {
-    switch engine {
-    case .local: nil
-    case .onDevice:
-      (clip.text?.count ?? 0) <= OnDeviceAI.maxCharacters
-        ? "On-device"
-        : CloudAI.isReady ? "\(CloudAI.name) ↗" : "Too long for on-device. Enable a CLI or trim"
-    case .cloud: "\(CloudAI.name) ↗"
-    }
+    guard let ai = engine.ai else { return nil }
+    if ai.place == .cloud { return "\(CloudAI.name) ↗" }
+    // T44: a chain's steps may shorten a long text; if they don't, it asks
+    if !ai.whole || (clip.text?.count ?? 0) <= OnDeviceAI.maxCharacters { return "On-device" }
+    return CloudAI.isReady ? "\(CloudAI.name) ↗" : "Too long for on-device. Enable a CLI or trim"
   }
 
   /// T29: an on-device action on a clip too long for it, with no CLI to send it to.
   @MainActor func isDisabled(for clip: Clip) -> Bool {
-    guard case .onDevice = engine else { return false }
+    guard let ai = engine.ai, ai.place == .onDevice, ai.whole else { return false }
     return (clip.text?.count ?? 0) > OnDeviceAI.maxCharacters && !CloudAI.isReady
   }
 
@@ -180,20 +191,40 @@ struct ClipAction: Identifiable {
 
   /// Secrets get only "Paste once" and "Forget" (T34), so their text can't reach a model or a CLI.
   /// Cloud actions only when the chosen CLI is installed (T29: no exit 127 on the first click).
-  @MainActor static func available(for clip: Clip) -> [ClipAction] {
+  /// T44: the built-ins that aren't hidden, then the user's own; the ones used most for this kind of
+  /// clip in `app` come first. `catalog` nil: as the files are now.
+  @MainActor static func available(
+    for clip: Clip, app: String? = nil, catalog: ActionCatalog? = nil
+  ) -> [ClipAction] {
     guard !clip.sensitive else { return clip.text == nil ? [] : secret }
-    if clip.kind == .image {  // a picture not downloaded yet can't be read
-      return (clip.cloud ? [] : picture.filter { $0.id != "image.qr" || clip.hasQR })
-        + phones(for: clip)
+    guard clip.kind == .image || clip.text != nil else { return [] }
+    let catalog = catalog ?? UserActions.shared.catalog
+    var pool = picture.filter { $0.id != "image.qr" || clip.hasQR }
+    if clip.kind != .image {
+      pool = (link + all + local + cloud).filter { $0.fits(clip) }
+    } else if clip.cloud {  // a picture not downloaded yet can't be read
+      pool = []
     }
-    guard clip.text != nil else { return [] }
-    let pool = link + all + local + (CloudAI.isReady ? cloud : [])
-    return pool.filter {
-      $0.kinds.contains(clip.kind)
-        && ($0.id != splitId || PasteQueue.canSplit(clip.text ?? ""))
-        && ($0.id != markdownId || canCopyAsMarkdown(clip))
-        && ($0.id != "json.validate" || looksLikeJSON(clip.text ?? ""))
-    } + phones(for: clip)  // T41
+    pool.removeAll { catalog.hidden.contains($0.id) }
+    if clip.kind != .image {
+      pool += catalog.user.filter {
+        $0.fits(clip) && ($0.apps.map { $0.contains(app ?? "") } ?? true)
+      }
+    }
+    pool += phones(for: clip)  // T41
+    let now = nowMs()
+    let scored = pool.enumerated().map { i, a in
+      (a, i, catalog.usage.score(a.id, kind: clip.kind, app: app ?? "", now: now))
+    }
+    return scored.sorted { ($0.2, $1.1) > ($1.2, $0.1) }.map(\.0)
+  }
+
+  @MainActor private func fits(_ clip: Clip) -> Bool {
+    kinds.contains(clip.kind)
+      && (engine.ai?.place != .cloud || CloudAI.isReady)
+      && (id != Self.splitId || PasteQueue.canSplit(clip.text ?? ""))
+      && (id != Self.markdownId || canCopyAsMarkdown(clip))
+      && (id != "json.validate" || looksLikeJSON(clip.text ?? ""))
   }
 }
 

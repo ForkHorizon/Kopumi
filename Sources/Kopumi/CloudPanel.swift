@@ -7,17 +7,23 @@ extension PanelModel {
   /// T29: secrets are masked before the prompt is built; the unmasked prompt is kept only for a
   /// per-run "Send unmasked" from the consent sheet.
   func askCloud(
-    _ action: ClipAction, task: String, text: String, escalated: String? = nil
+    _ action: ClipAction, _ text: PromptText, escalated: String? = nil,
+    compose: (String) -> String
   ) {
-    let (masked, secrets) = Redactor.mask(text)
+    guard let masked = text.masked else {
+      return finish(
+        nil, else: "This action needs the secrets in this clip, and Kopumi never sends them itself."
+      )
+    }
     let send = CloudSend(
-      action: action, masked: CloudAI.prompt(task: task, text: masked),
-      plain: CloudAI.prompt(task: task, text: text), secrets: secrets, escalated: escalated)
+      action: action, masked: compose(masked), plain: compose(text.plain), secrets: text.secrets,
+      escalated: escalated)
     if send.masked.count > CloudAI.maxCharacters {  // before asking: it would be refused anyway
-      error =
-        "Too long to send (\(send.masked.count.formatted()) characters, limit "
-        + "\(CloudAI.maxCharacters.formatted()))."
-    } else if escalated == nil, CloudAI.hasConsent(action.id) {
+      finish(
+        nil,
+        else: "Too long to send (\(send.masked.count.formatted()) characters, limit "
+          + "\(CloudAI.maxCharacters.formatted())).")
+    } else if escalated == nil, CloudAI.hasConsent(action.consentId) {
       runCloud(send, unmasked: false)
     } else {
       consent = send
@@ -28,7 +34,7 @@ extension PanelModel {
   func confirmCloud(unmasked: Bool = false) {
     guard let c = consent else { return }
     consent = nil
-    if c.escalated == nil { CloudAI.grantConsent(c.action.id) }
+    if c.escalated == nil { CloudAI.grantConsent(c.action.consentId) }
     runCloud(c, unmasked: unmasked && !c.secrets.isEmpty)
   }
 

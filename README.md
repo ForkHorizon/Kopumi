@@ -38,6 +38,29 @@ Kopumi has no Screen Recording permission. To copy text off the screen, take a s
 
 Why there is no "Copy Text from Screen Region…" menu item: tested on macOS 27.2.1 (2026-12-23) with a throwaway app that had no Screen Recording permission. Its `screencapture -x -R…` child failed ("could not create image from rect"; the log says "The user declined TCCs for application, window, display capture"). `screencapture` has macOS check Screen Recording for the app that started it (its `check-allow-on-responsible-process` entitlement), so Kopumi would need the permission itself. The interactive `-i -c` form was started twice, but no region was captured, so it wasn't tested by itself; the same entitlement applies to it.
 
+### Your own actions
+
+In the panel, ⇥ then type to ask something about the clip: ↩ asks the model on this Mac, ⌥↩ your cloud CLI. ⌘S on the answer keeps the prompt as an action. ⌘⇧1–9 run the first nine actions from anywhere in the panel; macOS takes ⌘⇧3, 4 and 5 for screenshots first, unless you turn those off. The actions you use most for this kind of clip in this app come first.
+
+Each action is a JSON file in `~/Library/Application Support/Kopumi/Actions/`, read again as soon as it changes:
+
+```json
+{
+  "id": "skus", "name": "Extract SKUs", "symbol": "tag",
+  "kinds": ["text", "table"], "apps": ["com.apple.mail"],
+  "steps": [{"regexExtract": {"pattern": "SKU-\\d+"}}, "dedupeLines", {"join": {"sep": ", "}}],
+  "ai": {"engine": "onDevice", "prompt": "Sort these for {{app}}: {{text}}"},
+  "output": "paste"
+}
+```
+
+- `steps` run in order: `extractURLs`, `trim`, `dedupeLines`, `sortLines`, `upper`, `lower`, `title`, `cleanURL`, `prettyJSON`, `minifyJSON`, `base64Encode`, `base64Decode`, `urlEncode`, `urlDecode`, `regexExtract` (`pattern`), `regexReplace` (`pattern`, `with`), `join` and `split` (`sep`). There are no shell steps. A regex step stops after 200 ms of work, so a very long clip may be too much for it.
+- `ai` is optional and runs last, `onDevice` or `cloud`. Its prompt knows `{{text}}`, `{{app}}`, `{{lang}}` and `{{date}}`. A cloud prompt asks before its first run, and again when you change it.
+- `output`: `paste`, `copy` (clipboard and history) or `clip` (history only).
+- `symbol`, `apps`, `steps`, `ai` and `output` may be left out, but an action needs steps or a prompt.
+
+Settings → Actions imports files, hides or copies the built-in actions, and lists files that couldn't be read.
+
 ### Where a clip came from
 
 At ⌘C Kopumi reads the front window through Accessibility, off the main thread and for at most 50 ms of the copy's time: the page (or the document) and the window title. They are kept in the clip's `meta` (`src`, `srcTitle`, `srcLabel`) and shown in the preview. In the panel ⌘O opens the source, a web page at the passage; ⌥⇧↩ pastes the clip with a citation (a Markdown quote, a formatted quote, or a comment in editors and terminals); `from:github` finds clips by source.

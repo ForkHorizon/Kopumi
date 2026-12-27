@@ -68,6 +68,8 @@ enum KeyLayout {
   @MainActor static var tKey: CGKeyCode = 17
   @MainActor static var mKey: CGKeyCode = 46
   @MainActor static var oKey: CGKeyCode = 31
+  @MainActor static var sKey: CGKeyCode = 1
+  @MainActor static var rKey: CGKeyCode = 15
 
   /// Main thread (TIS): resolve every key for the layout in use and publish it.
   @MainActor static func publish() {
@@ -84,6 +86,8 @@ enum KeyLayout {
     tKey = code(for: "t", current: cur, asciiFallback: ascii, or: 17)
     mKey = code(for: "m", current: cur, asciiFallback: ascii, or: 46)
     oKey = code(for: "o", current: cur, asciiFallback: ascii, or: 31)
+    sKey = code(for: "s", current: cur, asciiFallback: ascii, or: 1)
+    rKey = code(for: "r", current: cur, asciiFallback: ascii, or: 15)
     KeyTap.zKeyCode.store(zKey, ordering: .relaxed)
   }
 

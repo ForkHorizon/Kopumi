@@ -29,7 +29,7 @@ enum Theme {
 struct PanelView: View {
   @ObservedObject var model: PanelModel
   @ObservedObject private var trust: TrustCues  // T19: redraws when an app icon or name lands
-  @FocusState private var searchFocused: Bool
+  @FocusState private var field: PanelField?  // T44: the search, the Ask row or the save form
 
   init(model: PanelModel) {
     self.model = model
@@ -49,12 +49,13 @@ struct PanelView: View {
           VStack(alignment: .leading, spacing: 0) {
             detail.frame(
               maxWidth: .infinity, minHeight: 80, maxHeight: .infinity, alignment: .topLeading)
-            if !model.actions.isEmpty {
+            if model.canAsk || !model.actions.isEmpty {
               Theme.hairline.frame(height: 1).padding(.vertical, 14)
               // ponytail: height from the row count (~27 pt a row + the label); exact enough, and
               // ViewThatFits switches to scrolling whenever the rows don't fit.
-              ActionList(model: model).frame(
-                height: min(CGFloat(model.actions.count) * 27 + 30, geo.size.height * 0.45),
+              let ask: CGFloat = model.canAsk ? 38 : 0  // T44
+              ActionList(model: model, field: $field).frame(
+                height: min(CGFloat(model.actions.count) * 27 + 30 + ask, geo.size.height * 0.45),
                 alignment: .top)
             }
           }
@@ -70,8 +71,9 @@ struct PanelView: View {
     #if DEBUG
       .overlay(alignment: .bottomTrailing) { latencyOverlay }
     #endif
-    .onAppear { searchFocused = true }
-    .onChange(of: model.shown) { searchFocused = true }
+    .onAppear { field = model.field }
+    .onChange(of: model.shown) { field = model.field }
+    .onChange(of: model.field) { field = model.field }
   }
 
   #if DEBUG
@@ -91,7 +93,7 @@ struct PanelView: View {
         FilterPills(model: model)  // T25: the magnifier, then the pills
         TextField("Search by words or meaning", text: $model.query)
           .textFieldStyle(.plain).font(.system(size: 17))
-          .focused($searchFocused)
+          .focused($field, equals: .search)
         FilterHint(model: model)
         targetIcon
         Button(action: model.openSettings) { Image(systemName: "gearshape") }
@@ -128,18 +130,21 @@ struct PanelView: View {
     let pairs: [(String, String)] =
       if model.download != nil {
         [("esc", "Cancel")]
+      } else if model.skill.form != nil {
+        [("↩", "Save action"), ("esc", "Cancel")]
       } else if model.consent != nil {
         [("↩", "Send"), ("esc", "Cancel")]
       } else if model.result != nil {
         [
-          // T34: over the selection a held ⌘C copied
-          (
-            "↩",
-            model.justCopied.moved
-              ? "Copy result" : model.replaces ? "Replace selection" : "Paste result"
-          ), ("⌥↩", "Plain"), ("⇧↩", "Original"), ("⇥", "View"),
-          ("esc", "Back"),
-        ]
+          ("↩", model.resultHint)
+        ] + (model.canSaveAsk ? [("⌘S", "Save as action")] : [])
+          + [("⌥↩", "Plain"), ("⇧↩", "Original"), ("⇥", "View"), ("esc", "Back")]
+      } else if model.field == .ask, model.actionSelection == PanelModel.askRow {
+        [("↩", "Ask on this Mac")]
+          + (CloudAI.isReady ? [("⌥↩", "Ask \(CloudAI.name) ↗")] : [])
+          + [
+            ("↑↓", "Choose"), ("⇥", "Clips"), ("esc", !model.skill.ask.isEmpty ? "Clear" : "Back"),
+          ]
       } else if model.running != nil { [("esc", "Cancel")] } else if model.focus == .actions {
         [
           ("↑↓", "Choose"), ("↩ 1–9", "Run"), ("⇥", "Clips"),
@@ -215,6 +220,8 @@ struct PanelView: View {
           .foregroundStyle(Theme.muted)
         }
       }
+    } else if model.skill.form != nil {
+      section("Save as action") { SaveForm(model: model, field: $field) }  // T44
     } else if let c = model.consent {
       section("Send to \(CloudAI.name)?") { ConsentSheet(model: model, send: c) }
     } else if let title = model.running {
@@ -222,7 +229,10 @@ struct PanelView: View {
     } else if let result = model.result {
       ResultPane(model: model, result: result)  // T28 (PanelResult.swift)
     } else if let error = model.error {
-      section("Couldn't finish") { Text(error).foregroundStyle(Theme.muted) }
+      section("Couldn't finish") {
+        Text(error).foregroundStyle(Theme.muted)
+        SkillLine(model: model)  // T44: Retry in the CLI
+      }
     } else if let note = model.note {
       ActionNoteView(note: note)  // T34
     } else if let c = model.selected {

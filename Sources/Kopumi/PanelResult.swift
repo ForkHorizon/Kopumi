@@ -16,12 +16,16 @@ extension PanelModel {
   /// ↩: paste the AI result, run the chosen action, or paste the clip. On a result ⇧↩ pastes the
   /// original clip itself (no derived clip, T28).
   func enter(forcePlain: Bool, shift: Bool = false) {
-    if consent != nil {
+    if skill.form != nil {
+      confirmSave()  // T44
+    } else if consent != nil {
       confirmCloud()  // "Send unmasked" is a button in the sheet only (T29)
     } else if result != nil, shift {
       if selected?.id == actionClip { paste(forcePlain: forcePlain) }
     } else if result != nil {
       acceptResult(forcePlain: forcePlain)  // T34: over the selection, or pasted
+    } else if focus == .actions, actionSelection == Self.askRow {
+      runAsk(cloud: forcePlain)  // T44
     } else if focus == .actions {
       runAction()
     } else if forcePlain, shift, pasteWithSource() {  // T33: ⌥⇧↩
@@ -44,9 +48,13 @@ extension PanelModel {
 
   func saveResult() -> Clip? {
     guard let r = result, let source = selected, source.id == actionClip else { return nil }
-    var new = NewClip(
-      kind: classify(r).kind, text: r, sourceApp: source.sourceApp,
-      contentHash: Watcher.hash("text", Data(r.utf8)))
+    // T44: a step may leave nothing but a key; that is a secret like any other copy of it
+    var new =
+      isSensitive(r)
+      ? capturedText(r, sourceApp: source.sourceApp)
+      : NewClip(
+        kind: classify(r).kind, text: r, sourceApp: source.sourceApp,
+        contentHash: Watcher.hash("text", Data(r.utf8)))
     new.derivedFrom = source.id
     return (try? store.upsert(new)).flatMap { try? store.clip(id: $0) }
   }
@@ -54,6 +62,7 @@ extension PanelModel {
   func clearResultView() {
     (resultView, diff, diffNote) = (.result, nil, nil)
     note = nil
+    (skill.form, skill.saved) = (nil, nil)
     justCopied.moved = false
   }
 
@@ -101,6 +110,7 @@ struct ResultPane: View {
       } else if model.resultView == .result, let note = model.diffNote {
         Text(note).font(.system(size: 11)).foregroundStyle(Theme.muted)
       }
+      SkillLine(model: model)  // T44
       ScrollView {
         Group {
           if let d {

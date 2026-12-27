@@ -172,7 +172,10 @@ private func checkCopiedAtBackfill() throws {
     let s = try Store(path: path, deviceId: "mac")
     id = try s.upsert(textClip("from before v11"), now: 1234)
     try s.exec(
-      "DROP INDEX clips_copied; ALTER TABLE clips DROP COLUMN copiedAt; PRAGMA user_version=10;")
+      """
+      DROP TABLE action_usage; DROP INDEX clips_copied; ALTER TABLE clips DROP COLUMN copiedAt;
+      PRAGMA user_version=10;
+      """)
   }
   let s = try Store(path: path, deviceId: "mac")
   expect(try s.int("PRAGMA user_version") == Int64(Store.migrations.count), "migrated")
