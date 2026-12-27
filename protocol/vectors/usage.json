@@ -1,0 +1,12 @@
+[
+  {"name": "part of the space", "expect": {"used": 23400000, "limit": 50000000, "ttlDays": 7, "fraction": 0.468},
+   "reply": {"records": {"bytes": 23400000, "limit": 50000000}, "blobs": {"bytes": 1200, "limit": 150000000, "ttlDays": 7}, "tier": "free"}},
+  {"name": "nothing yet", "expect": {"used": 0, "limit": 50000000, "ttlDays": 7, "fraction": 0},
+   "reply": {"records": {"bytes": 0, "limit": 50000000}, "blobs": {"bytes": 0, "limit": 150000000, "ttlDays": 7}, "tier": "free"}},
+  {"name": "over a budget that was lowered", "expect": {"used": 2000000, "limit": 1048576, "ttlDays": 7, "fraction": 1},
+   "reply": {"records": {"bytes": 2000000, "limit": 1048576}, "blobs": {"bytes": 0, "limit": 150000000, "ttlDays": 7}, "tier": "free"}},
+  {"name": "a budget of 0", "expect": {"used": 0, "limit": 0, "ttlDays": 7, "fraction": 0},
+   "reply": {"records": {"bytes": 0, "limit": 0}, "blobs": {"bytes": 0, "limit": 150000000, "ttlDays": 7}, "tier": "free"}},
+  {"name": "a newer relay says more", "expect": {"used": 5000000000, "limit": 10000000000, "ttlDays": 30, "fraction": 0.5},
+   "reply": {"records": {"bytes": 5000000000, "limit": 10000000000, "count": 12}, "blobs": {"bytes": 7, "limit": 150000000, "ttlDays": 30}, "tier": "plus", "until": 1}}
+]

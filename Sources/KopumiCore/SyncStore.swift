@@ -258,8 +258,8 @@ extension Store {
   }
 
   /// Images from other devices whose picture isn't here yet, newest first (the relay keeps them
-  /// 7 days), with `meta.bytes` when the sender gave it (T14).
-  public func missingBlobs(since: Int64, limit: Int) throws -> [(
+  /// 7 days), with `meta.bytes` when the sender gave it (T14). `files`: single files too (T46).
+  public func missingBlobs(since: Int64, limit: Int, files: Bool = false) throws -> [(
     id: String, lastUsedAt: Int64, bytes: Int?
   )] {
     var out: [(String, Int64, Int?)] = []
@@ -267,9 +267,10 @@ extension Store {
       """
       SELECT id, lastUsedAt,
         CASE WHEN json_valid(meta) THEN CAST(json_extract(meta, '$.bytes') AS INTEGER) END FROM clips
-        WHERE kind='image' AND deleted=0 AND deviceId<>? AND lastUsedAt>?
+        WHERE (kind='image' OR (? AND kind='files' AND meta LIKE '%"file"%'))
+        AND deleted=0 AND deviceId<>? AND lastUsedAt>?
         AND id NOT IN (SELECT clipId FROM blobs) ORDER BY lastUsedAt DESC LIMIT ?
-      """, [deviceId, since, limit]
+      """, [files ? 1 : 0, deviceId, since, limit]
     ) {
       out.append(
         (

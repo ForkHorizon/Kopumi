@@ -157,6 +157,7 @@ All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authTok
 | DELETE | `/v1/a/<accountId>/blobs/<clipId>` | — | `204` (sent when the clip is deleted) |
 | GET | `/v1/a/<accountId>/limits` | — | `{"used","maxBytes","onFull","cap"}`: record bytes stored, the account's budget, `"reject"` or `"dropOldest"`, the relay's ceiling |
 | PUT | `/v1/a/<accountId>/limits` | `{"maxBytes":N,"onFull":"reject"\|"dropOldest"}` (N = 0: the relay's ceiling) | as GET |
+| GET | `/v1/a/<accountId>/usage` | — | `{"records":{"bytes","limit"},"blobs":{"bytes","limit","ttlDays"},"tier":"free"}`: sealed bytes stored, the account's own record budget (`limits`), the relay's blob budget. An older relay answers `404`: show no usage. Shared cases: `vectors/usage.json` |
 | GET | `/v1/a/<accountId>/devices` | — | `{"ep":N,"devices":[{"devId","name","platform","pub","lastSeen","gone","legacy"}]}`; `lastSeen` is written at most once a minute |
 | POST | `/v1/a/<accountId>/devices` | `{"devId","tokenHash","pub","name","platform"}` | `200`; `410` if that device was removed |
 | DELETE | `/v1/a/<accountId>/devices/<devId>` | `devId` or `legacy` | `204` |

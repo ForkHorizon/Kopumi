@@ -12,6 +12,9 @@ Kopumi is a macOS menu bar app that hooks Cmd+C / Cmd+V across the whole system.
 
 Toolchain checked: the Command Line Tools SDK has `FoundationModels`, `NaturalLanguage`, `Vision`, `ServiceManagement` and `libsqlite3`. `codex` (at `~/.local/bin`) and `claude` are both installed. **No third-party dependencies are needed.**
 
+### Principles
+The core is free, Pro is bought once, only the hosted relay may have a recurring price, and free features never move to paid. A licence check never blocks paste, capture, history or sync. The full policy is in [PRICING.md](PRICING.md).
+
 ---
 
 ## 1. How it works (data flow)

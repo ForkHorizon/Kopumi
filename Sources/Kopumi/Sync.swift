@@ -19,6 +19,11 @@ final class Sync: ObservableObject {
   /// The state or a hint changed: the menu-bar icon follows.
   var onChange: () -> Void = {}
   @Published private(set) var socketConnected = false
+  /// What the account holds on the relay (RelayAccount.swift), and when it was asked.
+  @Published var usage: RelayUsage?
+  var usageAt: Date?
+  /// A move to another relay is under way (T46): no second one, and no Unpair All.
+  @Published var moving = false
   private(set) var lastHintAt: Date?
   let store: Store
   /// T39: this device's registration, the others, invites and key epochs.
@@ -90,6 +95,7 @@ final class Sync: ObservableObject {
     if persist { SyncKeychain.mac.save(a) }
     account = a
     devices.reset()
+    (usage, usageAt) = (nil, nil)
     generation += 1
     socket?.cancel(with: .goingAway, reason: nil)
     socket = nil
@@ -115,16 +121,6 @@ final class Sync: ObservableObject {
     guard account?.device == a.device, a.epoch > account!.epoch else { return }
     if self === Sync.shared { SyncKeychain.mac.save(a) }
     account = a
-  }
-
-  /// "Unpair all devices": wipe the old account on the relay, move this Mac to a fresh one.
-  func rotate() async {
-    guard let old = account else { return }
-    var req = request(old, "", method: "DELETE")
-    req.timeoutInterval = 15
-    _ = try? await URLSession.shared.data(for: req)
-    try? store.markAllDirty()
-    create(relay: old.relay)
   }
 
   // MARK: loop
@@ -192,6 +188,7 @@ final class Sync: ObservableObject {
         if live { liveRuns += 1 }
         if direction() != .receive { pushed += try await push(a) }
         apply(.success)
+        refreshUsage()
         userAgain = false
         // T14: text never waits for pictures. A fresh picture that isn't here yet is remembered by
         // onApplied and goes on the pasteboard when BlobFetcher brings it (main.swift).
@@ -343,7 +340,7 @@ final class Sync: ObservableObject {
   private func blobKey(_ a: SyncAccount, _ id: String) -> String { "blob:\(a.id):\(id)" }
   /// Uploads that failed lately, so one bad picture isn't retried on every sync: id → retry after.
   /// (Downloads: BlobFetcher.retryAt.)
-  private var blobRetryAt: [String: Int64] = [:]
+  var blobRetryAt: [String: Int64] = [:]
   nonisolated static let blobReupload: Int64 = 6 * 86_400_000
   nonisolated static let blobRetry: Int64 = 10 * 60_000
   nonisolated static let blobSkip = "skip"

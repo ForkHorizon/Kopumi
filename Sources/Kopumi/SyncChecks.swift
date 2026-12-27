@@ -64,6 +64,7 @@ private func hex(_ s: String) -> Data {
 func checkSync() throws {
   try checkSyncVectors()
   try checkPackVectors()
+  try checkUsageVectors()  // T46
   try checkSyncScenarioVectors()
   try checkMergeVectors()
   checkMigrationsFrozen()
@@ -509,6 +510,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   try await checkUnpairedRelay(b, second)
   try await checkDevicesRelay(relay)  // T39
   try await checkPhonesRelay(relay)  // T41
+  try await checkUsageAndMoveRelay(relay)  // T46
   print("relay sync passed:", relay.absoluteString)
 }
 
