@@ -7,7 +7,7 @@ import SwiftUI
 struct RelayUsage: Decodable, Equatable {
   struct Records: Decodable, Equatable { let bytes, limit: Int64 }
   struct Blobs: Decodable, Equatable {
-    let bytes, limit: Int64
+    let bytes: Int64
     let ttlDays: Int
   }
   let records: Records
