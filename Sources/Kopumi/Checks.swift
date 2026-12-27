@@ -53,6 +53,7 @@ func runChecks() throws {
   checkPrewarmRules()
   try checkKeyboardRank()  // T42 (KeyboardChecks.swift)
   try checkUserActions()  // T44 (UserActionChecks.swift)
+  try checkMCP()  // T45 (AgentChecks.swift)
   // the installed app's numbers (its own defaults domain), else this binary's
   let csv =
     UserDefaults(suiteName: "com.daliys.kopumi")?.string(forKey: Prefs.tapLatencyKey)

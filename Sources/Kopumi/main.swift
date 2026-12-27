@@ -7,6 +7,9 @@ import UniformTypeIdentifiers
 // a cloud CLI that exits before reading its prompt must not kill the app; the write throws instead
 signal(SIGPIPE, SIG_IGN)
 
+if let i = CommandLine.arguments.firstIndex(of: "--mcp") {  // T45: no database, no UI
+  runMCPProxy(CommandLine.arguments.dropFirst(i + 1).first ?? agentSocketPath)
+}
 if CommandLine.arguments.contains("--check") {
   Task {
     do {
@@ -43,6 +46,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkPrewarm()
       try await checkVectorIndex()
       try await checkUserActionsFlow()  // T44
+      try await checkAgentServer()  // T45
       try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)
     } catch {
@@ -60,6 +64,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     try snapshotCloudImage(to: CommandLine.arguments[i + 1])
     try snapshotSource(to: CommandLine.arguments[i + 1])  // T33
     try snapshotCopyActions(to: CommandLine.arguments[i + 1])  // T34
+    try snapshotAgents(to: CommandLine.arguments[i + 1])  // T45
     exit(0)
   } catch {
     print("snapshot failed:", error)
@@ -332,15 +337,6 @@ let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variable
 statusItem.button?.image = NSImage(
   systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
 statusItem.menu = menuController.menu
-/// Milliseconds since the process started (kernel start time), for the launch log line.
-func msSinceProcessStart() -> Int {
-  var info = kinfo_proc()
-  var size = MemoryLayout<kinfo_proc>.stride
-  var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-  guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return -1 }
-  let t = info.kp_proc.p_starttime
-  return Int(Date().timeIntervalSince1970 * 1000) - (t.tv_sec * 1000 + Int(t.tv_usec) / 1000)
-}
 let statusItemMs = msSinceProcessStart()
 /// Dimmed icon = capture paused (re-checked every 30 s so a 1-hour pause un-dims by itself).
 /// One badge for the first failing row of the checklist (T35): Accessibility or the hook, Secure
@@ -356,6 +352,7 @@ let statusItemMs = msSinceProcessStart()
     case nil:
       NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Kopumi")
     }
+  if Date() < AgentDot.until { statusItem.button?.image = AgentDot.icon }  // T45
   statusItem.button?.toolTip = fail?.text
   statusItem.button?.appearsDisabled = Prefs.isPaused
 }
@@ -484,6 +481,7 @@ watcher.onChange = {
 }
 watcher.start()
 access.start()
+startAgentAccess()  // T45 (AgentAccess.swift)
 let screenshots = Screenshots(capturer: capturer)
 screenshots.onChange = watcher.onChange
 screenshots.start()

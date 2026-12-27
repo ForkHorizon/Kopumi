@@ -86,6 +86,9 @@ extension Store {
     print("auto_vacuum: incremental after a \(uptimeMs() - t0) ms VACUUM (\(size) bytes)")
   }
 
+  /// Rows the last statement changed.
+  func changes() -> Int { Int(sqlite3_changes(db)) }
+
   public func int(_ sql: String) throws -> Int64 {
     var n: Int64 = 0
     try run(sql) { n = sqlite3_column_int64($0, 0) }

@@ -111,8 +111,14 @@ public struct SearchQuery: Equatable, Sendable {
   }
 }
 
+/// T45: the `sourceApp` of a clip an AI agent added is this and the agent's name.
+public let agentAppPrefix = "agent:"
+
 /// An installed app's name (macOS; iOS can't look one up).
 public func appDisplayName(_ bundle: String?) -> String? {
+  if let bundle, bundle.hasPrefix(agentAppPrefix) {
+    return bundle.dropFirst(agentAppPrefix.count) + " (agent)"
+  }
   #if os(macOS)
     guard let bundle, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
     else { return nil }

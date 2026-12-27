@@ -243,7 +243,7 @@ func checkPairingLinkSecret() throws {
     "TRIGGER usage_gone", "TRIGGER usage_dropped", "TABLE usage", "TABLE affinity",
     "TABLE kindAffinity", "TRIGGER clips_st_gone", "TRIGGER clips_tri_ai", "TRIGGER clips_tri_ad",
     "TRIGGER clips_tri_au", "TABLE clips_tri", "INDEX clips_copied",
-    "TABLE action_usage",
+    "TABLE action_usage", "TABLE agent_log",
   ] {
     try store!.run("DROP \(t)")
   }

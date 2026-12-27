@@ -37,6 +37,13 @@ enum Prefs {
   static let copyLandKey = "copyLandMs"  // T34: then wait this long for a slow copy (no UI)
   static let syncSourceTitlesKey = SourceContext.syncTitlesKey  // T33: titles sync too; default off
 
+  static let agentAccessKey = "agentAccess"  // T45: AI agents may ask over MCP; default off
+  static let agentWindowKey = "agentWindowHours"  // T45: 1, 24 (default) or 168
+  static let agentPinsOnlyKey = "agentPinsOnly"
+
+  static var agentAccess: Bool { UserDefaults.standard.bool(forKey: agentAccessKey) }
+  static var agentWindowHours: Int { int(agentWindowKey, 24) }
+  static var agentPinsOnly: Bool { UserDefaults.standard.bool(forKey: agentPinsOnlyKey) }
   static var maxItems: Int { int(maxItemsKey, 500) }
   /// The tap's code for the queue chord (`QueueKey.classify`): 0 off, 1 ⇧⌘C, 2 ⌃⌥⌘C.
   static var queueChord: UInt8 {

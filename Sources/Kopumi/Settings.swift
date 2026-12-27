@@ -274,6 +274,7 @@ struct SettingsView: View {
             + "pastes it commented out. Nothing is ever blocked.")
         if let capturer = Capturer.shared { StorageRow(capturer: capturer) }
       }
+      AgentSection(access: .shared)  // T45 (AgentSettings.swift)
       cloudSection
       ActionsSection(actions: .shared)  // T44 (ActionSettings.swift)
       if let sync = Sync.shared { SyncSection(sync: sync).id("sync") }
