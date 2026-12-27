@@ -6,10 +6,8 @@ import Synchronization
 
 /// The usage table in memory: the panel orders its actions with it, without a query per redraw.
 public struct ActionUsage: Sendable {
-  struct Key: Hashable {
-    let action, kind, app: String
-  }
-  var rows: [Key: (count: Int, at: Int64)] = [:]
+  /// By [action, kind, app].
+  var rows: [[String]: (count: Int, at: Int64)] = [:]
   static let halfLifeMs = 14.0 * 86_400_000
   /// Bumped by every wipe, so an in-memory copy knows it is out of date.
   public static let wipes = Atomic<Int>(0)
@@ -18,12 +16,12 @@ public struct ActionUsage: Sendable {
 
   /// The run count, halved for every 14 days since the last run.
   public func score(_ action: String, kind: ClipKind, app: String, now: Int64) -> Double {
-    guard let r = rows[Key(action: action, kind: kind.rawValue, app: app)] else { return 0 }
+    guard let r = rows[[action, kind.rawValue, app]] else { return 0 }
     return Double(r.count) * pow(2, -Double(max(0, now - r.at)) / Self.halfLifeMs)
   }
 
   public mutating func add(_ action: String, kind: ClipKind, app: String, now: Int64) {
-    let key = Key(action: action, kind: kind.rawValue, app: app)
+    let key = [action, kind.rawValue, app]
     rows[key] = ((rows[key]?.count ?? 0) + 1, now)
   }
 }
@@ -38,8 +36,7 @@ extension Store {
   public func actionUsage() throws -> ActionUsage {
     var out = ActionUsage()
     try run("SELECT actionId, kind, app, count, lastAt FROM action_usage") {
-      let key = ActionUsage.Key(
-        action: self.text($0, 0) ?? "", kind: self.text($0, 1) ?? "", app: self.text($0, 2) ?? "")
+      let key = [self.text($0, 0) ?? "", self.text($0, 1) ?? "", self.text($0, 2) ?? ""]
       out.rows[key] = (Int(sqlite3_column_int64($0, 3)), sqlite3_column_int64($0, 4))
     }
     return out

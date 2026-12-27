@@ -50,7 +50,7 @@ func checkUserActionsFlow() async throws {
       try await checkCloudChain(store, model)
       try checkChords(store, panel)
       try checkImport(dir)
-      try await checkAskAgain(store, panel)
+      try await checkAskAgain(panel)
       try checkUsageSwitch(store, model)
     }
   }
@@ -176,7 +176,7 @@ private func checkAsk(_ store: Store, _ panel: PanelController) async throws {
 
 /// A second question over an answer, and what ⌘V, ⌫ and Esc do while one is written.
 @MainActor
-private func checkAskAgain(_ store: Store, _ panel: PanelController) async throws {
+private func checkAskAgain(_ panel: PanelController) async throws {
   let model = panel.model
   let text = "Good morning, everyone"
   model.onDeviceSeam = { "answer to " + $0.prefix(3) }
