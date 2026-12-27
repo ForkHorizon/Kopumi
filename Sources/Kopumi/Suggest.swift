@@ -201,6 +201,7 @@ extension Store {
   /// per-clip rows go with their clips, by trigger).
   func wipeSuggestions(all: Bool = true) throws {
     try run("DELETE FROM kindAffinity")
+    try wipeActionUsage()  // T44: it also tells which apps you use
     guard all else { return }
     try run("DELETE FROM affinity")
     try run("DELETE FROM usage")

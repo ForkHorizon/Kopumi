@@ -59,12 +59,19 @@ final class PanelModel: ObservableObject {
   @Published var filter = FilterState()  // T25: pills, implicit kind, facets (PanelFilters.swift)
   @Published var picked: [String] = []  // T30: multi-select, in pick order (QueuePanel.swift)
   @Published var md = MarkdownState()  // T32: ⌥M (MarkdownPanel.swift)
+  @Published var skill = SkillState()  // T44: Ask… and saving it (PanelRun.swift, AskRow.swift)
+  @Published var catalog = UserActions.shared.catalog  // T44: loadCatalog()
+  var ran: RanAction?
+  var usage: ActionUsage
+  var usageWipes = ActionUsage.wipes.load(ordering: .relaxed)
+  var onDeviceSeam: (@Sendable (String) async throws -> String)?  // checks: stands in for the model
   @Published var justCopied = JustCopied()  // T34: a held ⌘C (ReplaceSelection.swift)
   @Published var note: ActionNote?  // T34: a QR code, a check's outcome (CopyActions.swift)
   var readEdit: @Sendable (EditTarget) -> EditTarget? = EditTarget.now  // checks swap it
   var demo: [Clip]?  // T35: the practice's clips, shown instead of history (Practice.swift)
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
   var close: () -> Void = {}
+  var pasteIntoField: () -> Void = {}  // T44: ⌘V in the Ask row or the save form
   var isOpen: () -> Bool = { false }
   /// A paste waiting for its picture to download (T14): progress 0…1 (nil until known), and
   /// `slow` once it has taken 8 s ("will paste when ready").
@@ -90,7 +97,7 @@ final class PanelModel: ObservableObject {
   /// Bumps on every action start: only the newest action may set a result.
   private(set) var actionGen = 0
   /// The clip the current result belongs to.
-  private(set) var actionClip: String?
+  var actionClip: String?
   /// Preview thumbnails by clip id (T13): bounded, decoded off the main thread.
   private let thumbs: NSCache<NSString, NSImage> = {
     let c = NSCache<NSString, NSImage>()
@@ -106,10 +113,15 @@ final class PanelModel: ObservableObject {
   init(store: Store, embedder: Embedder) {
     self.store = store
     self.embedder = embedder
+    usage = (try? store.actionUsage()) ?? ActionUsage()
+    catalog.usage = usage
   }
 
   var selected: Clip? { clips.indices.contains(selection) ? clips[selection] : nil }
-  var actions: [ClipAction] { demo == nil ? selected.map(ClipAction.available) ?? [] : [] }
+  var actions: [ClipAction] {
+    guard demo == nil, let c = selected else { return [] }
+    return ClipAction.available(for: c, app: targetBundle, catalog: catalog)
+  }
 
   /// Reopens with an empty search. With a fresh `prewarmed` (T16) it only applies what the hold
   /// computed off the main thread: no database read here.
@@ -132,6 +144,8 @@ final class PanelModel: ObservableObject {
     resetFilters()  // T25: no pill survives a reopen
     picked = []
     md = MarkdownState()
+    skill.ask = ""
+    loadCatalog()
     justCopied = JustCopied()
     resetting = true
     query = ""
@@ -231,6 +245,10 @@ final class PanelModel: ObservableObject {
   /// ⌘V / ⇧⌘V with ⌘ held: arm and move by `delta` (0 = arm on the current row). Stops at the
   /// ends with a haptic bump.
   func step(_ delta: Int) {
+    guard !typesText else {  // T44: ⌘V while writing a prompt or a name is a plain paste
+      if delta == 0 { pasteIntoField() }
+      return
+    }
     guard !clips.isEmpty else { return }
     resetAction()  // ⌘ up pastes the clip, so no AI result or prompt may stay on screen
     focus = .clips
@@ -271,7 +289,8 @@ final class PanelModel: ObservableObject {
 
   func move(_ delta: Int) {
     if focus == .actions {
-      actionSelection = max(0, min(actions.count - 1, actionSelection + delta))
+      actionSelection = max(
+        canAsk ? Self.askRow : 0, min(actions.count - 1, actionSelection + delta))
     } else if !clips.isEmpty {
       selection = max(0, min(clips.count - 1, selection + delta))
     }
@@ -279,8 +298,11 @@ final class PanelModel: ObservableObject {
 
   func toggleActions() {
     guard result == nil, running == nil, consent == nil else { return }
-    focus = focus == .clips && !actions.isEmpty ? .actions : .clips
-    actionSelection = 0
+    guard focus == .clips, canAsk || !actions.isEmpty else {
+      focus = .clips
+      return
+    }
+    enterActions()
   }
 
   /// Esc: step back one level. Returns false when there's nothing to step back from (→ close).
@@ -289,8 +311,20 @@ final class PanelModel: ObservableObject {
       cancelDownload()
       return true
     }
+    if skill.form != nil {
+      skill.form = nil
+      return true
+    }
+    if consent != nil, result != nil {  // T44: "Retry in …" declined, the answer stays
+      consent = nil
+      return true
+    }
     if running != nil || result != nil || error != nil || consent != nil || note != nil {
       resetAction()
+      return true
+    }
+    if focus == .actions, !skill.ask.isEmpty {
+      skill.ask = ""
       return true
     }
     if focus == .actions, justCopied.id == nil {  // T34: opened on the actions, so Esc closes
@@ -411,64 +445,19 @@ final class PanelModel: ObservableObject {
     return nil
   }
 
-  func runAction(_ index: Int? = nil) {
-    if let index {
-      actionSelection = index
-      focus = .actions
-    }
-    guard let clip = selected, actions.indices.contains(actionSelection) else { return }
-    let action = actions[actionSelection]
-    if runSpecial(action, clip) { return }  // T30, T32, T34 (CopyActions.swift)
-    guard let text = clip.text else { return }
-    actionClip = clip.id
-    diffSource = action.diffable ? text : nil
-    switch action.engine {
-    case .local(let transform):
-      actionTask?.cancel()  // an earlier action's result (or diff) can't land over this one
-      actionGen += 1
-      (running, error) = (nil, nil)  // its task never clears them once cancelled
-      clearResultView()
-      if let r = action.id == ClipAction.linkId ? markdownLink(clip) : transform(text) {
-        result = r
-      } else {
-        error = "Couldn't apply “\(action.title)” to this clip."
-      }
-    case .onDevice(let task):
-      // Longer text may go to the cloud CLI, but only after asking every time (consent for this
-      // action was given for on-device, not for the cloud). Never silently (T00 H6, T29).
-      if text.count > OnDeviceAI.maxCharacters {
-        guard CloudAI.isReady else {
-          error = "Too long for on-device AI (\(text.count) characters). Enable a CLI or trim."
-          return
-        }
-        askCloud(
-          action, task: task, text: text,
-          escalated:
-            "Too long for on-device AI (\(text.count) characters). Send to \(CloudAI.name)?")
-      } else {
-        runOnDevice(action.title, task: task, text: text)
-      }
-    case .cloud(let task):
-      askCloud(action, task: task, text: text)
-    }
-  }
-
-  private func runOnDevice(_ title: String, task: String, text: String) {
-    if let why = OnDeviceAI.unavailableReason {
-      error = why
-      return
-    }
-    start(title, describe: OnDeviceAI.describe) {
-      try await OnDeviceAI.respond(
-        instructions: OnDeviceAI.actionInstructions, prompt: task + "\n\nText:\n" + text)
-    }
+  /// A result that is there at once, or why there is none. An earlier action's can't land over it.
+  func finish(_ r: String?, else why: String) {
+    actionTask?.cancel()
+    actionGen += 1
+    (running, result, error, cloudRun) = (nil, r, r == nil ? why : nil, nil)
+    clearResultView()
   }
 
   /// One cancellable action at a time; esc, a new selection or a new action cancels it (and kills
   /// a running CLI). A stale action's result never lands.
   func start(
     _ label: String, describe: @escaping (Error) -> String,
-    _ work: @escaping @MainActor () async throws -> String
+    _ work: @escaping @MainActor () async throws -> String?  // nil: handed over to another run
   ) {
     actionTask?.cancel()
     actionGen += 1
@@ -482,7 +471,7 @@ final class PanelModel: ObservableObject {
         let r = try await work()
         guard gen == actionGen, !Task.isCancelled else { return }
         result = r
-        if let original { showDiff(original, r, gen) }
+        if let original, let r { showDiff(original, r, gen) }
       } catch {
         guard gen == actionGen, !Task.isCancelled else { return }
         self.error = describe(error)
@@ -499,7 +488,7 @@ final class PanelModel: ObservableObject {
     error = nil
     consent = nil
     cloudRun = nil
-    diffSource = nil
+    (diffSource, ran) = (nil, nil)
     clearResultView()
   }
 

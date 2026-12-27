@@ -42,6 +42,7 @@ if CommandLine.arguments.contains("--check") {
       try checkThumbMeta()
       try await checkPrewarm()
       try await checkVectorIndex()
+      try await checkUserActionsFlow()  // T44
       try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)
     } catch {
@@ -169,6 +170,7 @@ do {
 }
 Capturer.shared = capturer
 CloudAI.migrate()  // T29: the old Claude preset → the hardened one
+UserActions.shared.start(dir.appendingPathComponent("Actions"))  // T44
 Task { await CloudAI.check(CloudAI.command) }  // cloud actions wait for their CLI to be found
 
 @MainActor

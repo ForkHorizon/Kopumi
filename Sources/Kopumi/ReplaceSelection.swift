@@ -89,6 +89,7 @@ extension PanelModel {
   /// ↩ on a result: over the selection it came from, else the normal paste. When the selection is
   /// no longer there: pastes nothing, says so, and the next ↩ copies the result.
   func acceptResult(forcePlain: Bool) {
+    if deliver() { return }  // T44: an action that only copies or keeps its result
     guard replaces, let edit = justCopied.edit else { return pasteResult(forcePlain: forcePlain) }
     if justCopied.moved { return copyResult() }
     let (gen, read) = (actionGen, readEdit)
@@ -107,7 +108,7 @@ extension PanelModel {
     }
   }
 
-  private func copyResult() {
+  func copyResult() {
     guard let clip = saveResult() else { return }
     close()
     Paster.paste(clip, blobs: [], forcePlain: true, post: false)

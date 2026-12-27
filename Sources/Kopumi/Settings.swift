@@ -263,7 +263,9 @@ struct SettingsView: View {
           .onChange(of: suggestions) { _, on in  // T24: off forgets everything learned
             if !on, let capturer = Capturer.shared { Task { await capturer.wipeSuggestions() } }
           }
-        note("Learned on this Mac only, never synced. Secrets are never learned.")
+        note(
+          "Also puts the actions you use most first. Learned on this Mac only, never synced. "
+            + "Secrets are never learned.")
         Toggle("Remove hidden characters when pasting into terminals", isOn: $terminalClean)
         Toggle("Flag risky commands from the web", isOn: $terminalRiskBadge)
         note(
@@ -273,6 +275,7 @@ struct SettingsView: View {
         if let capturer = Capturer.shared { StorageRow(capturer: capturer) }
       }
       cloudSection
+      ActionsSection(actions: .shared)  // T44 (ActionSettings.swift)
       if let sync = Sync.shared { SyncSection(sync: sync).id("sync") }
       AndroidSection()  // T37 (AndroidSettings.swift)
     }

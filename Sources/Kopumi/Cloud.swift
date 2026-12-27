@@ -97,22 +97,29 @@ enum CloudAI {
   static func grantConsent(_ actionID: String) {
     UserDefaults.standard.set(true, forKey: consentKey(actionID))
   }
+  /// For every CLI (T44: an imported action always asks first).
+  static func revokeConsent(_ actionID: String) {
+    let d = UserDefaults.standard
+    for key in d.dictionaryRepresentation().keys
+    where key.hasPrefix("cloudConsent.") && key.hasSuffix("." + actionID) {
+      d.removeObject(forKey: key)
+    }
+  }
   private static func consentKey(_ id: String) -> String { "cloudConsent.\(command).\(id)" }
 
   static func describe(_ error: Error) -> String { error.localizedDescription }
 
-  static func prompt(task: String, text: String) -> String {
+  /// `text` nil: the task already holds it (T44's `{{text}}`).
+  static func prompt(task: String, text: String?) -> String {
     let keep =
-      text.contains("⟦SECRET_") ? " Keep every ⟦SECRET_n⟧ placeholder exactly as it is." : ""
+      (task + (text ?? "")).contains("⟦SECRET_")
+      ? " Keep every ⟦SECRET_n⟧ placeholder exactly as it is." : ""
     return """
       You are a text tool inside a clipboard app. Do not run commands, read files or edit anything. \
       Reply with only the result: no preamble, no explanation, no code fences unless the result is code.\(keep)
 
       Task: \(task)
-
-      Text:
-      \(text)
-      """
+      """ + (text.map { "\n\nText:\n" + $0 } ?? "")
   }
 
   /// Runs `command` through a login shell (so the user's PATH and CLI config apply) in an empty
@@ -210,10 +217,14 @@ enum CloudAI {
 /// T29: secrets in a clip become ⟦SECRET_n⟧ before a cloud CLI sees it, and come back in its
 /// answer. Only what `secretRanges` knows is masked: never call the result "safe".
 enum Redactor {
-  static func mask(_ s: String) -> (masked: String, map: [String: String]) {
+  /// `known`: an earlier mask of the same text, kept and numbered on (T44).
+  static func mask(_ s: String, known: [String: String] = [:]) -> (
+    masked: String, map: [String: String]
+  ) {
     var out = ""
-    var map: [String: String] = [:]  // placeholder → secret
-    var byValue: [String: String] = [:]  // secret → placeholder: the same value, the same name
+    var map = known  // placeholder → secret
+    // secret → placeholder: the same value, the same name
+    var byValue = Dictionary(known.map { ($1, $0) }) { a, _ in a }
     var at = s.startIndex
     for r in secretRanges(s) {
       let value = String(s[r])
@@ -231,6 +242,10 @@ enum Redactor {
   }
 
   static func unmask(_ s: String, _ map: [String: String]) -> String {
-    map.reduce(s) { $0.replacingOccurrences(of: $1.key, with: $1.value) }
+    // newest first: a later mask may have covered an earlier placeholder. Any case: a step or a
+    // model may have changed it.
+    map.sorted { ($0.key.count, $0.key) > ($1.key.count, $1.key) }.reduce(s) {
+      $0.replacingOccurrences(of: $1.key, with: $1.value, options: .caseInsensitive)
+    }
   }
 }

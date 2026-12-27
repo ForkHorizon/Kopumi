@@ -384,6 +384,7 @@ private let frozenMigrations = [
   "af9326a4e4685d3bf1c54d1de2f0e9525328c8f51c5f0ccadbf97c9d07760b5a",  // v9 paste learning (T24)
   "d22c8c5ecde9d0e5ff63a2ab91feefe26f254880ff5cc0061817bf11c50951d8",  // v10 searchText (T26)
   "e68b87609927d80b641887fabd8c7f33eee669b0b726743d2304e97f823bc6c4",  // v11 copiedAt (T27)
+  "865c6a93cf781be437258fdbdb6a0bd35432ac27d137c71c5febde9b3718197d",  // v12 action usage (T44)
 ]
 
 @MainActor

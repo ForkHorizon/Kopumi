@@ -48,8 +48,7 @@ public final class Store: @unchecked Sendable {
   /// Every local version stamp comes from here (T10), shared with the other connection to this file.
   public private(set) var hlc = Hlc(0)
 
-  /// Append-only: index i upgrades user_version i → i+1. Never edit a shipped entry.
-  /// Frozen by checkMigrationsFrozen (a hash per entry).
+  /// Append-only (frozen by checkMigrationsFrozen): index i upgrades user_version i → i+1.
   public static let migrations = [
     // v1: enrichment (OCR, title, embeddings) + FTS over text/title/ocr
     """
@@ -185,6 +184,7 @@ public final class Store: @unchecked Sendable {
     END;
     """,
     copiedAtMigration,  // v11 (T27, Forget.swift)
+    actionUsageMigration,  // v12 (T44, StoreActions.swift)
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
