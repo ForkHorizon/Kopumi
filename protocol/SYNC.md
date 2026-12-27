@@ -149,9 +149,9 @@ All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authTok
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| POST | `/v1/a/<accountId>/records` | `{"records":[{"id","ts","dev","data","ep"}]}` (≤ 500) | `{"seq":N,"accepted":k}` |
+| POST | `/v1/a/<accountId>/records` | `{"records":[{"id","ts","dev","data","ep"}],"after"?}` (≤ 500) | `{"seq":N,"accepted":k}`; `409 {"error":"behind"}` when the account's `seq` is below `after` |
 | GET | `/v1/a/<accountId>/records?since=S&limit=L` | L ≤ 500 | `{"records":[{"seq","id","ts","dev","data","ep"}],"seq":maxReturnedOrS,"more":bool,"ep":N}`; an unknown account adds `"account":false` |
-| GET | `/v1/a/<accountId>/ws` | WebSocket upgrade | server sends `{"seq":N}` after every accepted push, `{"join":<inviteId>}` when a device asks to join |
+| GET | `/v1/a/<accountId>/ws` | WebSocket upgrade | server sends `{"seq":N}` after every accepted push, with the record itself when it can (**Inline record**), `{"join":<inviteId>}` when a device asks to join |
 | PUT | `/v1/a/<accountId>/blobs/<clipId>` | sealed blob, `text/plain` (≤ 12 MB) | `204` |
 | GET | `/v1/a/<accountId>/blobs/<clipId>` | — | `200` sealed blob, or `404` |
 | DELETE | `/v1/a/<accountId>/blobs/<clipId>` | — | `204` (sent when the clip is deleted) |
@@ -183,6 +183,15 @@ Clients: a record whose sealed `data` is over the limit stays on its device (nev
 3. Keep the WebSocket open while the app is in use; on `{"seq":N}` with N > cursor, run the loop. Also run on launch, on local change (debounced 1 s), and periodically.
 4. Failures: `401`/`410` (unpaired, or this device removed) and `413` on POST records (account full) stop sync, socket included, until the user taps Sync Now, pairs again, or restarts the app. `413` on a blob PUT skips that blob for good. `400` naming an id skips that record. Anything else (`429`, `5xx`, network) backs off 2 s doubling to 5 min, ±30% jitter; a new local clip, a live hint, wake or a network change retries at once.
 
+**Inline record (T43)**: after it has stored a push, the relay may add the record to the hint: `{"seq":N,"rec":{"seq":N,"id","ts","dev","data"}}`, the fields as stored. Only when the push had exactly one accepted record and its `data` is at most 16 384 characters; a socket with unsent data gets the bare hint. It only saves a round trip: clients may ignore `rec` and pull, as older ones do. A client applies it without a pull only if all of these hold (`vectors/inline.json`):
+- `rec.seq` is its cursor + 1, no sync is running, and the last sync succeeded;
+- it doesn't only send (**Direction**);
+- `data` opens and holds the record `id`.
+
+Then it merges the record as a live pull would and saves the cursor. Its own write (`dev` is this device) is not applied: the cursor moves past it if the clip here is at least as new as `ts`. Anything else is a plain hint: pull.
+
+**Push first (T43)**: a run that a new copy started pushes before it pulls if that copy is all that waits: one clip, made here in the last 10 s, neither a picture nor a file. Every other run pulls first, so that changes made elsewhere are merged before anything goes up. Two more conditions, because a relay that lost its data must be noticed before anything is written to it (a write would claim the account with this device's token, or raise `seq` past the cursor and hide the loss): the live socket is connected, and the push carries `after`, its cursor, which must be above 0. On any refusal the run goes on as usual: pull, then push without `after`.
+
 **Direction (T39)** is a setting of one device; the relay doesn't know about it. *Only send*: a pull asks for the account's state (`limit=1`), but applies nothing and keeps its cursor, so switching back catches up. *Only receive*: nothing is pushed; changes wait.
 
 Only a real, fresh copy takes over another device's clipboard (T11, `shouldApply`): a merged clip whose `lastUsedBy` is another device, used after this device's own last copy, between 10 min ahead (the clock-skew cap) and 2 min ago, **and** pulled live: by a run that a WS `{"seq"}` hint started less than 10 s before it (on Android also the first run after the screen turns on or Kopumi/its keyboard opens). A wake, launch or periodic catch-up only adds to history. So a pin or title change elsewhere never echoes a clip back, and a clip made here and copied again elsewhere does arrive. Images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history.
@@ -207,6 +216,7 @@ All in `vectors/`, Node scripts with no deps, byte-identical on every run (the M
 - `sync-scenarios.json`: named merge/prune/upload scenarios. Their expectations are **hand-written** in `gen-vectors.mjs`, and the reference model `model.mjs` (this file made executable) must agree with each one, or generation fails.
 - `sync-fuzz.json`: 200 seeded random op sequences over two devices from `gen-fuzz.mjs`, each ending with two full exchanges; the expected states are computed by `model.mjs`, and generation fails unless both devices then have nothing to push and hold the same clips.
 - `freshness.json` (T11): the constants (`freshMs`, `futureMs`, `liveMs`, `echoMs`, `echoRing`, which both apps assert against their own), `pick` cases (`records` as wire JSON, `me`, `after`, `now`, `live` → the expected pick id or null) and `echo` cases (`steps` on an empty ring: `write` {key, id, at}, `probe` {key, id, now, expect}).
+- `inline.json` (T43): socket frames with `cursor`, `me` and `running` → `apply`, `pull` or `ignore`. Hand-written.
 - `merge.json`: the pure merge (`merge(local, remote)`) on wire JSON: hand-written cases and 200 seeded random pairs, expectations from `model.mjs`. Each case's merged record (compared whole, a missing field = null) and `needsPush` must match; with `commutes`, so must `merge(remote, local)`.
 
 **Rule:** every merge bug that gets fixed becomes a named scenario first. Vectors describe *intended* behaviour. Where today's code is wrong, fix it (if small) or mark the vector `"pending": "<task>"`: runners skip it and print its name. Never freeze a bug as expected output. `"behavior": "current"` marks a rule a later task will change on purpose. When the model and a platform disagree, settle it against this file, fix the wrong side, and add a named scenario.

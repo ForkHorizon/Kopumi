@@ -478,7 +478,7 @@ sync.fetcher.onBlob = { id in
 watcher.onChange = {
   enricher.kick()
   sync.notifyCopy()  // T41: only if the user turned it on
-  sync.kick(.fresh)  // a new local clip skips the backoff (never a block)
+  sync.kick(.fresh, copied: true)  // a new local clip skips the backoff (never a block)
 }
 watcher.start()
 access.start()

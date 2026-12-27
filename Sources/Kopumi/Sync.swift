@@ -28,7 +28,7 @@ final class Sync: ObservableObject {
   /// After a pull: the records that changed something here, and whether the pull was live (T11).
   var onApplied: ([SyncRecord], _ live: Bool) -> Void = { _, _ in }
 
-  private var running = false
+  private(set) var running = false
   private var again = false
   private var socket: URLSessionWebSocketTask?
   private var lastPong = Date()
@@ -38,7 +38,9 @@ final class Sync: ObservableObject {
   /// Requests and socket connects sent to the relay (checks count them).
   private(set) var requests = 0
   /// Live runs (T11), applied or not (checks count them).
-  private(set) var liveRuns = 0
+  var liveRuns = 0
+  /// A new copy asked for the next run: it may push before it pulls (T43).
+  private var copied = false
   /// Clips on their way to an iPhone (T41, SendToPhone.swift), and when a copy was last announced.
   var pushed: [String: Pushed] = [:]
   var lastCopyNotice: Int64 = 0
@@ -67,7 +69,7 @@ final class Sync: ObservableObject {
   func force(_ s: SyncStatus) { status = s }
 
   /// The one way the status changes; saves what `--diagnostics` and a restart read.
-  private func apply(_ e: SyncStatus.Event) {
+  func apply(_ e: SyncStatus.Event) {
     let old = status
     status = SyncStatus.reduce(status, e, now: .now)
     if status.saved != old.saved || e == .start || e == .stop { save() }
@@ -136,9 +138,11 @@ final class Sync: ObservableObject {
   /// Run a sync soon; coalesces bursts. Returns false when nothing will run (blocked, backing off).
   /// `hint`: a live WS `{"seq"}` hint started it; only such a pull may replace the pasteboard (T11).
   /// Wake, launch, the timer and local changes are catch-ups: history only.
+  /// `copied`: something was just copied here (T43).
   @discardableResult
-  func kick(_ kind: Kick = .auto, hint: Bool = false) -> Bool {
+  func kick(_ kind: Kick = .auto, hint: Bool = false, copied: Bool = false) -> Bool {
     guard account != nil else { return false }
+    if copied { self.copied = true }
     if hint { hintAt = nowMs() }
     if kind == .user, blocked {
       apply(.user)
@@ -171,9 +175,13 @@ final class Sync: ObservableObject {
       // Taken (and cleared) as the pull starts: a later catch-up run is never live.
       let hint = hintAt
       hintAt = 0
+      // With the socket up: a relay that restarted (and may have lost data) dropped it.
+      let first = copied && socketConnected && direction() != .receive
+      copied = false
       let started = nowMs()
       do {
         try await devices.ensure(a)
+        var pushed = first ? try await push(a, after: cursor(a)) : 0
         let applied = try await pull(a)
         // T14: downloads start now, beside the push; a failing push doesn't stop them. One that
         // lands before onApplied just means the picture is already here when it's picked.
@@ -182,7 +190,7 @@ final class Sync: ObservableObject {
         // pull already; the next run then still runs, live, but finds nothing new).
         let live = Self.isLive(hintAt: hint, pullAt: started) || hintAt >= started
         if live { liveRuns += 1 }
-        let pushed = direction() == .receive ? 0 : try await push(a)
+        if direction() != .receive { pushed += try await push(a) }
         apply(.success)
         userAgain = false
         // T14: text never waits for pictures. A fresh picture that isn't here yet is remembered by
@@ -229,7 +237,7 @@ final class Sync: ObservableObject {
     var applied: [SyncRecord] = []
     // the pulled account, not self.account: it may change mid-pull
     let cursorKey = "cursor:" + a.id
-    var since = Int64(try store.kv(cursorKey) ?? "0") ?? 0
+    var since = try cursor(a)
     while true {
       let reply: PullReply = try await call(
         request(a, "/records?since=\(since)&limit=\(sendOnly ? 1 : 500)", method: "GET"))
@@ -254,9 +262,7 @@ final class Sync: ObservableObject {
       for e in reply.records {
         // A record we can't open or decode is skipped for good (never blocks the cursor); a local
         // database error is not: it throws, the cursor stays, and the next sync tries again.
-        guard let plain = try? a.open(e.data, id: e.id),
-          let r = try? JSONDecoder().decode(SyncRecord.self, from: plain), r.id == e.id
-        else {
+        guard let r = Self.open(e.data, id: e.id, a) else {
           print("sync: skipped \(e.id): unreadable")
           continue
         }
@@ -268,12 +274,20 @@ final class Sync: ObservableObject {
     }
   }
 
-  private func push(_ paired: SyncAccount) async throws -> Int {
+  func cursor(_ a: SyncAccount) throws -> Int64 {
+    Int64(try store.kv("cursor:" + a.id) ?? "0") ?? 0
+  }
+
+  /// `after` (T43): this is before the pull, which has read that far: only a copy just made here goes
+  /// (`pushesFirst`), and only to a relay that has as much. Refused: the pull and the usual push deal with it.
+  private func push(_ paired: SyncAccount, after: Int64? = nil) async throws -> Int {
+    if after == 0 { return 0 }
     var a = paired
     var pushed = 0
     while true {
       let pending = try store.pendingSync(limit: 200)
       if pending.isEmpty { return pushed }
+      if after != nil, !pushesFirst(pending, me: store.deviceId, now: nowMs()) { return pushed }
       a = current(a)  // the pull may have brought a new key
       let (batch, envelopes, tooBig) = try SyncWire.pack(
         pending, writer: store.deviceId, epoch: a.epoch
@@ -289,9 +303,12 @@ final class Sync: ObservableObject {
       if batch.isEmpty { continue }
       await uploadBlobs(a, batch)  // pictures first, so they're there when the records arrive
       var req = request(a, "/records", method: "POST")
-      req.httpBody = try JSONSerialization.data(withJSONObject: ["records": envelopes])
+      req.httpBody = try JSONSerialization.data(withJSONObject: [
+        "records": envelopes, "after": after ?? 0,
+      ])
       let (data, resp) = try await URLSession.shared.data(for: req)
       let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+      if after != nil, code != 200 { return pushed }
       let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
       if code == 409, reply?["error"] as? String == "old epoch" {
         a = try await devices.adoptEpochs(a)  // changed since the pull; throws if there is none
@@ -506,7 +523,8 @@ final class Sync: ObservableObject {
     kick(.fresh)
   }
 
-  /// Keeps a WebSocket open; every `{"seq":N}` hint triggers a sync. Reconnects with backoff.
+  /// Keeps a WebSocket open; every `{"seq":N}` hint triggers a sync, unless it brings the
+  /// record itself (`hinted`). Reconnects with backoff.
   private func listen(_ gen: Int) {
     Task {
       var delay: Double = 2
@@ -548,11 +566,12 @@ final class Sync: ObservableObject {
         do {
           while gen == generation {
             guard case .string(let s) = try await ws.receive() else { continue }
+            guard gen == generation else { break }  // this frame is about the account before
             if s.contains("\"join\"") { devices.joinHint() }
             if s.contains("\"seq\"") {
               delay = 2
               (socketConnected, lastHintAt) = (true, .now)
-              kick(.fresh, hint: connected)  // the relay is reachable again
+              hinted(s, live: connected)  // the relay is reachable again
               connected = true
             }
           }
