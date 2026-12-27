@@ -501,6 +501,7 @@ func checkSyncRelay(_ relay: URL) async throws {
   try await checkDeferredDelete(a, b)
   try await checkForgetRelay(a, b)  // T27
   try await checkLiveRelay(a, b)
+  try await checkInlineRelay(a, b, second)  // T43
 
   await deleteAccount(a)
   try await checkUnpairedRelay(b, second)

@@ -16,6 +16,43 @@ public struct PullReply: Decodable, Sendable {
   public let account: Bool?  // false: the relay doesn't know this account
 }
 
+/// What the live socket says: something new is at `seq`, sometimes with the record itself (T43).
+public struct LiveHint: Decodable, Sendable {
+  public struct Record: Decodable, Sendable {
+    public let seq: Int64
+    public let id: String
+    public let ts: Int64
+    public let dev: String
+    public let data: String
+  }
+  public let rec: Record?
+
+  /// nil: no usable record in it.
+  public static func record(in frame: String) -> Record? {
+    (try? JSONDecoder().decode(Self.self, from: Data(frame.utf8)))?.rec
+  }
+}
+
+public enum InlineDecision: String, Sendable { case apply, pull, ignore }
+
+/// What to do with a hint's record (T43, protocol/vectors/inline.json; the same in Kotlin): apply it
+/// if it's the very next one, ignore our own write, else (a gap, none, a sync running) pull.
+public func inlineDecision(
+  cursor: Int64, recSeq: Int64?, recDev: String?, me: String, running: Bool
+) -> InlineDecision {
+  guard !running, let recSeq, recSeq == cursor + 1 else { return .pull }
+  return recDev == me ? .ignore : .apply
+}
+
+/// T43: the one waiting change is a copy just made here, so it may go up before the pull. Not a
+/// picture or file (its upload would hold up what arrives), nor an older clip copied again (a change
+/// made elsewhere is merged first).
+public func pushesFirst(_ pending: [SyncRecord], me: String, now: Int64) -> Bool {
+  guard pending.count == 1, let r = pending.first else { return false }
+  return !r.deleted && r.deviceId == me && r.kind != "image" && r.kind != "files"
+    && abs(now - r.createdAt) < 10_000
+}
+
 public enum SyncWire: Sendable {
   /// A sealed record bigger than this stays on this device: the relay refuses it (its MAX_DATA).
   public static let maxSealedRecord = 400_000

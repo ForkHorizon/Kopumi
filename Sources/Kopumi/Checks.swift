@@ -32,6 +32,7 @@ func runChecks() throws {
   try checkStoreBasics()
   try checkStoreSearchAndEnrichment()
   try checkSync()
+  try checkInline()  // T43
   try checkQAFixes()
   try checkDoubleCopyGuard()
   try checkSecretFlagAndFTS()
