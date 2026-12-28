@@ -282,9 +282,10 @@ final class PasteQueue: ObservableObject {
     let rest = state.remaining.map(\.clip).filter { $0.kind != .image && $0.kind != .files }
     guard running, !rest.isEmpty else { return }
     let text = Self.joined(rest.compactMap(\.text), separator)
-    Paster.paste(
-      Clip(id: "queue", kind: .text, text: text, sensitive: rest.contains(where: \.sensitive)),
-      blobs: [], target: target, post: post)
+    var all = Clip(
+      id: "queue", kind: .text, text: text, sensitive: rest.contains(where: \.sensitive))
+    all.template = rest.contains(where: \.template)  // T47: a filled one stays on this Mac
+    Paster.paste(all, blobs: [], target: target, post: post)
     noteWrite()
     end(.pasteAll)
   }

@@ -26,6 +26,9 @@ final class TrustCues: ObservableObject {
   /// link-cleaning pref (⌘U "Not a secret" keeps the id).
   var chips: (key: String, items: [SubItem])?
 
+  /// T47: what is selected in the preview's text, for ⌘I.
+  var previewSelection: (id: String, range: NSRange)?
+
   var loading: Bool { lookups.contains { names[$0] == nil && !missing.contains($0) } }
 
   /// Panel closed: no held modifier; an app installed since may be found at the next open.
@@ -98,6 +101,13 @@ extension PanelModel {
   var pastePlans: (main: PastePlan, plain: PastePlan?)? {
     guard let c = selected else { return nil }
     let bundle = targetBundle
+    if c.template, let t = c.text {  // T47: filled in, only the text
+      let c = c.carrying(t, kind: .text, sensitive: false)
+      return (
+        pastePlan(for: c, blobTypes: [], target: bundle, forcePlain: false),
+        plainAlternative(for: c, blobTypes: [], target: bundle)
+      )
+    }
     if pastesText(c) {  // T34: a picture into a terminal or an editor
       return (
         PastePlan(style: .plain, label: "text in the picture"),
@@ -150,7 +160,8 @@ func heldHints(
 ) -> [(String, String)]? {
   if held == .command {
     return [
-      ("⌘1–9", "Quick"), ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌘,", "Settings"),
+      ("⌘1–9", "Quick"), ("⌘P", "Pin"), ("⌘R", "Name"), ("⌘U", "Secret"), ("⌘⌫", "Delete"),
+      ("⌘,", "Settings"),
     ] + source.filter { $0.0.hasPrefix("⌘") }
   }
   guard held == .option else { return nil }

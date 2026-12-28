@@ -4,6 +4,7 @@
 import { createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, createCipheriv } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import * as template from "./template.mjs";
 import * as model from "./model.mjs";
 
 const dir = new URL("./vectors/", import.meta.url);
@@ -407,6 +408,22 @@ const scenarios = [
     { op: "pendingSync", expectIds: [I(1)], expectJson: { [I(1)]: { explicitAt: 40, pinned: true, lastUsedAt: 20 } } },
   ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { text: "sent", pinned: true } }, pending: [I(1)] } } },
 
+  { name: "a name and a template flag survive the other device's pin and paste, also from an app that drops them (T47)", devices: ["dev-a", "dev-b"], steps: [
+    { op: "upsertLocal", on: "dev-a", id: I(1), text: "x", now: 10 },
+    { op: "setName", on: "dev-a", id: I(1), name: "addr", now: 20 }, // pins it too
+    { op: "setTemplate", on: "dev-a", id: I(1), template: true, now: 21 },
+    { op: "pendingSync", on: "dev-a", expectIds: [I(1)], expectJson: { [I(1)]: { v: 2, name: "addr", nameAt: 20, template: true, templateAt: 21, pinned: true, pinnedAt: 20 } } },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 30, expectApplied: [I(1)] },
+    { op: "setPinned", on: "dev-b", id: I(1), pinned: false, now: 40 }, { op: "touch", on: "dev-b", id: I(1), now: 50 },
+    { op: "deliver", from: "dev-b", to: "dev-a", now: 60, expectApplied: [I(1)] },
+    // A version from a client that leaves both out: ours win and go out again.
+    { op: "applyRemote", on: "dev-a", record: rec({ id: I(1), v: 2, text: "x", ts: 70, used: 70, created: 10, dev: "dev-a", lastUsedBy: "dev-b", pinned: true, pinnedAt: 70 }), now: 71, expectChanged: true },
+    { op: "pendingSync", on: "dev-a", expectIds: [I(1)], expectJson: { [I(1)]: { name: "addr", nameAt: 20, template: true, templateAt: 21, pinned: true, lastUsedAt: 70 } } },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 80, expectApplied: [I(1)] },
+    { op: "setName", on: "dev-b", id: I(1), name: null, now: 90 }, // off, the pin stays
+    { op: "deliver", from: "dev-b", to: "dev-a", now: 100, expectApplied: [I(1)] },
+  ], expect: Object.fromEntries(["dev-a", "dev-b"].map((d) => [d, { live: [I(1)], rows: { [I(1)]: { name: null, template: true, pinned: true } }, pending: [] }])) },
+
   { name: "a send of a clip the other device already has reaches it: the smaller id takes the stamp (T38)", devices: ["dev-b", "dev-a"], steps: [
     { op: "upsertLocal", on: "dev-a", id: I(1), text: "x", now: 10 },
     { op: "applyRemote", on: "dev-b", record: rec({ id: I(2), v: 2, text: "x", ts: 20, dev: "dev-b", explicitAt: 20 }), now: 20, expectChanged: true },
@@ -426,6 +443,21 @@ const scenarios = [
     { op: "applyRemote", record: rec({ id: I(3), v: 2, text: "x", ts: 30, dev: "dev-b", explicitAt: 19 }), now: 31, expectChanged: true },
     { op: "pendingSync", expectIds: [I(3)] },
   ], expect: { "dev-a": { live: [I(1)], pending: [I(3)] } } },
+
+  { name: "a named template under the larger id gives its name, flag and pin to the clip that stays (T47)", devices: ["dev-a", "dev-b"], steps: [
+    { op: "upsertLocal", on: "dev-b", id: I(1), text: "x", now: 10 },
+    { op: "upsertLocal", on: "dev-a", id: I(2), text: "x", now: 20 },
+    { op: "setName", on: "dev-a", id: I(2), name: "addr", now: 30 },
+    { op: "setTemplate", on: "dev-a", id: I(2), template: true, now: 31 },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 40, expectApplied: [I(1)] },
+    { op: "deliver", from: "dev-b", to: "dev-a", now: 50 },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 60 },
+    { op: "deliver", from: "dev-b", to: "dev-a", now: 70 },
+  ], expect: Object.fromEntries(["dev-a", "dev-b"].map((d) => [d, { live: [I(1)], rows: { [I(1)]: { name: "addr", template: true, pinned: true } }, pending: [] }])) },
+  { name: "a later name of the clip that stays isn't replaced by its twin's (T47)", devices: ["dev-a"], steps: [
+    up(1, "x", 10), { op: "setName", id: I(1), name: "new", now: 50 },
+    { op: "applyRemote", record: rec({ id: I(2), v: 2, text: "x", ts: 20, dev: "dev-b", name: "old", nameAt: 20, pinned: true, pinnedAt: 20 }), now: 60, expectChanged: true },
+  ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { name: "new", pinned: true } } } } },
 
   { name: "a +3 h clock: our clock moves at most 10 min ahead, an edit of its clip still wins (T10)", devices: ["dev-a"], steps: [
     up(1, "skewed", 10), { op: "ackSynced", ids: [I(1)] },
@@ -487,8 +519,8 @@ save("sync-scenarios.json", scenarios);
 // `needsPush`; with `commutes`, merge(remote, local) must give the same record. Hand-written cases first,
 // then seeded random pairs over small value sets (so ties are common), expectations from the model.
 const wire = (r) => {
-  const { extra, v, explicitAt, sendTo, ...rest } = r; // T38's two are left out when null, like on the wire
-  return { ...extra, ...rest, ...(explicitAt != null && { explicitAt }), ...(sendTo != null && { sendTo }), v: Math.max(v, model.VERSION) };
+  const { extra, v, ...rest } = r;
+  return { ...extra, ...model.onWire(rest), v: Math.max(v, model.VERSION) };
 };
 const mergeCase = (name, local, remote, want) => {
   const { record, needsPush } = model.merge(model.normalize(local), model.normalize(remote));
@@ -526,6 +558,18 @@ const merges = [
     { explicitAt: 21, sendTo: undefined, needsPush: false, commutes: true }),
   mergeCase("explicit send tie: the greater target (T38)", v2({ explicitAt: 20, sendTo: "dev-m" }), v2({ explicitAt: 20, sendTo: "dev-n" }),
     { explicitAt: 20, sendTo: "dev-n", needsPush: false, commutes: true }),
+  mergeCase("a name survives a newer pin and touch by an app that leaves it out (T47)", v2({ updatedAt: 20, pinned: true, pinnedAt: 20, name: "addr", nameAt: 20 }),
+    v2({ updatedAt: 30, pinned: false, pinnedAt: 30, lastUsedAt: 130 }),
+    { name: "addr", nameAt: 20, pinned: false, pinnedAt: 30, lastUsedAt: 130, needsPush: true, commutes: true }),
+  mergeCase("the later name wins, also an empty one (T47)", v2({ updatedAt: 20, name: "addr", nameAt: 20 }), v2({ updatedAt: 21, nameAt: 21 }),
+    { name: undefined, nameAt: 21, needsPush: false, commutes: true }),
+  mergeCase("name tie: a name beats none, then the greater one (T47)", v2({ name: "b", nameAt: 20 }), v2({ name: "a", nameAt: 20 }),
+    { name: "b", needsPush: true, commutes: true }),
+  mergeCase("the template flag merges apart from the name (T47)", v2({ updatedAt: 20, name: "sig", nameAt: 20 }), v2({ updatedAt: 21, template: true, templateAt: 21 }),
+    { name: "sig", nameAt: 20, template: true, templateAt: 21, needsPush: true, commutes: true }),
+  mergeCase("a tombstone keeps no name and no flag (T47)", v2({ updatedAt: 20, deleted: true, text: null, contentHash: "deleted:" + I(1) }),
+    v2({ updatedAt: 21, name: "sig", nameAt: 21, template: true, templateAt: 21 }),
+    { deleted: true, name: undefined, template: undefined, nameAt: 21, templateAt: 21, needsPush: true, commutes: true }),
   mergeCase("same everything: nothing to push", v2({}), v2({}), { needsPush: false, commutes: true }),
 ];
 const rnd = ((a) => () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; })(7);
@@ -570,6 +614,7 @@ const picks = [
   pickCase("not after our own last copy", [pr(1, P - 1000)], null, { after: P - 1000 }),
   pickCase("after our own last copy", [pr(1, P - 1000)], I(1), { after: P - 1001 }),
   pickCase("deleted", [pr(1, P - 1000, { deleted: true })], null),
+  pickCase("a template is filled in first (T47)", [pr(1, P - 1000, { template: true })], null),
   pickCase("a phone screenshot only appeared (H9)", [pr(1, P - 1000, { kind: "image", sourceApp: "Screenshot" })], null),
   pickCase("a saved image only appeared (H9)", [pr(1, P - 1000, { kind: "image", sourceApp: "Saved image" })], null),
   pickCase("a copied image", [pr(1, P - 1000, { kind: "image", sourceApp: "com.example.gallery" })], I(1)),
@@ -605,4 +650,54 @@ save("freshness.json", {
   constants: { freshMs: model.FRESH_MS, futureMs: model.FUTURE_MS, liveMs: model.LIVE_MS, echoMs: model.ECHO_MS, echoRing: model.ECHO_RING },
   pick: picks, echo: echoes,
 });
+
+// T47: templates (TEMPLATE.md)
+const NOW = Date.UTC(2026, 2, 28, 22, 5, 9); // Berlin: Sat 28 March, 23:05:09, the night the clocks change
+const tpl = (name, text, rendered, o = {}) => {
+  const c = { name, text, now: NOW, tz: "Europe/Berlin", inputs: {}, clipboard: null, ...o };
+  const tokens = template.parse(text);
+  const got = template.render(tokens, c);
+  if (got.text !== rendered) throw new Error(`template "${name}": ${JSON.stringify(got.text)}`);
+  return { ...c, tokens, fields: template.fields(tokens, c.clipboard), rendered, cursor: got.cursor };
+};
+save("template.json", [
+  tpl("plain text", "Hello\nthere", "Hello\nthere"),
+  tpl("empty", "", ""),
+  tpl("a field", "Hi {input:Name},", "Hi Ann,", { inputs: { Name: "Ann" } }),
+  tpl("a field left out is empty", "Hi {input:Name}!", "Hi !"),
+  tpl("a default", "Hi {input:Name=you there}!", "Hi you there!"),
+  tpl("a default given up", "Hi {input:Name=you}!", "Hi !", { inputs: { Name: "" } }),
+  tpl("an empty default, and one with =", "{input:a=}{input:b=x=y}", "x=y"),
+  tpl("one name, asked once; the first default counts", "{input:n} {input:n=A} {input:n=B}", "A A A"),
+  tpl("spaces around a name", "{input: First name }", "Ann", { inputs: { "First name": "Ann" } }),
+  tpl("one name in two spellings of its accent", "{input:Zoe\u0308=a} {input:Zo\u00eb}", "a a"),
+  tpl("names are case-sensitive", "{input:a}{input:A}", "1", { inputs: { a: "1" } }),
+  tpl("a name of 32 emoji", `{input:${"\u{1F600}".repeat(32)}=x}`, "x"),
+  tpl("a name of 33 is unknown", `{input:${"a".repeat(33)}}`, `{input:${"a".repeat(33)}}`),
+  tpl("values aren't read again", "{input:a} {clipboard}", "{date} {{time}}", { inputs: { a: "{date}" }, clipboard: "{{time}}" }),
+  tpl("dates", "{date} {time} {date:yyyy-MM-dd} {date+7d} {date-28d}", "2026-03-28 23:05 2026-03-28 2026-04-04 2026-02-28"),
+  tpl("calendar days over a clock change", "{date+1d:yyyy-MM-dd HH:mm}", "2026-03-29 23:05"),
+  tpl("every letter", "{date:yyyy yy|MMMM MMM MM M|dd d|EEEE EEE|HH H|mm m|ss}", "2026 26|March Mar 03 3|28 28|Saturday Sat|23 23|05 5|09"),
+  tpl("an offset and a format", "{date+4d:EEE, d. MMMM yyyy}", "Wed, 1. April 2026"),
+  tpl("the time zone's day", "{date} {time}", "2026-03-29 07:05", { tz: "Asia/Tokyo" }),
+  tpl("half-hour zones and midnight", "{date} {date:H:mm}", "2026-03-29 0:35", { tz: "Asia/Kolkata", now: Date.UTC(2026, 2, 28, 19, 5) }),
+  tpl("a leap day", "{date+1d}", "2028-02-29", { now: Date.UTC(2028, 1, 28, 12) }),
+  tpl("other characters in a format", "{date:d\u00e9\u{1F600}M}", "28\u00e9\u{1F600}3"),
+  tpl("unknown formats stay", "{date:YYYY} {date:h a} {date:yyy} {date:} {date:MMMMM}", "{date:YYYY} {date:h a} {date:yyy} {date:} {date:MMMMM}"),
+  tpl("unknown placeholders stay", "{x} {} {Date} { date } {date+1w} {date7d} {date+12345d} {input} {input:} {input: =a} {time:HH}", "{x} {} {Date} { date } {date+1w} {date7d} {date+12345d} {input} {input:} {input: =a} {time:HH}"),
+  tpl("escapes", "{{date}} {{x}} {{ }}", "{date} {x} { }"),
+  tpl("three braces", "{{{time}}}", "{23:05}"),
+  tpl("four braces", "{{{{time}}}}", "{{time}}"),
+  tpl("unclosed", "a { b {time", "a { b {time"),
+  tpl("a brace before one", "a {b {time}", "a {b 23:05"),
+  tpl("not over a line break", "{input:a\n} {input:a\r\n}", "{input:a\n} {input:a\r\n}"),
+  tpl("other line separators are ordinary", "{input:a=x\u2028y}{date:d\u0085}", "x\u2028y28\u0085"),
+  tpl("an accent on the = or a brace", "{input:a=\u0338b}{\u0301time}{time}\u0301", "\u0338b{\u0301time}23:05\u0301"),
+  tpl("code", "if (a) { return {b: 1}; }", "if (a) { return {b: 1}; }"),
+  tpl("the clipboard", "> {clipboard}\n", "> one\ntwo\n", { clipboard: "one\ntwo" }),
+  tpl("no clipboard: a field", "{clipboard} {input:clipboard=x}", "y y", { inputs: { clipboard: "y" } }),
+  tpl("the cursor", "Dear {cursor},", "Dear ,"),
+  tpl("the first cursor, in UTF-16", "\u{1F600}e\u0301{cursor}x{cursor}y", "\u{1F600}e\u0301xy"),
+  tpl("the cursor after a field", "{input:a}{cursor}", "1234", { inputs: { a: "1234" } }),
+]);
 console.log("vectors written");

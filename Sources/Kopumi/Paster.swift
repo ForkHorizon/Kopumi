@@ -157,7 +157,12 @@ extension Paster {
 
   /// What a paste puts on `pb` for `style` (from `pastePlan`).
   static func write(_ clip: Clip, blobs: [Blob], style: PasteStyle, to pb: NSPasteboard) {
-    pb.clearContents()
+    // T47: a filled template stays off the user's other devices and out of other clipboard managers
+    if clip.template {
+      pb.prepareForNewContents(with: .currentHostOnly)
+    } else {
+      pb.clearContents()
+    }
     if clip.sensitive, let t = clip.text {
       copySecret(pasteText(t, style), to: pb)  // concealed + transient: other managers skip it
     } else if clip.kind == .files, style == .asCopied, let paths = clip.text {
@@ -170,6 +175,7 @@ extension Paster {
       }
       if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
       item.setString(bundleId, forType: sourceType)
+      if clip.template { item.setData(Data(), forType: .init("org.nspasteboard.TransientType")) }
       pb.writeObjects([item])
     }
   }

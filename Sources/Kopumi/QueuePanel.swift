@@ -32,8 +32,16 @@ extension PanelModel {
       return queue.pasteAll(target: target?.bundleIdentifier, post: postPaste)
     }
     guard !picked.isEmpty else { return enter(forcePlain: option, shift: shift) }
+    // T47: a template with nothing to ask is filled in; there's no form here for the others
+    let recent = (try? store.recent(limit: 200)) ?? []
+    for case let c? in picked.map({ try? store.clip(id: $0) })
+    where TemplateFiller(c, recent: recent)?.fields.isEmpty == false {
+      error = "“\(c.label)” has fields to fill in. Paste it on its own with ↩."
+      return
+    }
     let items = picked.compactMap { id -> (Clip, [Blob])? in
       guard let c = try? store.clip(id: id) else { return nil }
+      if let filled = TemplateFiller.plain(c, recent: recent) { return (filled, []) }
       let blobs = (try? store.blobs(id: id)) ?? []
       // a picture not downloaded yet can't be pasted from the queue
       return c.kind == .image && pictureData(blobs) == nil ? nil : (c, blobs)

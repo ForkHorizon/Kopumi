@@ -43,7 +43,8 @@ private struct SyncVector: Decodable {
     var on, id, text, image, data, from, to: String?
     var now: Int64?
     var record: SyncRecord?
-    var expectChanged, pinned: Bool?
+    var expectChanged, pinned, template: Bool?
+    var name: String?
     var maxItems: Int?
     var expectIds, ids, expectApplied: [String]?
     var expectJson: [String: [String: AnyJSON]]?
@@ -53,7 +54,7 @@ private struct SyncVector: Decodable {
     var expectPick: JSONValue?
     private enum CodingKeys: String, CodingKey {
       case op, on, id, text, image, data, from, to, now, record, expectChanged, pinned, maxItems
-      case expectIds, ids, expectApplied, expectJson, pickAfter, expectPick, live
+      case expectIds, ids, expectApplied, expectJson, pickAfter, expectPick, live, name, template
     }
     init(from d: Decoder) throws {
       let c = try d.container(keyedBy: CodingKeys.self)
@@ -66,6 +67,8 @@ private struct SyncVector: Decodable {
       record = try c.decodeIfPresent(SyncRecord.self, forKey: .record)
       expectChanged = try c.decodeIfPresent(Bool.self, forKey: .expectChanged)
       pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned)
+      template = try c.decodeIfPresent(Bool.self, forKey: .template)
+      name = try c.decodeIfPresent(String.self, forKey: .name)
       maxItems = try c.decodeIfPresent(Int.self, forKey: .maxItems)
       expectIds = try c.decodeIfPresent([String].self, forKey: .expectIds)
       ids = try c.decodeIfPresent([String].self, forKey: .ids)
@@ -174,6 +177,8 @@ private func runSyncStep(_ s: SyncVector.Step, stores: [String: Store], default 
     try st.markSynced(try st.pendingSync(limit: 100_000).filter { ids.contains($0.id) })
   case "delete": try st.delete(id: id, now: now)
   case "setPinned": try st.setPinned(id: id, s.pinned ?? false, now: now)
+  case "setName": try st.setName(id: id, s.name, now: now)
+  case "setTemplate": try st.setTemplate(id: id, s.template ?? false, now: now)
   case "touch": try st.touch(id: id, now: now)
   case "clearHistory": try st.clearHistory(now: now)
   case "deliver":
@@ -200,7 +205,7 @@ private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) 
   try st.run(
     """
     SELECT id, kind, deleted, pinned, text, sensitive, updatedAt, lastUsedAt, deviceId, pinnedAt,
-      title, titleSrc, lastUsedBy FROM clips
+      title, titleSrc, lastUsedBy, name, template FROM clips
     """
   ) { q in
     let str = { (i: Int32) in st.text(q, i).map(JSONValue.str) ?? .null }
@@ -210,6 +215,7 @@ private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) 
       "kind": str(1), "deleted": flag(2), "pinned": flag(3), "text": str(4), "sensitive": flag(5),
       "updatedAt": num(6), "lastUsedAt": num(7), "deviceId": str(8), "pinnedAt": num(9),
       "title": str(10), "titleSrc": str(11), "lastUsedBy": str(12),
+      "name": str(13), "template": flag(14),
     ]
   }
   if let want = e.live, case let got = try st.recent(limit: 100_000, now: 0).map(\.id), got != want

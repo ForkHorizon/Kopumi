@@ -186,6 +186,7 @@ public final class Store: @unchecked Sendable {
     copiedAtMigration,  // v11 (T27, Forget.swift)
     actionUsageMigration,  // v12 (T44, StoreActions.swift)
     agentLogMigration,  // v13 (T45, StoreAgentLog.swift)
+    pinNameMigration, templateMigration,  // v14, v15 (T47, PinNames.swift)
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -518,7 +519,7 @@ public final class Store: @unchecked Sendable {
     + ", clips.expiresAt, coalesce(instr(clips.meta, '\"pasted\":\"1\"'), 0) > 0"
     // T33: 15, T34: 16, T42: 17
     + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END, " + ocrBits
-    + ", clips.copiedAt"
+    + ", clips.copiedAt, clips.name, clips.template"  // T47: 18, 19
 
   /// `cols` 16: bit 0 = a code in the picture, bit 1 = text in it.
   static let ocrBits =
@@ -538,7 +539,8 @@ public final class Store: @unchecked Sendable {
       expiresAt: sqlite3_column_type(st, 13) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 13),
       pasted: sqlite3_column_int(st, 14) != 0, meta: meta(st, 15),
       hasQR: sqlite3_column_int(st, 16) & 1 != 0, hasText: sqlite3_column_int(st, 16) & 2 != 0,
-      copiedAt: sqlite3_column_type(st, 17) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 17))
+      copiedAt: sqlite3_column_type(st, 17) == SQLITE_NULL ? nil : sqlite3_column_int64(st, 17),
+      name: text(st, 18), template: sqlite3_column_int(st, 19) != 0)
   }
 
   public func text(_ st: OpaquePointer, _ i: Int32) -> String? {

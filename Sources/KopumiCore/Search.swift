@@ -24,11 +24,17 @@ public struct SearchQuery: Equatable, Sendable {
   public var pinned: Bool?  // true: pinned only, false: `-pinned`
   public var from: String?  // T33: words of the source's label, URL or window title
   public var notFrom: String?
+  public var named = false  // T47: `;`, only named pins, the words are looked up in their names
 
   public init(_ raw: String) {
     var words: [Substring] = []
     for w in raw.split(whereSeparator: \.isWhitespace) where !apply(w.lowercased()) {
-      words.append(w)
+      guard w.hasPrefix(";") else {
+        words.append(w)
+        continue
+      }
+      named = true
+      if w.count > 1 { words.append(w.dropFirst()) }
     }
     text = words.joined(separator: " ")
   }
@@ -96,7 +102,7 @@ public struct SearchQuery: Equatable, Sendable {
       && (app.map(inApp) ?? true) && !(notApp.map(inApp) ?? false)
       && (from.map(source) ?? true) && !(notFrom.map(source) ?? false)
       && (day.map(on) ?? true) && !(notDay.map(on) ?? false)
-      && (pinned.map { $0 == c.pinned } ?? true)
+      && (pinned.map { $0 == c.pinned } ?? true) && (!named || (c.pinned && c.name != nil))
   }
 
   /// Local midnight of the day `now` (ms) falls on.
@@ -433,8 +439,15 @@ extension Store {
   /// below it, de-duplicated (trigram, and a bounded scan for short CJK, identifier-like or
   /// otherwise empty queries). The panel adds meaning-based hits (tier C) below both.
   public func search(_ q: SearchQuery, limit: Int, now: Int64 = nowMs()) throws -> [Clip] {
-    let a = try prefixSearch(q, limit: limit, now: now)
+    if q.named { return try Array(namedPins(q, now: now).prefix(limit)) }
     let n = searchNorm(q.text)
+    var bare = SearchQuery("")
+    bare.text = q.text
+    // T47: a pin called what was typed (no filters) goes above everything
+    let pins = q == bare && !n.isEmpty ? try namedPins(q, now: now) : []
+    let first = Set(pins.map(\.id))
+    let words = try prefixSearch(q, limit: limit, now: now).filter { !first.contains($0.id) }
+    let a = Array((pins + words).prefix(limit))
     guard !n.isEmpty, a.count < limit else { return a }
     var conds = [Self.visible]
     var args: [Any?] = [now]
@@ -467,7 +480,7 @@ extension Store {
           WHERE clips_tri MATCH '"' || replace(?, '"', '""') || '"'
         """)
     }
-    if !Self.trigramOK || Self.wantsScan(n) || a.isEmpty {
+    if !Self.trigramOK || Self.wantsScan(n) || words.isEmpty {
       take(
         """
         FROM clips WHERE clips.rowid IN (SELECT rowid FROM clips WHERE deleted=0 AND sensitive=0

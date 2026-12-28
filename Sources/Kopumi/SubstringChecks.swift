@@ -166,6 +166,7 @@ private func checkSubstringMigration() throws {
   try s!.run("ALTER TABLE clips DROP COLUMN copiedAt")
   try s!.run("DROP TABLE action_usage")  // T44's v12
   try s!.run("DROP TABLE agent_log")  // T45's v13
+  try s!.exec(undoPinMigrations)  // T47's v14, v15
   try s!.run("PRAGMA user_version = 9")
   s = nil
   s = try Store(path: path, deviceId: "mac")
@@ -190,16 +191,23 @@ private func checkSubstringMigration() throws {
   expect(try triHits(s!, "ch mark") == 1, "a normal launch doesn't rebuild clips_tri")
 }
 
-/// The preview's highlight: the match's line and what follows it, the match bold.
+/// The preview's highlight.
+@MainActor
 private func checkMatchText() {
-  let (head, line) = MatchText.split("line one\r\nline two has Ёлка ＡＢ here", "елка")
-  expect(head == "line one" && String(line.characters) == "line two has Ёлка ＡＢ here", "split")
-  let bold = line.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
-  expect(bold.map { String(line[$0.range].characters) } == ["Ёлка"], "only the match is bold")
-  let wide = MatchText.split("x ＡＢ", "ab").line.runs.filter { $0.inlinePresentationIntent != nil }
-  expect(wide.count == 1, "full-width match")
-  let none = MatchText.split("a\nb", "zz")
-  expect(none.head.isEmpty && String(none.line.characters) == "a\nb", "no match: all, unbolded")
+  func bold(_ text: String, _ query: String) -> [String] {
+    let (all, match) = MatchText.styled(text, query, mono: false)
+    var out: [String] = []
+    let whole = NSRange(location: 0, length: all.length)
+    all.enumerateAttribute(.backgroundColor, in: whole) { tint, range, _ in
+      if tint != nil { out.append((all.string as NSString).substring(with: range)) }
+    }
+    expect(all.string == text && (match != nil) == !out.isEmpty, "all of the text")
+    return out
+  }
+  expect(
+    bold("line one\r\nline two has Ёлка ＡＢ here", "елка") == ["Ёлка"], "only the match is bold")
+  expect(bold("x ＡＢ", "ab") == ["ＡＢ"], "full-width match")
+  expect(bold("a\nb", "zz").isEmpty, "no match: all, unbolded")
 }
 
 /// `--check-migrate <copy>`: opens a copy of a real database (never the live one), migrates it and

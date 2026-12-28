@@ -81,11 +81,19 @@ public struct SyncRecord: Equatable, Sendable {
   /// `extra` column, where an app from before T38 already kept them.
   public var explicitAt: Int64?
   public var sendTo: String?
+  /// T47: the user's name for a pin and the template flag, each with when it was set. Left out of the
+  /// JSON when unset, so a record without them reads as before.
+  public var name: String?
+  public var nameAt: Int64 = 0
+  public var template = false
+  public var templateAt: Int64 = 0
 
   public mutating func makeTombstone() {
     deleted = true
     text = nil
     title = nil
+    name = nil
+    template = false
     meta = nil
     contentHash = "deleted:" + id
   }
@@ -114,7 +122,7 @@ extension SyncRecord: Codable {
     "sourceApp",
     "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt",
     "derivedFrom",
-    "deleted", "explicitAt", "sendTo",
+    "deleted", "explicitAt", "sendTo", "name", "nameAt", "template", "templateAt",
   ]
 
   public init(from d: Decoder) throws {
@@ -144,6 +152,10 @@ extension SyncRecord: Codable {
     lastUsedBy = try opt("lastUsedBy") ?? deviceId
     explicitAt = try opt("explicitAt")
     sendTo = try opt("sendTo")
+    name = try opt("name")
+    nameAt = try opt("nameAt") ?? 0
+    template = try opt("template") ?? false
+    templateAt = try opt("templateAt") ?? 0
     if deleted { makeTombstone() }
     for k in c.allKeys where !Self.known.contains(k.stringValue) {
       extra[k.stringValue] = try c.decode(AnyJSON.self, forKey: k)
@@ -174,6 +186,10 @@ extension SyncRecord: Codable {
     try c.encode(lastUsedBy ?? deviceId, forKey: Key("lastUsedBy"))
     try c.encodeIfPresent(explicitAt, forKey: Key("explicitAt"))
     try c.encodeIfPresent(sendTo, forKey: Key("sendTo"))
+    try c.encodeIfPresent(name, forKey: Key("name"))
+    if nameAt != 0 { try c.encode(nameAt, forKey: Key("nameAt")) }
+    if template { try c.encode(true, forKey: Key("template")) }
+    if templateAt != 0 { try c.encode(templateAt, forKey: Key("templateAt")) }
   }
 
   /// The `extra` column: unknown fields, T38's two, plus `v` when it is newer than ours. Nil when empty.
@@ -239,6 +255,27 @@ public enum SyncRules: Sendable {
     greater(sentKey(a), sentKey(b))
   }
 
+  /// Of two clips with the same content one stays: it takes what the other was given later, an explicit
+  /// send (T38), a name or a template flag (T47, with its pin). True if it took anything.
+  static func takeOver(_ to: inout SyncRecord, from: SyncRecord) -> Bool {
+    let kept = to
+    func later(_ key: (SyncRecord) -> [Key]) -> Bool { greater(key(from), key(kept)) }
+    let sent = later(sentKey)
+    let name = from.name != nil && later(nameKey)
+    let flag = from.template && later(flagKey)
+    if sent { (to.explicitAt, to.sendTo) = (from.explicitAt, from.sendTo) }
+    if name || flag, from.pinned, later(pinKey) { (to.pinned, to.pinnedAt) = (true, from.pinnedAt) }
+    if name { (to.name, to.nameAt) = (from.name, from.nameAt) }
+    if flag { (to.template, to.templateAt) = (true, from.templateAt) }
+    return sent || name || flag
+  }
+
+  private static func pinKey(_ r: SyncRecord) -> [Key] { [.n(r.pinnedAt), b(r.pinned)] }
+  private static func nameKey(_ r: SyncRecord) -> [Key] {
+    [.n(r.nameAt), b(r.name != nil), .s(r.name ?? "")]
+  }
+  private static func flagKey(_ r: SyncRecord) -> [Key] { [.n(r.templateAt), b(r.template)] }
+
   /// Merges two versions of one clip. `updatedAt` is the greater one; `needsPush`: the result
   /// differs from `remote`, so it must be restamped and pushed (that's how both sides converge
   /// without changing the relay).
@@ -256,8 +293,12 @@ public enum SyncRules: Sendable {
     m.v = max(l.v, r.v)
     m.updatedAt = max(l.updatedAt, r.updatedAt)
     func pick(_ key: (SyncRecord) -> [Key]) -> SyncRecord { greater(key(r), key(l)) ? r : l }
-    let pin = pick { [.n($0.pinnedAt), b($0.pinned)] }
+    let pin = pick(pinKey)
     (m.pinned, m.pinnedAt) = (pin.pinned, pin.pinnedAt)
+    let n = pick(nameKey)  // T47
+    (m.name, m.nameAt) = (n.name, n.nameAt)
+    let f = pick(flagKey)
+    (m.template, m.templateAt) = (f.template, f.templateAt)
     let t = pick {
       [
         b($0.titleSrc == "user"), .n($0.titleAt), b($0.title != nil), .s($0.title ?? ""),

@@ -316,6 +316,35 @@
       "expect": null
     },
     {
+      "name": "a template is filled in first (T47)",
+      "me": "dev-mac",
+      "after": 0,
+      "now": 10000000,
+      "live": true,
+      "records": [
+        {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 9999000,
+          "updatedAt": 9999000,
+          "lastUsedAt": 9999000,
+          "deviceId": "dev-phone",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "clip 1",
+          "title": null,
+          "meta": null,
+          "pinned": false,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:95f954095368f8acd75619eb04043622bf2de0507fd11c5c1448a51548096e4f",
+          "lastUsedBy": "dev-phone",
+          "template": true
+        }
+      ],
+      "expect": null
+    },
+    {
       "name": "a phone screenshot only appeared (H9)",
       "me": "dev-mac",
       "after": 0,

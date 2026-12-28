@@ -268,15 +268,20 @@ final class PanelController {
     if model.demo != nil, !PanelModel.demoAllows(code: code, flags: flags, chars: chars) {
       return true  // T35: nothing that works on stored clips
     }
+    if let ours = model.keepsTyping(code, flags) { return ours }  // T47
     switch code {
     // T30: ⇧↑/⇧↓ pick rows for a queue, ⌥↑/⌥↓ reorder a running one
     case 125 where flags.contains(.shift): model.pickMove(1)
     case 126 where flags.contains(.shift): model.pickMove(-1)
     case 125 where flags.contains(.option): model.queueReorder(1)
     case 126 where flags.contains(.option): model.queueReorder(-1)
+    // T47: in a template's form
+    case 125 where model.pin.form != nil: model.nextSuggestion(1)
+    case 126 where model.pin.form != nil: model.nextSuggestion(-1)
+    case 48 where model.pin.form != nil: model.nextField(flags.contains(.shift) ? -1 : 1)
     case 125: Latency.measure("arrowToPreview") { model.move(1) }  // ↓
     case 126: Latency.measure("arrowToPreview") { model.move(-1) }  // ↑
-    case 48 where model.skill.form != nil: break  // T44
+    case 48 where model.skill.form != nil || model.pin.rename != nil: break  // T44
     case 48 where model.result != nil: model.cycleView()  // ⇥ on a result: Diff/Result/Original
     case 48: if !model.acceptGhost() { model.toggleActions() }  // ⇥: the ghost filter (T25)
     case 36, 76:
@@ -299,7 +304,9 @@ final class PanelController {
     case KeyLayout.kKey where flags.contains(.command): model.keepCode()  // T23: a code stays
     case KeyLayout.oKey where flags.contains(.command): return model.openSource()  // T33
     case KeyLayout.sKey where flags.contains(.command): return model.startSave()  // T44
-    case KeyLayout.rKey where flags.contains(.command): return model.retryInCloud()
+    case KeyLayout.rKey where flags.contains(.command):
+      return model.retryInCloud() || model.startRename()  // T47: names the pin
+    case KeyLayout.iKey where flags.contains(.command): return model.makeField()  // T47
     case KeyLayout.pKey where flags.contains(.control): model.togglePill("pinned")  // T25
     case KeyLayout.tKey where flags.contains(.control): model.togglePill("today")
     case KeyLayout.mKey where flags.contains(.option) && !flags.contains(.command):

@@ -48,10 +48,11 @@ public struct EchoRing: Equatable, Sendable {
 /// T10: never one only pinned or retitled elsewhere, but also a clip made here and copied again on the
 /// phone, QA #12), after `after` (this Mac's own last copy, or the last one we put there), between 10 min
 /// ahead and 2 min ago, pulled `live` (a WS hint, not a wake or periodic catch-up). Text or a copied
-/// image; never files, nor images that only appeared (screenshots, downloads: `appearedSources`, H9).
+/// image; never files, nor images that only appeared (screenshots, downloads: `appearedSources`, H9),
+/// nor templates: they're filled in first (T47).
 public func shouldApply(_ r: SyncRecord, me: String, after: Int64, now: Int64, live: Bool) -> Bool {
   let age = now - r.lastUsedAt
-  return live && !r.deleted && (r.lastUsedBy ?? r.deviceId) != me
+  return live && !r.deleted && !r.template && (r.lastUsedBy ?? r.deviceId) != me
     && (r.text != nil || r.kind == "image") && r.kind != "files"
     && !(r.kind == "image" && appearedSources.contains(r.sourceApp ?? ""))
     && r.lastUsedAt > after && age >= -Freshness.futureMs && age <= Freshness.freshMs
@@ -105,24 +106,29 @@ public enum ExplicitSend: Equatable, Sendable {
 }
 
 extension Store {
-  /// Two clips with the same content, one stays (applyRemote): that one takes over the other's send if it
-  /// is the later one, and goes out again. Returns our own clip if it took `r`'s; `r` changes if it stays.
-  func takeSend(_ r: inout SyncRecord, push: inout Bool, twin id: String, now: Int64) throws
+  /// Two clips with the same content, one stays (applyRemote): that one takes over what the other
+  /// was given later (`SyncRules.takeOver`), and goes out again. Returns our own clip if it took anything of
+  /// `r`'s; `r` changes if it stays.
+  func takeOver(_ r: inout SyncRecord, push: inout Bool, twin id: String, now: Int64) throws
     -> SyncRecord?
   {
     guard var ours = try record(id: id) else { return nil }
     if id > r.id {
-      guard SyncRules.sentLater(ours, r) else { return nil }
-      (r.explicitAt, r.sendTo, push) = (ours.explicitAt, ours.sendTo, true)
+      if SyncRules.takeOver(&r, from: ours) { push = true }
       return nil
     }
-    guard SyncRules.sentLater(r, ours) else { return nil }
+    guard SyncRules.takeOver(&ours, from: r) else { return nil }
     let t = hlc.next(now)
-    (ours.explicitAt, ours.sendTo) = (r.explicitAt, r.sendTo)
     ours.updatedAt = max(t, ours.updatedAt + 1)
     try run(
-      "UPDATE clips SET extra=?, updatedAt=?, dirty=1 WHERE id=?",
-      [ours.extraColumn, ours.updatedAt, id])
+      """
+      UPDATE clips SET extra=?, pinned=?, pinnedAt=?, name=?, nameAt=?, template=?, templateAt=?,
+        updatedAt=?, dirty=1 WHERE id=?
+      """,
+      [
+        ours.extraColumn, ours.pinned, ours.pinnedAt, ours.name, ours.nameAt, ours.template,
+        ours.templateAt, ours.updatedAt, id,
+      ])
     try used(t)
     return ours
   }
@@ -146,7 +152,8 @@ extension Store {
       explicitPick(
         open, me: deviceId, lastExplicitApplied: lastApplied, localCopyAt: localCopyAt, now: now)
     }
-    if replaces, let r = pick(localCopyAt) { return .apply(r) }
+    // T47: a template is filled in first
+    if replaces, let r = pick(localCopyAt), !r.template { return .apply(r) }
     return pick(0).map { .show($0) }
   }
 }

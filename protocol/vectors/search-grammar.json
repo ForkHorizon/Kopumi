@@ -1,5 +1,5 @@
 {
-  "comment": "T25: protocol/SEARCH.md. parse: an omitted field is null (notKind: []); notKind is sorted. suggest: lastToken -> [label, token] in order. implicit: the whole query as a kind word, or null.",
+  "comment": "T25: protocol/SEARCH.md. parse: an omitted field is null (notKind: [], named: false); notKind is sorted. suggest: lastToken -> [label, token] in order. implicit: the whole query as a kind word, or null.",
   "parse": [
     { "q": "", "text": "" },
     { "q": "type:bogus", "text": "type:bogus" },
@@ -41,7 +41,14 @@
     { "q": "is:bogus", "text": "is:bogus" },
     { "q": "today yesterday", "text": "", "day": "yesterday" },
     { "q": "Hello World", "text": "Hello World" },
-    { "q": "a\u00a0pinned\tb", "text": "a b", "pinned": true }
+    { "q": "a\u00a0pinned\tb", "text": "a b", "pinned": true },
+    { "q": ";", "text": "", "named": true },
+    { "q": ";Addr", "text": "Addr", "named": true },
+    { "q": "; home addr", "text": "home addr", "named": true },
+    { "q": "home ;addr type:url", "text": "home addr", "kind": "url", "named": true },
+    { "q": ";pinned", "text": "pinned", "named": true },
+    { "q": "a;b", "text": "a;b" },
+    { "q": "-;", "text": "-;" }
   ],
   "implicit": [
     { "q": "images", "kind": "image" },

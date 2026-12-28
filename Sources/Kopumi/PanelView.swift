@@ -49,7 +49,7 @@ struct PanelView: View {
           VStack(alignment: .leading, spacing: 0) {
             detail.frame(
               maxWidth: .infinity, minHeight: 80, maxHeight: .infinity, alignment: .topLeading)
-            if model.canAsk || !model.actions.isEmpty {
+            if model.pin.form == nil, model.canAsk || !model.actions.isEmpty {
               Theme.hairline.frame(height: 1).padding(.vertical, 14)
               // ponytail: height from the row count (~27 pt a row + the label); exact enough, and
               // ViewThatFits switches to scrolling whenever the rows don't fit.
@@ -130,6 +130,13 @@ struct PanelView: View {
     let pairs: [(String, String)] =
       if model.download != nil {
         [("esc", "Cancel")]
+      } else if model.pin.rename != nil {
+        [("↩", "Save name"), ("esc", "Cancel")]
+      } else if let form = model.pin.form {
+        [("↩", model.targetName.map { "Paste to \($0)" } ?? "Paste")]
+          + (form.entries.count > 1 ? [("⇥", "Next field")] : [])
+          + (form.entries[form.at].suggestions.isEmpty ? [] : [("↑↓", "Suggestions")])
+          + [("esc", "Cancel")]
       } else if model.skill.form != nil {
         [("↩", "Save action"), ("esc", "Cancel")]
       } else if model.consent != nil {
@@ -197,7 +204,8 @@ struct PanelView: View {
       + model.phoneHint  // T41
       + [
         (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
-        ("⌘P", "Pin"), ("⌘U", "Secret"), ("⌘⌫", "Delete"), ("⌃P ⌃T", "Pinned, Today"),
+        ("⌘P", "Pin"), ("⌘R", "Name"), ("⌘I", "Field"), ("⌘U", "Secret"), ("⌘⌫", "Delete"),
+        ("⌃P ⌃T", "Pinned, Today"),
         ("esc", "Close"),
       ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
   }
@@ -235,6 +243,8 @@ struct PanelView: View {
       }
     } else if let note = model.note {
       ActionNoteView(note: note)  // T34
+    } else if let form = model.pin.form {
+      section("Fill in") { TemplateFormView(model: model, form: form, field: $field) }  // T47
     } else if let c = model.selected {
       Preview(clip: c, model: model)
     } else {
@@ -255,28 +265,33 @@ struct PanelView: View {
             }
             ForEach(Array(model.clips.enumerated()), id: \.element.id) { i, c in
               if i == model.relatedStart { relatedDivider() }  // T17: meaning-only hits below
-              Row(
-                clip: c, index: i, selected: i == model.selection,
-                related: model.isRelated(i),
-                appIcon: c.kind == .text && !c.sensitive && !c.cloud
-                  ? model.appIcon(c.sourceApp) : nil,
-                elsewhere: model.fromElsewhere(c),
-                risky: i == model.selection && model.risk != nil,
-                outlined: model.focus == .actions, hovered: model.hovered == c.id,
-                thumb: model.cloudThumb(c),
-                armedLabel: model.armed && c.id == model.armedId
-                  ? armedLabel : model.pickLabel(c.id),
-                why: model.why(c)
-              )
-              .hoverTracked(c.id, model)
-              .onTapGesture(count: 2) { model.paste(i) }
-              .onTapGesture {
-                // T30: ⌘-click picks rows for a queue
-                if NSEvent.modifierFlags.contains(.command) { return model.togglePick(c.id) }
-                model.disarm()  // ⌘ up must paste what's highlighted, never an older step
-                // by id: disarm may have re-sorted the list
-                model.selection = model.clips.firstIndex { $0.id == c.id } ?? i
-                model.focus = .clips
+              if model.pin.rename?.id == c.id {
+                RenameRow(model: model, clip: c, field: $field)  // T47
+              } else {
+                Row(
+                  clip: c, index: i, selected: i == model.selection,
+                  related: model.isRelated(i),
+                  appIcon: c.kind == .text && !c.sensitive && !c.cloud
+                    ? model.appIcon(c.sourceApp) : nil,
+                  elsewhere: model.fromElsewhere(c),
+                  risky: i == model.selection && model.risk != nil,
+                  outlined: model.focus == .actions, hovered: model.hovered == c.id,
+                  thumb: model.cloudThumb(c),
+                  armedLabel: model.armed && c.id == model.armedId
+                    ? armedLabel : model.pickLabel(c.id),
+                  why: model.why(c)
+                )
+                .hoverTracked(c.id, model)
+                .onTapGesture(count: 2) { model.paste(i) }
+                .onTapGesture {
+                  // T30: ⌘-click picks rows for a queue
+                  if NSEvent.modifierFlags.contains(.command) { return model.togglePick(c.id) }
+                  model.disarm()  // ⌘ up must paste what's highlighted, never an older step
+                  // by id: disarm may have re-sorted the list
+                  model.selection = model.clips.firstIndex { $0.id == c.id } ?? i
+                  model.focus = .clips
+                }
+                .contextMenu { RowMenu(clip: c, model: model) }  // T47
               }
             }
           }
@@ -553,14 +568,18 @@ private struct Preview: View {
             .frame(width: 72, height: 72)
             .overlay(Rectangle().strokeBorder(Theme.hairline))
         }
+        if clip.template { TemplateNote(clip: clip) }  // T47
         let md = model.markdown.flatMap { $0.on ? $0.result : nil }  // T32: exactly what lands
         if let md {
           Label(md.note, systemImage: "number").font(.system(size: 11)).foregroundStyle(Theme.muted)
         }
         MatchText(  // T26: the match bold and in view
           text: md?.preview ?? clip.text ?? "", query: SearchQuery(model.query).text,
-          font: md?.preview != nil || [.code, .json, .table].contains(clip.kind)
-            ? .system(size: 12, design: .monospaced) : .system(size: 13))
+          mono: md?.preview != nil || [.code, .json, .table].contains(clip.kind)
+        ) { range in
+          let raw = md?.preview == nil && range.length > 0  // T47: only of the clip's own text
+          model.trust.previewSelection = raw ? (clip.id, range) : nil
+        }
       }
     }
   }

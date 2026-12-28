@@ -67,12 +67,15 @@ Plaintext = UTF-8 JSON of one clip (field order doesn't matter; a missing option
   last sent this clip to another device **on purpose** (Android's selection menu, share sheet, Direct Share or
   "Save clipboard" notification button), and to which one. An app from before T38 keeps them as unknown fields, so `v`
   stays 2. See "Explicit send" for what a receiver does.
+- `name` and `nameAt`, `template` and `templateAt` (T47), all optional and left out when null, false or 0: the user's short
+  name for a pin (at most 32 characters), whether the clip is a template (TEMPLATE.md), and when each was last set. An app
+  from before T47 keeps them as unknown fields, so `v` stays 2; once updated it moves them to where its own live.
 - **v1 records** (no `pinnedAt`, `titleAt`, `titleSrc`, `lastUsedBy`) read as `pinnedAt = titleAt = 0`,
   `titleSrc = "auto"` if there is a title, `lastUsedBy = deviceId`.
 - **Unknown fields are kept**: a device stores the fields it doesn't know (and a higher `v`) and sends them back
   unchanged. It writes `v = max(received v, its own)`, never lower.
 - `contentHash` = `<prefix>:` + lowercase hex SHA-256 of the raw UTF-8 bytes, no normalization. Prefixes: `text`, `files`, `image`. Tombstones: `deleted:<id>`.
-- Tombstone (`deleted: true`): `text`, `title`, `meta` are null.
+- Tombstone (`deleted: true`): `text`, `title`, `meta`, `name` are null, `template` is false.
 - Never sent: sensitive clips, embeddings, OCR text, rich-text blobs. Images send their picture as a separate blob (below).
 - A receiver runs its own secret classifier on incoming text and stores matches as sensitive (never indexed, never pushed back). Once a clip is sensitive it stays so. Its tombstone still goes out when the clip came from another device (it holds no content).
 
@@ -121,6 +124,8 @@ the two versions field by field.
 - `lastUsedAt`, `lastUsedBy`, `sourceApp` together: the greater `lastUsedAt`, then the greater `lastUsedBy`.
 - `explicitAt`, `sendTo` together: a send beats none, then the greater `explicitAt`, then a target beats none, then
   the greater `sendTo`. A tombstone keeps them, like the pin stamps.
+- `name`, `nameAt` together: the greater `nameAt`, then a name beats none, then the greater name. `template`, `templateAt`
+  together: the greater `templateAt`, on a tie `template = true`. A tombstone keeps the stamps.
 - Unknown fields: whole from the side with the greater `updatedAt` (a tie keeps the local ones); `v` = the max,
   kept even when nothing else changed. ponytail: a concurrent edit here (say a touch) wins over a newer app's edit
   of its own fields it hasn't seen yet; give those fields their own stamps in that version if it matters.
@@ -130,9 +135,9 @@ the two versions field by field.
   record, and the restamped merge supersedes it. Both devices compute the same merge, so this settles within
   two exchanges (the fuzz vectors check it). Local-only columns (OCR, embeddings, expiry, the secret flag) never
   make a record differ.
-- A secret here is stored with a synthetic title that never syncs, so its title doesn't take part.
+- A secret here is stored with a synthetic title that never syncs, so its title doesn't take part; nor do its name and template flag, which a secret never has.
 
-**Same content on two devices** (`contentHash` is unique per device): when a live merged clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(next, its updatedAt + 1)` and pushed. Both devices reach the same result. The clip that stays takes over the other's `explicitAt` and `sendTo` if they are the later send (T38, same order as the merge) and is then restamped, before the tombstone, and pushed too; a secret never does.
+**Same content on two devices** (`contentHash` is unique per device): when a live merged clip has the same `contentHash` as a different live local clip, the clip with the **smaller id** stays; the other one is tombstoned with `updatedAt = max(next, its updatedAt + 1)` and pushed. Both devices reach the same result. The clip that stays takes over the other's `explicitAt` and `sendTo` if they are the later send (T38, same order as the merge), and likewise its `name` and `template` flag if set later, each with the pin if that is later too (T47). It is then restamped, before the tombstone, and pushed too; a secret never does.
 
 ## Push to iPhones (T41)
 iOS closes a background app's socket, so a clip sent to an iPhone on purpose goes through Apple's push service (APNs). The relay holds the APNs key; the clip in a push is the same sealed record, opened on the iPhone by a notification extension. Without a key the relay works as before and `/notify` answers `queued`.
@@ -195,7 +200,7 @@ Then it merges the record as a live pull would and saves the cursor. Its own wri
 
 **Direction (T39)** is a setting of one device; the relay doesn't know about it. *Only send*: a pull asks for the account's state (`limit=1`), but applies nothing and keeps its cursor, so switching back catches up. *Only receive*: nothing is pushed; changes wait.
 
-Only a real, fresh copy takes over another device's clipboard (T11, `shouldApply`): a merged clip whose `lastUsedBy` is another device, used after this device's own last copy, between 10 min ahead (the clock-skew cap) and 2 min ago, **and** pulled live: by a run that a WS `{"seq"}` hint started less than 10 s before it (on Android also the first run after the screen turns on or Kopumi/its keyboard opens). A wake, launch or periodic catch-up only adds to history. So a pin or title change elsewhere never echoes a clip back, and a clip made here and copied again elsewhere does arrive. Images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history.
+Only a real, fresh copy takes over another device's clipboard (T11, `shouldApply`): a merged clip whose `lastUsedBy` is another device, used after this device's own last copy, between 10 min ahead (the clock-skew cap) and 2 min ago, **and** pulled live: by a run that a WS `{"seq"}` hint started less than 10 s before it (on Android also the first run after the screen turns on or Kopumi/its keyboard opens). A wake, launch or periodic catch-up only adds to history. So a pin or title change elsewhere never echoes a clip back, and a clip made here and copied again elsewhere does arrive. Images with `sourceApp` `Screenshot`, `Saved image` (Android) or `com.apple.screenshot.launcher` (Mac screenshot files) stay in history, and so do templates (T47).
 
 **Explicit send (T38, `explicitPick`, the Mac only so far).** A clip the user sent on purpose goes on the Mac's
 pasteboard by its own rule, checked before `shouldApply` and also after a catch-up: the pulled clip with the greatest
@@ -231,5 +236,5 @@ All in `vectors/`, Node scripts with no deps, byte-identical on every run (the M
 ```
 - One fresh in-memory store per device; a step runs on `on` (default: the first device). Every time is an explicit `now`, and every step uses a different `now` (pending records are pushed oldest edit first; equal times would leave their order to SQLite).
 - `platforms` (optional) limits a vector to those runners (`mac`, `android`); others skip it and print why.
-- Ops: `upsertLocal` {id, text | image (its bytes as a UTF-8 string), expiresAt (Android only), now}: a local copy with that id (an existing clip with the same content keeps its own); sensitive iff the platform classifier says so. `applyRemote` {record (a full record as in **Record**), now, expectChanged}: expectChanged = the merge changed anything here. `saveBlob` {id, data, name}: a downloaded picture/file. `prune` {maxItems, now}. `markAllDirty`. `pendingSync` {expectIds, any order; expectJson: id → fields the pushed record's JSON must hold}. `ackSynced` {ids}: `markSynced` for those pending records. `delete`/`touch` {id, now}, `setPinned` {id, pinned, now}, `clearHistory` {now}: user edits; on a deleted clip they do nothing. `deliver` {from, to, now, expectApplied}: everything pending on `from` is applied on `to` in `pendingSync` order, then marked synced on `from`; `expectApplied` = ids whose apply changed something, sorted; `expectPick` (with `pickAfter`, default 0, and `live`, default true) = the id the receiver would put on its clipboard (remotePick / clipboardPick on the merged records, with the receiver as "me"), or null.
-- `expect` per device: `live` = live clip ids in display order (pinned first, then `lastUsedAt` descending); `rows` = fields per id (only the listed fields are compared; `kind`, `deleted`, `pinned`, `pinnedAt`, `text`, `title`, `titleSrc`, `sensitive`, `updatedAt`, `lastUsedAt`, `lastUsedBy`, `deviceId`); `pending` = what `pendingSync` would push, sorted; `blobs` = ids with a picture/file stored, sorted. `exactRows`: the store holds exactly the ids in `rows`, no others.
+- Ops: `upsertLocal` {id, text | image (its bytes as a UTF-8 string), expiresAt (Android only), now}: a local copy with that id (an existing clip with the same content keeps its own); sensitive iff the platform classifier says so. `applyRemote` {record (a full record as in **Record**), now, expectChanged}: expectChanged = the merge changed anything here. `saveBlob` {id, data, name}: a downloaded picture/file. `prune` {maxItems, now}. `markAllDirty`. `pendingSync` {expectIds, any order; expectJson: id → fields the pushed record's JSON must hold}. `ackSynced` {ids}: `markSynced` for those pending records. `delete`/`touch` {id, now}, `setPinned` {id, pinned, now}, `setName` {id, name, now} (a name also pins the clip), `setTemplate` {id, template, now} (so does the flag), `clearHistory` {now}: user edits; on a deleted clip they do nothing. `deliver` {from, to, now, expectApplied}: everything pending on `from` is applied on `to` in `pendingSync` order, then marked synced on `from`; `expectApplied` = ids whose apply changed something, sorted; `expectPick` (with `pickAfter`, default 0, and `live`, default true) = the id the receiver would put on its clipboard (remotePick / clipboardPick on the merged records, with the receiver as "me"), or null.
+- `expect` per device: `live` = live clip ids in display order (pinned first, then `lastUsedAt` descending); `rows` = fields per id (only the listed fields are compared; `kind`, `deleted`, `pinned`, `pinnedAt`, `text`, `title`, `titleSrc`, `sensitive`, `updatedAt`, `lastUsedAt`, `lastUsedBy`, `deviceId`, `name`, `template`); `pending` = what `pendingSync` would push, sorted; `blobs` = ids with a picture/file stored, sorted. `exactRows`: the store holds exactly the ids in `rows`, no others.

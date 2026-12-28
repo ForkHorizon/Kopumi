@@ -19,7 +19,8 @@ extension Clip {
   }
   /// Text that can be quoted with where it's from.
   var canCite: Bool {
-    sourceLabel != nil && text?.isEmpty == false && ![.image, .files, .otp].contains(kind)
+    !template && sourceLabel != nil && text?.isEmpty == false
+      && ![.image, .files, .otp].contains(kind)
   }
 }
 

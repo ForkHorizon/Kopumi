@@ -42,8 +42,10 @@ function sequence(seed) {
     } else if (r < 0.6) {
       steps.push({ op: "deliver", from: on, to: DEVS.find((d) => d !== on), now });
     } else if (r < 0.68) steps.push({ op: "touch", on, id: target, now });
-    else if (r < 0.76) steps.push({ op: "setPinned", on, id: target, pinned: rnd() < 0.7, now });
-    else if (r < 0.84) steps.push({ op: "delete", on, id: target, now });
+    else if (r < 0.71) steps.push({ op: "setName", on, id: target, name: pick(["addr", "sig", null]), now });
+    else if (r < 0.73) steps.push({ op: "setTemplate", on, id: target, template: rnd() < 0.7, now });
+    else if (r < 0.79) steps.push({ op: "setPinned", on, id: target, pinned: rnd() < 0.7, now });
+    else if (r < 0.86) steps.push({ op: "delete", on, id: target, now });
     else if (r < 0.92) steps.push({ op: "prune", on, maxItems: 1 + Math.floor(rnd() * 3), now });
     else if (r < 0.96) steps.push({ op: "clearHistory", on, now });
     else steps.push({ op: "markAllDirty", on });

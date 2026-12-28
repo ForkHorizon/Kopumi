@@ -141,7 +141,8 @@ struct FilterHint: View {
 
   var body: some View {
     if model.demo == nil, model.filter.pills.isEmpty, model.filter.auto == nil {
-      Text("type:  app:  from:  today  pinned").font(.system(size: 11)).foregroundStyle(Theme.muted)
+      Text("type:  app:  from:  today  pinned  ;name").font(.system(size: 11)).foregroundStyle(
+        Theme.muted)
     }
   }
 }

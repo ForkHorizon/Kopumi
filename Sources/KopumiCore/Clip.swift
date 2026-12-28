@@ -33,6 +33,9 @@ public struct Clip: Sendable {
   public var hasText = false
   /// Last copied or received here; unlike `lastUsedAt`, not moved by a paste.
   public var copiedAt: Int64?
+  /// T47: the user's short name for a pin, and whether its `{…}` placeholders are filled in on a paste.
+  public var name: String?
+  public var template = false
 
   /// T42: when it was last new: copied here, or last used on another device.
   public var newAt: Int64 { lastUsedElsewhere ? lastUsedAt : copiedAt ?? lastUsedAt }
@@ -43,10 +46,10 @@ public struct Clip: Sendable {
     if kind == .otp { return otpLabel(text) }
     if sensitive { return maskedLabel(text, sourceApp: sourceApp) }
     if pinned {
-      return "📌 "
-        + Clip(
-          id: id, kind: kind, text: text, title: title, sourceApp: sourceApp, sensitive: false,
-          lastUsedAt: lastUsedAt
+      return "📌 " + (name.map { $0 + " — " } ?? "")
+        + Clip(  // after a name comes the text itself, not the made-up title
+          id: id, kind: kind, text: text, title: name == nil ? title : nil, sourceApp: sourceApp,
+          sensitive: false, lastUsedAt: lastUsedAt
         ).label
     }
     if let title, !title.isEmpty { return title }
@@ -86,11 +89,14 @@ extension Clip {
     return c
   }
 
-  /// The same clip for a paste with another text; its title, pin and marks don't come along.
+  /// The same clip for a paste with another text; its title, pin and marks don't come along, but the
+  /// template flag does: nothing made from one leaves this device.
   public func carrying(_ text: String?, kind: ClipKind, sensitive: Bool) -> Clip {
-    Clip(
+    var c = Clip(
       id: id, kind: kind, text: text, title: nil, sourceApp: sourceApp, sensitive: sensitive,
       lastUsedAt: lastUsedAt)
+    c.template = template
+    return c
   }
 }
 

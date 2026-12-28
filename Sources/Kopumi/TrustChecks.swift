@@ -243,13 +243,14 @@ func checkPairingLinkSecret() throws {
     "TRIGGER usage_gone", "TRIGGER usage_dropped", "TABLE usage", "TABLE affinity",
     "TABLE kindAffinity", "TRIGGER clips_st_gone", "TRIGGER clips_tri_ai", "TRIGGER clips_tri_ad",
     "TRIGGER clips_tri_au", "TABLE clips_tri", "INDEX clips_copied",
-    "TABLE action_usage", "TABLE agent_log",
+    "TABLE action_usage", "TABLE agent_log", "INDEX clips_name", "TRIGGER clips_name_gone",
+    "TRIGGER clips_template_gone", "TRIGGER clips_tpl_gone", "TRIGGER clips_tpl_dropped",
   ] {
     try store!.run("DROP \(t)")
   }
   for col in [
     "localOnly", "extra", "pinnedAt", "titleAt", "titleSrc", "lastUsedBy", "pixelKey", "searchText",
-    "copiedAt",
+    "copiedAt", "name", "nameAt", "template", "templateAt",
   ] {
     try store!.run("ALTER TABLE clips DROP COLUMN \(col)")
   }

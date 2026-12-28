@@ -4,11 +4,16 @@ import KopumiCore
 import SwiftUI
 
 /// Which of the panel's text fields has the keyboard.
-enum PanelField { case search, ask, name }
+enum PanelField: Hashable {
+  case search, ask, name, rename
+  case input(Int)
+}
 
 extension PanelModel {
   var field: PanelField {
-    skill.form != nil ? .name : focus == .actions && canAsk ? .ask : .search
+    if let f = pin.form { return .input(f.at) }
+    if pin.rename != nil { return .rename }
+    return skill.form != nil ? .name : focus == .actions && canAsk ? .ask : .search
   }
 }
 

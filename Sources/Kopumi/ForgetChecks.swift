@@ -173,7 +173,7 @@ private func checkCopiedAtBackfill() throws {
     id = try s.upsert(textClip("from before v11"), now: 1234)
     try s.exec(
       """
-      DROP TABLE agent_log; DROP TABLE action_usage; DROP INDEX clips_copied; ALTER TABLE clips DROP COLUMN copiedAt;
+      \(undoPinMigrations) DROP TABLE agent_log; DROP TABLE action_usage; DROP INDEX clips_copied; ALTER TABLE clips DROP COLUMN copiedAt;
       PRAGMA user_version=10;
       """)
   }
