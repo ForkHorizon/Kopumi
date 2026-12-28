@@ -464,21 +464,7 @@ final class Watcher {
       !urls.isEmpty
     {
       // Size first: never read a huge file (a 6 GB video) into memory (QA #19). A stat, no read.
-      let info =
-        urls.count == 1
-        ? try? urls[0].resourceValues(forKeys: [
-          .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
-        ])
-        : nil
-      return .snap(
-        snap(
-          .files(
-            urls,
-            single: info.map {
-              .init(
-                isRegular: $0.isRegularFile == true, size: $0.fileSize ?? .max,
-                mtime: $0.contentModificationDate?.timeIntervalSince1970 ?? 0)
-            })))
+      return .snap(snap(.files(urls, single: urls.count == 1 ? .init(urls[0]) : nil)))
     }
     var skipped: SkipReason?
     // Whitespace only: nothing to keep (but a picture alongside it still is).
@@ -570,7 +556,14 @@ final class Watcher {
           )
         ]
         // The same path with new contents is a new clip, so the phone gets the new file (QA #18).
-        stamp = "\n\(size)\n\(single?.mtime ?? 0)"
+        stamp = single!.stamp
+      } else if urls.count == 1, let single, LanFile.fits(single) {
+        // T49: too big for the relay. The phone hears of it and gets the bytes on this Wi-Fi, from
+        // where the file is. No "file" key: apps that don't know `lanOnly` go on showing a path.
+        meta["bytes"] = "\(size)"
+        meta["lanOnly"] = "true"
+        blobs = [(LanFile.mark, Data(urls[0].absoluteString.utf8))]
+        stamp = single.stamp
       }
       return NewClip(
         kind: .files, text: paths, sourceApp: sourceApp,

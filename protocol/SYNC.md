@@ -2,7 +2,7 @@
 
 > **Canonical copy:** `KopumiMacOs/protocol/`. Edit it only there, then run `KopumiMacOs/scripts/sync-protocol.sh`: it rewrites `PROTOCOL.sha256` and copies the folder byte for byte to `KopumiAndroind/protocol/` and `KopumiWeb/protocol/`. Each repo's CI runs `node protocol/check-hash.mjs` and fails if its copy differs.
 
-Every device (Mac, Android) talks only to the **relay**: an HTTPS + WebSocket mailbox that stores encrypted records. Devices never need to reach each other (**LAN** is only a shortcut for pictures), so any mix of networks works (Wi-Fi, mobile data, different NATs), and a device that was offline catches up when it comes back.
+Every device (Mac, Android) talks only to the **relay**: an HTTPS + WebSocket mailbox that stores encrypted records. Devices never need to reach each other (**LAN** is a shortcut for pictures, and the only way for files over 8 MB), so any mix of networks works (Wi-Fi, mobile data, different NATs), and a device that was offline catches up when it comes back.
 
 ## Keys
 - `accountKey`: 32 random bytes, created by the first device. Reaches a new device sealed to that device's own key (**Invites**), never in the clear and never in the QR code.
@@ -109,6 +109,10 @@ Two devices of one account on the same Wi-Fi may hand over **blob bytes** (**Ima
 - **Race**: the LAN request starts first and the relay's `GET` 150 ms later, or at once when no peer is known or LAN fails. The first blob that **opens** with the account's keys wins and the other is cancelled: a reply nobody in the account sealed counts as a failure.
 - A blob that came over LAN may not be on the relay: a receiver doesn't note it as uploaded.
 - A device that only receives (**Direction**) serves nothing. Nobody listens on mobile data or an expensive network (a hotspot).
+- **Big files** (phase 2). A single copied file over 8 MB and up to 2 000 000 000 bytes never goes to the relay. Its `files` record carries `meta.lanOnly = "true"` and `meta.bytes` (its exact size), and no `file`: its name is the last part of the path in `text`. An app that doesn't know `lanOnly` keeps showing the path, as before, so the record's `v` stays 2. Its device answers `400` if it doesn't know the request.
+  - A receiver shows the name, the size and the device it is on, and asks for the bytes only when the user does: `GET /v1/lan/file/<clipId>`, signed like a blob's request with that path. The relay is not asked.
+  - `200` with `Content-Type: application/octet-stream`: the file in frames of 1 048 576 bytes (the last one shorter), each `nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16)` with `encKey` (raw, not base64) and AAD = UTF-8 of `"file:" + clipId + ":" + bytes + ":" + index` (`bytes` as in `meta`, `index` from 0). So `Content-Length = bytes + 28 × frames`; a receiver refuses anything else, and keeps nothing until the last frame has opened.
+  - The sender reads the file where it was copied from. `404` if it is gone, has another size or time than when it was copied, or was not copied on this device; if that happens while it sends, it closes the connection before the last frame. `429` while it sends another big file.
 - The network sees: that some device runs Kopumi, clip ids, device ids and sizes. Never a name (the Mac's own `.local` host name is macOS's, not Kopumi's), a key or content.
 
 ## Order and merge

@@ -147,6 +147,12 @@ extension NWConnection {
     }
   }
 
+  /// All is sent. The other side closes when it has it: cancelling sooner could cut the end off.
+  func finish() async {
+    send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+    _ = try? await receiveSome()
+  }
+
   /// The next bytes, and whether the other side is done sending.
   func receiveSome() async throws -> (Data, Bool) {
     try await withCheckedThrowingContinuation { k in

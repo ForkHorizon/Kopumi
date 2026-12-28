@@ -23,5 +23,27 @@
     "ts": 1798761570000,
     "nonce": "000102030405060708090a0b0c0d0e0f",
     "mac": "accf89c4d051047d915cf30435d6eab5027074f7eff25d58b74560329a7be3c5"
+  },
+  "file": {
+    "id": "01936c2e-7b1a-7c00-8000-000000000002",
+    "path": "/v1/lan/file/01936c2e-7b1a-7c00-8000-000000000002",
+    "ts": 1798761570000,
+    "nonce": "000102030405060708090a0b0c0d0e0f",
+    "mac": "89a0aeb124ed59bbc69916baaf81a942be93f83ec4cc7ac825118f89e8d25ec3",
+    "bytes": 47,
+    "frames": [
+      {
+        "index": 0,
+        "nonceHex": "010101010101010101010101",
+        "plain": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sealed": "AQEBAQEBAQEBAQEBOHxKzDSl3snXhB5Im++0OpKFo3NA/8tNn0Ut2HuyQBmN3xbMQlPu37ym3SwU3kYIvowXZqsXmxM="
+      },
+      {
+        "index": 1,
+        "nonceHex": "020202020202020202020202",
+        "plain": "the end",
+        "sealed": "AgICAgICAgICAgICO3XQsHXelk+6Q7mu39kYuw0A5Fp47t0="
+      }
+    ]
   }
 }

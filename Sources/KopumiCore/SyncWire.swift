@@ -60,6 +60,8 @@ public enum SyncWire: Sendable {
   public static let maxBatchBytes = 8_000_000
   /// A single file's contents, or a picture as sent.
   public static let maxFileBytes = 8_000_000
+  /// What AES-GCM adds: a nonce and a tag.
+  public static let sealOverhead = 28
 
   /// A sealed record up to this long fits into a push to an iPhone (T41).
   public static let maxInline = 3072
