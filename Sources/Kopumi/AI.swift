@@ -77,7 +77,7 @@ struct ClipAction: Identifiable {
     }
   }
   let id: String
-  let title: String
+  var title: String
   let symbol: String
   let kinds: Set<ClipKind>
   let engine: Engine

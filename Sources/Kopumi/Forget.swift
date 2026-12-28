@@ -54,6 +54,7 @@ extension UndoCenter {
   /// inside it un-hides its row (Store.kept) and the commit leaves that row alone.
   func forget(_ ids: Set<String>, what: String, store: Store, now: Int64) {
     guard !ids.isEmpty else { return }
+    FixInPlace.last = nil  // T48: may hold the same text
     Store.updateHidden { $0.ids.formUnion(ids) }
     let count = NSPasteboard.general.changeCount
     nextExtra = HUDExtra(title: "Also Clear Clipboard") {
@@ -104,6 +105,7 @@ extension MenuController {
 
   /// Forget Last Copy (⌘⌫ while the menu is open), then Forget Recent ▸ with live counts.
   func addForgetRows(now: Date = Date()) {
+    addFixRow()  // T48
     let at = Int64(now.timeIntervalSince1970 * 1000)
     let last = add("Forget Last Copy", #selector(forgetLast), key: "\u{8}")
     if (try? store.lastCopied(now: at)) ?? nil == nil { last.action = nil }  // disabled

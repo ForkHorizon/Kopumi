@@ -140,7 +140,7 @@ extension PanelModel.ResultView {
 }
 
 /// T28: "4 changes · 212→118 words", then the facts that may have changed (advisory, amber + icon).
-private func diffHeader(_ d: Diff.Result) -> some View {
+func diffHeader(_ d: Diff.Result) -> some View {
   HStack(spacing: 6) {
     let n = d.changes
     Text("\(n) change\(n == 1 ? "" : "s") · \(d.words.before)→\(d.words.after) words")

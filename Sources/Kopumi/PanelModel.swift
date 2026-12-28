@@ -121,7 +121,8 @@ final class PanelModel: ObservableObject {
   var selected: Clip? { clips.indices.contains(selection) ? clips[selection] : nil }
   var actions: [ClipAction] {
     guard demo == nil, let c = selected else { return [] }
-    return ClipAction.available(for: c, app: targetBundle, catalog: catalog)
+    let list = ClipAction.available(for: c, app: targetBundle, catalog: catalog)
+    return justCopied.fix && justCopied.id == c.id ? list.map(\.inPlace) : list  // T48
   }
 
   /// Reopens with an empty search. With a fresh `prewarmed` (T16) it only applies what the hold

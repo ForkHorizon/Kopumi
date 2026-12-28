@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 enum Paster {
   /// changeCount of our own last write, so the Watcher doesn't re-capture it.
   static var lastWrite = -1
+  /// T48: the fix chord's own ⌘C is on its way: the Watcher must not take it for a copy.
+  static var awaitingCopy = false
   /// When the user last put something on the pasteboard through Kopumi (paste from history, ⌘C⌘C).
   static var lastUseMs: Int64 = 0
   /// Kopumi's last pasteboard writes (T11): one rewritten by another process (new changeCount, same

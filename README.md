@@ -38,6 +38,14 @@ Kopumi has no Screen Recording permission. To copy text off the screen, take a s
 
 Why there is no "Copy Text from Screen Region…" menu item: tested on macOS 27.2.1 (2026-12-23) with a throwaway app that had no Screen Recording permission. Its `screencapture -x -R…` child failed ("could not create image from rect"; the log says "The user declined TCCs for application, window, display capture"). `screencapture` has macOS check Screen Recording for the app that started it (its `check-allow-on-responsible-process` entitlement), so Kopumi would need the permission itself. The interactive `-i -c` form was started twice, but no region was captured, so it wasn't tested by itself; the same entitlement applies to it.
 
+### Fix in place
+
+Hold ⌘C on selected text and choose "Fix in place": the model on this Mac fixes spelling, grammar and punctuation, and the result replaces the selection by itself, but only when the change is proofread-sized. That means at most 15% of the words, the same sentences and line breaks, and the same numbers, links, @mentions, `code`, emoji and names. The notice lists what changed; ⌘Z takes it back, or "Undo Last Fix" in the menu. Anything bigger is shown as a diff first: ↩ applies, esc discards. In a very short text one typo is already more than 15%, so it is shown first too.
+
+The fix is pasted as plain text, so bold text and links inside the selection lose their formatting (⌘Z brings it back).
+
+The clipboard is put back as it was, and the fixed text is never saved as a clip. No cloud CLI is ever used here. Code, links, secrets, code editors and terminals are left alone, as is text over 3,000 characters. Settings → "Fix in place" records a shortcut that does the same without ⌘C (off by default). In apps that don't show Kopumi an editable selection, "Fix grammar & spelling" shows its result in the panel as before. Kopumi asks Electron apps (Slack) to show it, so there it may work only from the second try.
+
 ### Your own actions
 
 In the panel, ⇥ then type to ask something about the clip: ↩ asks the model on this Mac, ⌥↩ your cloud CLI. ⌘S on the answer keeps the prompt as an action. ⌘⇧1–9 run the first nine actions from anywhere in the panel; macOS takes ⌘⇧3, 4 and 5 for screenshots first, unless you turn those off. The actions you use most for this kind of clip in this app come first.

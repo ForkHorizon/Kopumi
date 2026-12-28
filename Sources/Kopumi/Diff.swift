@@ -118,19 +118,11 @@ enum Diff {
   /// Numbers, URLs, emails, @mentions, code spans and proper nouns: `strict` skips capitalized words
   /// at the start of a sentence or line (a capital there says nothing).
   static func facts(_ s: String, strict: Bool) -> [(text: String, range: Range<String.Index>)] {
-    var out: [(text: String, range: Range<String.Index>)] = []
+    var out = exactFacts(s)
     func take(_ r: Range<String.Index>) {
       guard !out.contains(where: { $0.range.overlaps(r) }) else { return }
       out.append((String(s[r]), r))
     }
-    let all = NSRange(s.startIndex..., in: s)
-    for m in link?.matches(in: s, range: all) ?? [] { Range(m.range, in: s).map(take) }  // + emails
-    // then code spans, @mentions, numbers and capitalized words: an earlier kind claims its range
-    // first (links come first, so an email's @ is never a mention)
-    let kinds = [#"`[^`\n]+`"#, #"@\w(?:[\w.-]*\w)?"#, #"\d[\d.,]*\d|\d"#].compactMap {
-      try? Regex($0)
-    }
-    for re in kinds { for r in s.ranges(of: re) { take(r) } }
     let capital = (try? Regex(#"\b\p{Lu}[\p{L}\p{N}'’-]*"#)).map { s.ranges(of: $0) } ?? []
     for r in capital {
       let w = s[r]
@@ -140,6 +132,23 @@ enum Diff {
       take(r)
     }
     return out.sorted { $0.range.lowerBound < $1.range.lowerBound }  // in reading order
+  }
+
+  /// Without the capitalized words: what no edit may change at all (T48's gate). An earlier kind
+  /// claims its range first (links come first, so an email's @ is never a mention).
+  static func exactFacts(_ s: String) -> [(text: String, range: Range<String.Index>)] {
+    var out: [(text: String, range: Range<String.Index>)] = []
+    func take(_ r: Range<String.Index>) {
+      guard !out.contains(where: { $0.range.overlaps(r) }) else { return }
+      out.append((String(s[r]), r))
+    }
+    let all = NSRange(s.startIndex..., in: s)
+    for m in link?.matches(in: s, range: all) ?? [] { Range(m.range, in: s).map(take) }  // + emails
+    let kinds = [#"`[^`\n]+`"#, #"@\w(?:[\w.-]*\w)?"#, #"\d[\d.,]*\d|\d"#].compactMap {
+      try? Regex($0)
+    }
+    for re in kinds { for r in s.ranges(of: re) { take(r) } }
+    return out
   }
 
   /// Facts of `a` (strict) that `b` doesn't have, counted per occurrence.

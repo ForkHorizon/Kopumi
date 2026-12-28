@@ -33,6 +33,9 @@ enum Prefs {
   static let chordPlainKey = "chordPlain"  // T31: ⌥⇧⌘V pastes plain text everywhere; default off
   static let chordSmartKey = "chordSmart"  // T31: smart paste chord, keyCode | modifiers; 0 = none
   static let chordSmartLabelKey = "chordSmartLabel"  // T31: how that chord reads, e.g. "⌃⌥⌘V"
+  static let chordFixKey = "chordFix"  // T48: fix in place, keyCode | modifiers; 0 = none
+  static let chordFixLabelKey = "chordFixLabel"
+  static let fixSkipAppsKey = "fixSkipApps"  // T48: bundle ids, one per line: they get that chord
   static let copyHoldDelayKey = "copyHoldDelayMs"  // T34: hold ⌘C this long for actions
   static let copyLandKey = "copyLandMs"  // T34: then wait this long for a slow copy (no UI)
   static let syncSourceTitlesKey = SourceContext.syncTitlesKey  // T33: titles sync too; default off
@@ -55,6 +58,11 @@ enum Prefs {
   }
   static var chordPlain: Bool { UserDefaults.standard.bool(forKey: chordPlainKey) }
   static var chordSmart: Int { UserDefaults.standard.integer(forKey: chordSmartKey) }
+  static var chordFix: Int { UserDefaults.standard.integer(forKey: chordFixKey) }
+  static var fixSkipApps: [String] {
+    (UserDefaults.standard.string(forKey: fixSkipAppsKey) ?? "")
+      .split(separator: "\n").map(String.init)
+  }
   static var queueTab: Bool { UserDefaults.standard.bool(forKey: queueTabKey) }
   static var queueIdleSeconds: Int { max(5, int(queueIdleKey, 60)) }
   static var maxAgeDays: Int { int(maxAgeDaysKey, 0) }
