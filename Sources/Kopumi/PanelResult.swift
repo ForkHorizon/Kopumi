@@ -16,7 +16,11 @@ extension PanelModel {
   /// ↩: paste the AI result, run the chosen action, or paste the clip. On a result ⇧↩ pastes the
   /// original clip itself (no derived clip, T28).
   func enter(forcePlain: Bool, shift: Bool = false) {
-    if skill.form != nil {
+    if pin.rename != nil {
+      saveName()  // T47
+    } else if pin.form != nil {
+      submitForm(forcePlain: forcePlain)
+    } else if skill.form != nil {
       confirmSave()  // T44
     } else if consent != nil {
       confirmCloud()  // "Send unmasked" is a button in the sheet only (T29)
@@ -62,7 +66,7 @@ extension PanelModel {
   func clearResultView() {
     (resultView, diff, diffNote) = (.result, nil, nil)
     note = nil
-    (skill.form, skill.saved) = (nil, nil)
+    (skill.form, skill.saved, pin) = (nil, nil, PinState())
     justCopied.moved = false
   }
 

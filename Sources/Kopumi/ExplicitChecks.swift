@@ -64,6 +64,11 @@ func checkExplicitSend() throws {
   expect(try decide(first, replaces: false) == .show(first[0]), "\"Only show in Kopumi\"")
   expect(try decide(first, localCopy: now - 5_000) == .show(first[0]), "a fresh local copy")
 
+  var filledFirst = sent("b0", at: now, text: "Hi {input:Name}")
+  (filledFirst.template, filledFirst.templateAt) = (true, now)
+  let asked = try apply(filledFirst)
+  expect(try decide(asked) == .show(asked[0]), "T47: a template is only shown")
+
   let key = try apply(sent("b2", at: now, text: "ghp_" + String(repeating: "a1B2", count: 9)))
   precondition(key.count == 1, "stored")
   expect(try decide(key) == nil, "a secret here is neither applied nor announced")

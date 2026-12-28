@@ -48,7 +48,8 @@ public final class Hlc: Sendable {
 extension Store {
   private static let syncCols = """
     id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, title, meta,
-    contentHash, pinned, derivedFrom, deleted, extra, pinnedAt, titleAt, titleSrc, lastUsedBy
+    contentHash, pinned, derivedFrom, deleted, extra, pinnedAt, titleAt, titleSrc, lastUsedBy,
+    name, nameAt, template, templateAt
     """
 
   /// Clips changed here since the last push. Secrets never leave the device; the deletion of one
@@ -90,7 +91,9 @@ extension Store {
         contentHash: self.text(st, 10)!, pinned: sqlite3_column_int(st, 11) != 0,
         derivedFrom: self.text(st, 12), deleted: sqlite3_column_int(st, 13) != 0,
         pinnedAt: sqlite3_column_int64(st, 15), titleAt: sqlite3_column_int64(st, 16),
-        titleSrc: self.text(st, 17), lastUsedBy: self.text(st, 18) ?? self.text(st, 4))
+        titleSrc: self.text(st, 17), lastUsedBy: self.text(st, 18) ?? self.text(st, 4),
+        name: self.text(st, 19), nameAt: sqlite3_column_int64(st, 20),
+        template: sqlite3_column_int(st, 21) != 0, templateAt: sqlite3_column_int64(st, 22))
       r.setExtra(column: self.text(st, 14))
       out.append(r)
     }
@@ -138,6 +141,8 @@ extension Store {
       if var l = local, sensitive {
         // A secret's title here is a synthetic label that never syncs: it doesn't take part.
         (l.title, l.titleAt, l.titleSrc) = (remote.title, remote.titleAt, remote.titleSrc)
+        (l.name, l.nameAt) = (remote.name, remote.nameAt)  // T47: nor does it keep these two
+        (l.template, l.templateAt) = (remote.template, remote.templateAt)
         local = l
       }
       let remote = remote.keepingSource(of: local)  // T33
@@ -160,7 +165,7 @@ extension Store {
       // A local secret never gives way to an unflagged copy: whichever row stays is flagged.
       if twin?.secret == true { secret = true }
       if let twin {  // same content on both devices: the smaller id stays
-        if !secret { took = try takeSend(&r, push: &push, twin: twin.id, now: now) }
+        if !secret { took = try takeOver(&r, push: &push, twin: twin.id, now: now) }
         if twin.id < r.id {
           r.makeTombstone()
           push = true
@@ -213,7 +218,7 @@ extension Store {
     try run(
       """
       INSERT INTO clips(\(Self.syncCols), sensitive, expiresAt, dirty, copiedAt)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET
         sensitive=MAX(clips.sensitive, excluded.sensitive),
         expiresAt=CASE WHEN excluded.sensitive=1 AND clips.sensitive=0 THEN excluded.expiresAt
@@ -224,7 +229,9 @@ extension Store {
         meta=excluded.meta, contentHash=excluded.contentHash, pinned=excluded.pinned,
         derivedFrom=excluded.derivedFrom, deleted=excluded.deleted, extra=excluded.extra,
         pinnedAt=excluded.pinnedAt, titleAt=excluded.titleAt, titleSrc=excluded.titleSrc,
-        lastUsedBy=excluded.lastUsedBy, dirty=excluded.dirty, localOnly=0,
+        lastUsedBy=excluded.lastUsedBy, name=excluded.name, nameAt=excluded.nameAt,
+        template=excluded.template, templateAt=excluded.templateAt,
+        dirty=excluded.dirty, localOnly=0,
         ocr=CASE WHEN clips.text IS excluded.text THEN clips.ocr ELSE NULL END,
         enrichedAt=CASE WHEN clips.text IS excluded.text THEN clips.enrichedAt ELSE NULL END
       """,
@@ -234,6 +241,7 @@ extension Store {
         secret ? secretTitle(kind: kind, app: appDisplayName(r.sourceApp)) : r.title,
         r.meta, r.contentHash, r.pinned, r.derivedFrom, r.deleted, r.extraColumn,
         r.pinnedAt, r.titleAt, r.titleSrc, r.lastUsedBy,
+        secret ? nil : r.name, r.nameAt, r.template && !secret, r.templateAt,  // T47
         // A tombstone holds no secret and must reach the other devices.
         secret, secret ? now + Store.sensitiveTTL : nil, push,
         // T27: a clip new here counts as copied when the other device last used it (never ahead of

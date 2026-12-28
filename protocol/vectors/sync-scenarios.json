@@ -1593,6 +1593,180 @@
     }
   },
   {
+    "name": "a name and a template flag survive the other device's pin and paste, also from an app that drops them (T47)",
+    "devices": [
+      "dev-a",
+      "dev-b"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "x",
+        "now": 10
+      },
+      {
+        "op": "setName",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "name": "addr",
+        "now": 20
+      },
+      {
+        "op": "setTemplate",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "template": true,
+        "now": 21
+      },
+      {
+        "op": "pendingSync",
+        "on": "dev-a",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "v": 2,
+            "name": "addr",
+            "nameAt": 20,
+            "template": true,
+            "templateAt": 21,
+            "pinned": true,
+            "pinnedAt": 20
+          }
+        }
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 30,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "setPinned",
+        "on": "dev-b",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "pinned": false,
+        "now": 40
+      },
+      {
+        "op": "touch",
+        "on": "dev-b",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 50
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 60,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "applyRemote",
+        "on": "dev-a",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000001",
+          "createdAt": 10,
+          "updatedAt": 70,
+          "lastUsedAt": 70,
+          "deviceId": "dev-a",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "x",
+          "title": null,
+          "meta": null,
+          "pinned": true,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "lastUsedBy": "dev-b",
+          "pinnedAt": 70
+        },
+        "now": 71,
+        "expectChanged": true
+      },
+      {
+        "op": "pendingSync",
+        "on": "dev-a",
+        "expectIds": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "expectJson": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "name": "addr",
+            "nameAt": 20,
+            "template": true,
+            "templateAt": 21,
+            "pinned": true,
+            "lastUsedAt": 70
+          }
+        }
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 80,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "setName",
+        "on": "dev-b",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "name": null,
+        "now": 90
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 100,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "name": null,
+            "template": true,
+            "pinned": true
+          }
+        },
+        "pending": []
+      },
+      "dev-b": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "name": null,
+            "template": true,
+            "pinned": true
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
     "name": "a send of a clip the other device already has reaches it: the smaller id takes the stamp (T38)",
     "devices": [
       "dev-b",
@@ -1795,6 +1969,156 @@
         "pending": [
           "01936c2e-0000-7000-8000-000000000003"
         ]
+      }
+    }
+  },
+  {
+    "name": "a named template under the larger id gives its name, flag and pin to the clip that stays (T47)",
+    "devices": [
+      "dev-a",
+      "dev-b"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "on": "dev-b",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "x",
+        "now": 10
+      },
+      {
+        "op": "upsertLocal",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "x",
+        "now": 20
+      },
+      {
+        "op": "setName",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "name": "addr",
+        "now": 30
+      },
+      {
+        "op": "setTemplate",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "template": true,
+        "now": 31
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 40,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 50
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 60
+      },
+      {
+        "op": "deliver",
+        "from": "dev-b",
+        "to": "dev-a",
+        "now": 70
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "name": "addr",
+            "template": true,
+            "pinned": true
+          }
+        },
+        "pending": []
+      },
+      "dev-b": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "name": "addr",
+            "template": true,
+            "pinned": true
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
+    "name": "a later name of the clip that stays isn't replaced by its twin's (T47)",
+    "devices": [
+      "dev-a"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "x",
+        "now": 10
+      },
+      {
+        "op": "setName",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "name": "new",
+        "now": 50
+      },
+      {
+        "op": "applyRemote",
+        "record": {
+          "v": 2,
+          "id": "01936c2e-0000-7000-8000-000000000002",
+          "createdAt": 20,
+          "updatedAt": 20,
+          "lastUsedAt": 20,
+          "deviceId": "dev-b",
+          "kind": "text",
+          "sourceApp": null,
+          "text": "x",
+          "title": null,
+          "meta": null,
+          "pinned": true,
+          "derivedFrom": null,
+          "deleted": false,
+          "contentHash": "text:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "name": "old",
+          "nameAt": 20,
+          "pinnedAt": 20
+        },
+        "now": 60,
+        "expectChanged": true
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "name": "new",
+            "pinned": true
+          }
+        }
       }
     }
   },

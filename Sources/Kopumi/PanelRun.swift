@@ -190,7 +190,7 @@ extension PanelModel {
 
   /// ⌫, ⌘V and digits belong to the Ask field or the save form, not to the history.
   var typesText: Bool {
-    skill.form != nil
+    skill.form != nil || pin.rename != nil || pin.form != nil
       || (focus == .actions && canAsk && (!skill.ask.isEmpty || actionSelection == Self.askRow))
   }
 

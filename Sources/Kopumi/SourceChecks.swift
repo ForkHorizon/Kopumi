@@ -277,6 +277,11 @@ private func checkSourceStore() throws {
     let none = try s.upsert(bare, now: 3)
     let clip = try s.clip(id: pr)!
     expect(clip.meta["src"] == prURL && clip.sourceLabel == prLabel, "meta comes back")
+    var template = clip
+    template.template = true
+    expect(
+      clip.canCite && !template.canCite, "T47: a template is never pasted unfilled, with its source"
+    )
     expect(try s.clip(id: win)?.sourceLabel == "general - Slack", "title only")
     func ids(_ q: String) throws -> Set<String> {
       let found = Set(try s.search(q, limit: 9).map(\.id))

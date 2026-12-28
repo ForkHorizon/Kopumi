@@ -313,6 +313,7 @@ final class MenuController: NSObject, NSMenuDelegate {
       Toast.show(text: "Downloading the picture — try again in a moment")
       return
     }
+    if clip.template { return pasteTemplate(clip, store, panelController) }  // T47
     try? store.touch(id: id)
     if clip.kind == .otp { try? store.expireSoon(id: id) }  // T23: a pasted code goes within 60 s
     Paster.paste(clip, blobs: blobs)

@@ -20,7 +20,7 @@ export const isSensitive = (t) => secrets.has(t);
 /** Record fields this version knows; any other key is kept as it came and sent back (T10). */
 export const KNOWN = new Set(["v", "id", "createdAt", "updatedAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind",
   "sourceApp", "text", "title", "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted",
-  "explicitAt", "sendTo"]);
+  "explicitAt", "sendTo", "name", "nameAt", "template", "templateAt"]);
 export const VERSION = 2;
 /** A remote stamp moves this device's clock at most this far ahead of its own (T10). */
 export const SKEW_MS = 10 * 60_000;
@@ -37,7 +37,7 @@ const cmp = (a, b) => {
   return 0;
 };
 
-const tombstoned = (r) => ({ ...r, deleted: true, text: null, title: null, meta: null, contentHash: "deleted:" + r.id });
+const tombstoned = (r) => ({ ...r, deleted: true, text: null, title: null, meta: null, name: null, template: false, contentHash: "deleted:" + r.id });
 
 /**
  * A new last use only has to beat the old one: tying it to the row's version would carry a skewed
@@ -54,20 +54,40 @@ export function normalize(rec) {
     titleSrc: rec.titleSrc ?? (rec.title != null ? "auto" : null), meta: rec.meta ?? null,
     contentHash: rec.contentHash, pinned: !!rec.pinned, pinnedAt: rec.pinnedAt ?? 0,
     derivedFrom: rec.derivedFrom ?? null, deleted: !!rec.deleted,
-    explicitAt: rec.explicitAt ?? null, sendTo: rec.sendTo ?? null, extra: extraOf(rec),
+    explicitAt: rec.explicitAt ?? null, sendTo: rec.sendTo ?? null,
+    name: rec.name ?? null, nameAt: rec.nameAt ?? 0, template: !!rec.template, templateAt: rec.templateAt ?? 0,
+    extra: extraOf(rec),
   };
   return r.deleted ? tombstoned(r) : r;
 }
 
 /** The fields a merge compares (`v` and `updatedAt` aren't: they say nothing about the content). */
 const FIELDS = ["id", "createdAt", "lastUsedAt", "lastUsedBy", "deviceId", "kind", "sourceApp", "text", "title",
-  "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted", "explicitAt", "sendTo"];
+  "titleAt", "titleSrc", "meta", "contentHash", "pinned", "pinnedAt", "derivedFrom", "deleted", "explicitAt", "sendTo",
+  "name", "nameAt", "template", "templateAt"];
 export const same = (a, b) => FIELDS.every((k) => a[k] === b[k]) && isDeepStrictEqual(a.extra, b.extra);
 
 /** T38: the later explicit send, with its target, wins. */
 const sentKey = (x) => [x.explicitAt != null, x.explicitAt ?? 0, x.sendTo != null, x.sendTo ?? ""];
-const sentLater = (a, b) => cmp(sentKey(a), sentKey(b)) > 0;
 const takeSend = (to, from) => Object.assign(to, { explicitAt: from.explicitAt, sendTo: from.sendTo });
+// T47
+const nameKey = (x) => [x.nameAt, x.name != null, x.name ?? ""];
+const flagKey = (x) => [x.templateAt, x.template];
+const pinKey = (x) => [x.pinnedAt, x.pinned];
+
+/**
+ * Of two clips with the same content one stays: it takes what the other was given later, an explicit send
+ * (T38), a name or a template flag (T47, with its pin). True if it took anything.
+ */
+function takeOver(to, from) {
+  const later = (key) => cmp(key(from), key(to)) > 0;
+  const [sent, name, flag] = [later(sentKey), from.name != null && later(nameKey), from.template && later(flagKey)];
+  if (sent) takeSend(to, from);
+  if ((name || flag) && from.pinned && later(pinKey)) Object.assign(to, { pinned: true, pinnedAt: from.pinnedAt });
+  if (name) Object.assign(to, { name: from.name, nameAt: from.nameAt });
+  if (flag) Object.assign(to, { template: true, templateAt: from.templateAt });
+  return sent || name || flag;
+}
 
 /**
  * Per-field merge of two versions of one clip (normalized records), SYNC.md "Merge". Returns the merged
@@ -80,13 +100,17 @@ export function merge(l, r) {
     : cmp([r.updatedAt, r.contentHash], [l.updatedAt, l.contentHash]) > 0 ? r : l;
   const m = { ...content, v: Math.max(l.v, r.v), updatedAt: Math.max(l.updatedAt, r.updatedAt) };
   const pick = (key) => (cmp(key(r), key(l)) > 0 ? r : l);
-  const pin = pick((x) => [x.pinnedAt, x.pinned]);
+  const pin = pick(pinKey);
   Object.assign(m, { pinned: pin.pinned, pinnedAt: pin.pinnedAt });
   const t = pick((x) => [x.titleSrc === "user", x.titleAt, x.title != null, x.title ?? "", x.titleSrc ?? ""]);
   Object.assign(m, { title: t.title, titleAt: t.titleAt, titleSrc: t.titleSrc });
   const u = pick((x) => [x.lastUsedAt, x.lastUsedBy, x.sourceApp != null, x.sourceApp ?? ""]);
   Object.assign(m, { lastUsedAt: u.lastUsedAt, lastUsedBy: u.lastUsedBy, sourceApp: u.sourceApp });
   takeSend(m, pick(sentKey));
+  const n = pick(nameKey);
+  Object.assign(m, { name: n.name, nameAt: n.nameAt });
+  const f = pick(flagKey);
+  Object.assign(m, { template: f.template, templateAt: f.templateAt });
   // ponytail: unknown fields come whole from the newer side (a tie keeps ours: the restamp settles it).
   m.extra = r.updatedAt > l.updatedAt ? r.extra : l.extra;
   const out = l.deleted || r.deleted ? tombstoned(m) : m; // deleted is absorbing
@@ -94,6 +118,11 @@ export function merge(l, r) {
 }
 
 const RECORD = ["v", "updatedAt", ...FIELDS, "extra"];
+/** T38's and T47's fields are left out of the JSON when unset, so records without them stay as they were. */
+export const onWire = ({ explicitAt, sendTo, name, nameAt, template, templateAt, ...r }) => ({
+  ...r, ...(explicitAt != null && { explicitAt }), ...(sendTo != null && { sendTo }),
+  ...(name != null && { name }), ...(nameAt && { nameAt }), ...(template && { template }), ...(templateAt && { templateAt }),
+});
 const recordOf = (row) => Object.fromEntries(RECORD.map((k) => [k, row[k]]));
 
 export class Store {
@@ -137,7 +166,7 @@ export class Store {
       v: VERSION, id, createdAt: t, updatedAt: t, lastUsedAt: t, lastUsedBy: this.deviceId, deviceId: this.deviceId,
       kind: image != null ? "image" : "text", sourceApp: null, text, title: null, titleAt: 0, titleSrc: null,
       meta: null, contentHash: hash, pinned: false, pinnedAt: 0, derivedFrom: null, deleted: false,
-      explicitAt: null, sendTo: null, extra: {},
+      explicitAt: null, sendTo: null, name: null, nameAt: 0, template: false, templateAt: 0, extra: {},
       sensitive: secret, dirty: true, localOnly: false,
     });
     return id;
@@ -155,7 +184,7 @@ export class Store {
     // A local-only (pruned) tombstone is this device's retention, not a deletion: the clip comes back.
     let local = row && !row.localOnly ? recordOf(row) : null;
     // A secret's title here is a synthetic label that never syncs: it doesn't take part.
-    if (local && row.sensitive) Object.assign(local, { title: r.title, titleAt: r.titleAt, titleSrc: r.titleSrc });
+    if (local && row.sensitive) for (const k of ["title", "titleAt", "titleSrc", "name", "nameAt", "template", "templateAt"]) local[k] = r[k];
     let { record: m, needsPush: push } = merge(local, r);
     if (local && same(m, local)) { // nothing new here: only the version and whether ours must go out
       if (push) { const t = this.#next(now); this.#bump(m, t); this.#used(t); }
@@ -168,9 +197,9 @@ export class Store {
       const twin = this.#live().find((x) => x.contentHash === m.contentHash && x.id !== m.id);
       if (twin?.sensitive) secret = true;
       if (twin && twin.id < m.id) {
-        if (!secret && sentLater(m, twin)) { // stamped before the tombstone: it also goes out first
+        if (!secret && takeOver(twin, m)) { // stamped before the tombstone: it also goes out first
           const t = this.#next(now);
-          this.#bump(takeSend(twin, m), t);
+          this.#bump(twin, t);
           this.#used(t);
           twin.dirty = true;
           took = recordOf(twin);
@@ -178,7 +207,7 @@ export class Store {
         m = tombstoned(m);
         push = true;
       } else if (twin) {
-        if (!secret && sentLater(twin, m)) push = !!takeSend(m, twin);
+        if (!secret && takeOver(m, twin)) push = true;
         this.#tombstone([twin], now);
       }
     }
@@ -201,7 +230,7 @@ export class Store {
       .filter((r) => r.dirty && (!r.sensitive || (r.deleted && r.deviceId !== this.deviceId)))
       .sort((a, b) => a.updatedAt - b.updatedAt)
       // Unknown fields go back as they came; a newer v is never down-converted.
-      .map((row) => { const { extra, v, ...rec } = recordOf(row); return { ...extra, ...rec, v: Math.max(v, VERSION) }; });
+      .map((row) => { const { extra, v, ...rec } = recordOf(row); return { ...extra, ...onWire(rec), v: Math.max(v, VERSION) }; });
   }
 
   markSynced(records) {
@@ -225,6 +254,17 @@ export class Store {
   }
   delete(id, now) { const r = this.rows.get(id); if (r && !r.deleted) this.#tombstone([r], now); }
   setPinned(id, pinned, now) { this.#edit(id, now, (r, at) => Object.assign(r, { pinned, pinnedAt: at })); }
+  /** T47: naming also pins (once); taking the name off leaves the pin. Never on a secret. */
+  setName(id, name, now) {
+    const r = this.rows.get(id);
+    if (!r || r.sensitive || (r.name === name && (name == null || r.pinned))) return;
+    this.#edit(id, now, (r, at) => Object.assign(r, { name, nameAt: at }, name != null && !r.pinned && { pinned: true, pinnedAt: at }));
+  }
+  setTemplate(id, template, now) {
+    const r = this.rows.get(id);
+    if (!r || r.sensitive || r.template === template) return;
+    this.#edit(id, now, (r, at) => Object.assign(r, { template, templateAt: at }, template && !r.pinned && { pinned: true, pinnedAt: at }));
+  }
   touch(id, now) { this.#edit(id, now, (r, at, t) => Object.assign(r, { lastUsedAt: lastUse(r, t), lastUsedBy: this.deviceId })); }
   clearHistory(now) { this.#tombstone(this.#live().filter((r) => !r.pinned), now); }
 
@@ -236,7 +276,7 @@ export class Store {
       const { deleted, pinned, pinnedAt, text, sensitive, updatedAt, lastUsedAt, lastUsedBy, deviceId } = r;
       rows[r.id] = { deleted, pinned, pinnedAt, text, sensitive, updatedAt, lastUsedAt, lastUsedBy, deviceId };
       // A secret's stored title is the platform's synthetic label, which the model doesn't make.
-      if (!sensitive) Object.assign(rows[r.id], { title: r.title, titleSrc: r.titleSrc });
+      if (!sensitive) Object.assign(rows[r.id], { title: r.title, titleSrc: r.titleSrc, name: r.name, template: r.template });
     }
     return { live, rows, pending: this.pendingSync().map((r) => r.id).sort() };
   }
@@ -253,12 +293,12 @@ export const APPEARED = ["Screenshot", "Saved image", "com.apple.screenshot.laun
 /**
  * T11: may this pulled record replace the local clipboard? Only a fresh copy last used on another device
  * (`lastUsedBy`, T10), after our own last copy, that arrived live (a WS hint, not a wake or periodic
- * catch-up). Text or a copied image; never a delete or a picture that only appeared. Files are a platform
+ * catch-up). Text or a copied image; never a delete, a template (T47) or a picture that only appeared. Files are a platform
  * rule (the Mac never, Android once the file itself is here), so no vector has one.
  */
 export function shouldApply(r, me, after, now, live) {
   const age = now - r.lastUsedAt;
-  return live && !r.deleted && (r.lastUsedBy ?? r.deviceId) !== me
+  return live && !r.deleted && !r.template && (r.lastUsedBy ?? r.deviceId) !== me
     && (r.text != null || r.kind === "image")
     && !(r.kind === "image" && APPEARED.includes(r.sourceApp ?? ""))
     && r.lastUsedAt > after && age >= -FUTURE_MS && age <= FRESH_MS;
@@ -298,6 +338,8 @@ export function run(vector, check = () => {}) {
       case "ackSynced": st.markSynced(st.pendingSync().filter((r) => s.ids.includes(r.id))); break;
       case "delete": st.delete(s.id, s.now); break;
       case "setPinned": st.setPinned(s.id, s.pinned, s.now); break;
+      case "setName": st.setName(s.id, s.name, s.now); break;
+      case "setTemplate": st.setTemplate(s.id, s.template, s.now); break;
       case "touch": st.touch(s.id, s.now); break;
       case "clearHistory": st.clearHistory(s.now); break;
       case "saveBlob": break; // blobs aren't modelled

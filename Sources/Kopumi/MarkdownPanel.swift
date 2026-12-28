@@ -50,7 +50,8 @@ extension PanelModel {
   /// Converts the selected clip for its target, once per open, off the main thread (the blobs are
   /// read on the Capturer's connection). Checks and snapshots have no Capturer: right here.
   func prepareMarkdown() {
-    guard let c = selected, md.done[c.id] == nil, !md.loading.contains(c.id), let o = offer(c)
+    guard let c = selected, !c.template, md.done[c.id] == nil, !md.loading.contains(c.id),
+      let o = offer(c)
     else { return }
     let (id, text, kind, clean) = (c.id, c.text ?? "", c.kind, Prefs.cleanLinksOnPaste)
     guard let capturer = Capturer.shared else {

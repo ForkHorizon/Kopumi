@@ -93,7 +93,7 @@ private func checkPasteHints() {
       plainAlternative(for: clip, blobTypes: types, target: target) == nil,
       "no ⌥↩ for \(clip.text ?? "-")")
   }
-  precondition(heldHints(.command, plain: nil)?.map(\.0) == ["⌘1–9", "⌘P", "⌘U", "⌘⌫", "⌘,"])
+  precondition(heldHints(.command, plain: nil)?.map(\.0) == ["⌘1–9", "⌘P", "⌘R", "⌘U", "⌘⌫", "⌘,"])
   precondition(
     heldHints(.option, plain: .init(style: .plain, label: "plain text"))?.map(\.1) == ["Plain text"]
   )

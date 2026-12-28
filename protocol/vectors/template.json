@@ -1,0 +1,953 @@
+[
+  {
+    "name": "plain text",
+    "text": "Hello\nthere",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "Hello\nthere"
+      ]
+    ],
+    "fields": [],
+    "rendered": "Hello\nthere",
+    "cursor": null
+  },
+  {
+    "name": "empty",
+    "text": "",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [],
+    "fields": [],
+    "rendered": "",
+    "cursor": null
+  },
+  {
+    "name": "a field",
+    "text": "Hi {input:Name},",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {
+      "Name": "Ann"
+    },
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "Hi "
+      ],
+      [
+        "input",
+        "Name",
+        null
+      ],
+      [
+        "text",
+        ","
+      ]
+    ],
+    "fields": [
+      [
+        "Name",
+        null
+      ]
+    ],
+    "rendered": "Hi Ann,",
+    "cursor": null
+  },
+  {
+    "name": "a field left out is empty",
+    "text": "Hi {input:Name}!",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "Hi "
+      ],
+      [
+        "input",
+        "Name",
+        null
+      ],
+      [
+        "text",
+        "!"
+      ]
+    ],
+    "fields": [
+      [
+        "Name",
+        null
+      ]
+    ],
+    "rendered": "Hi !",
+    "cursor": null
+  },
+  {
+    "name": "a default",
+    "text": "Hi {input:Name=you there}!",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "Hi "
+      ],
+      [
+        "input",
+        "Name",
+        "you there"
+      ],
+      [
+        "text",
+        "!"
+      ]
+    ],
+    "fields": [
+      [
+        "Name",
+        "you there"
+      ]
+    ],
+    "rendered": "Hi you there!",
+    "cursor": null
+  },
+  {
+    "name": "a default given up",
+    "text": "Hi {input:Name=you}!",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {
+      "Name": ""
+    },
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "Hi "
+      ],
+      [
+        "input",
+        "Name",
+        "you"
+      ],
+      [
+        "text",
+        "!"
+      ]
+    ],
+    "fields": [
+      [
+        "Name",
+        "you"
+      ]
+    ],
+    "rendered": "Hi !",
+    "cursor": null
+  },
+  {
+    "name": "an empty default, and one with =",
+    "text": "{input:a=}{input:b=x=y}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "a",
+        ""
+      ],
+      [
+        "input",
+        "b",
+        "x=y"
+      ]
+    ],
+    "fields": [
+      [
+        "a",
+        ""
+      ],
+      [
+        "b",
+        "x=y"
+      ]
+    ],
+    "rendered": "x=y",
+    "cursor": null
+  },
+  {
+    "name": "one name, asked once; the first default counts",
+    "text": "{input:n} {input:n=A} {input:n=B}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "n",
+        null
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "input",
+        "n",
+        "A"
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "input",
+        "n",
+        "B"
+      ]
+    ],
+    "fields": [
+      [
+        "n",
+        "A"
+      ]
+    ],
+    "rendered": "A A A",
+    "cursor": null
+  },
+  {
+    "name": "spaces around a name",
+    "text": "{input: First name }",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {
+      "First name": "Ann"
+    },
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "First name",
+        null
+      ]
+    ],
+    "fields": [
+      [
+        "First name",
+        null
+      ]
+    ],
+    "rendered": "Ann",
+    "cursor": null
+  },
+  {
+    "name": "one name in two spellings of its accent",
+    "text": "{input:Zoë=a} {input:Zoë}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "Zoë",
+        "a"
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "input",
+        "Zoë",
+        null
+      ]
+    ],
+    "fields": [
+      [
+        "Zoë",
+        "a"
+      ]
+    ],
+    "rendered": "a a",
+    "cursor": null
+  },
+  {
+    "name": "names are case-sensitive",
+    "text": "{input:a}{input:A}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {
+      "a": "1"
+    },
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "a",
+        null
+      ],
+      [
+        "input",
+        "A",
+        null
+      ]
+    ],
+    "fields": [
+      [
+        "a",
+        null
+      ],
+      [
+        "A",
+        null
+      ]
+    ],
+    "rendered": "1",
+    "cursor": null
+  },
+  {
+    "name": "a name of 32 emoji",
+    "text": "{input:😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀=x}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "x"
+      ]
+    ],
+    "fields": [
+      [
+        "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "x"
+      ]
+    ],
+    "rendered": "x",
+    "cursor": null
+  },
+  {
+    "name": "a name of 33 is unknown",
+    "text": "{input:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "{input:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+      ]
+    ],
+    "fields": [],
+    "rendered": "{input:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}",
+    "cursor": null
+  },
+  {
+    "name": "values aren't read again",
+    "text": "{input:a} {clipboard}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {
+      "a": "{date}"
+    },
+    "clipboard": "{{time}}",
+    "tokens": [
+      [
+        "input",
+        "a",
+        null
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "clipboard"
+      ]
+    ],
+    "fields": [
+      [
+        "a",
+        null
+      ]
+    ],
+    "rendered": "{date} {{time}}",
+    "cursor": null
+  },
+  {
+    "name": "dates",
+    "text": "{date} {time} {date:yyyy-MM-dd} {date+7d} {date-28d}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        null,
+        0
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "time"
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "date",
+        "yyyy-MM-dd",
+        0
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "date",
+        null,
+        7
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "date",
+        null,
+        -28
+      ]
+    ],
+    "fields": [],
+    "rendered": "2026-03-28 23:05 2026-03-28 2026-04-04 2026-02-28",
+    "cursor": null
+  },
+  {
+    "name": "calendar days over a clock change",
+    "text": "{date+1d:yyyy-MM-dd HH:mm}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        "yyyy-MM-dd HH:mm",
+        1
+      ]
+    ],
+    "fields": [],
+    "rendered": "2026-03-29 23:05",
+    "cursor": null
+  },
+  {
+    "name": "every letter",
+    "text": "{date:yyyy yy|MMMM MMM MM M|dd d|EEEE EEE|HH H|mm m|ss}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        "yyyy yy|MMMM MMM MM M|dd d|EEEE EEE|HH H|mm m|ss",
+        0
+      ]
+    ],
+    "fields": [],
+    "rendered": "2026 26|March Mar 03 3|28 28|Saturday Sat|23 23|05 5|09",
+    "cursor": null
+  },
+  {
+    "name": "an offset and a format",
+    "text": "{date+4d:EEE, d. MMMM yyyy}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        "EEE, d. MMMM yyyy",
+        4
+      ]
+    ],
+    "fields": [],
+    "rendered": "Wed, 1. April 2026",
+    "cursor": null
+  },
+  {
+    "name": "the time zone's day",
+    "text": "{date} {time}",
+    "now": 1774735509000,
+    "tz": "Asia/Tokyo",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        null,
+        0
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "time"
+      ]
+    ],
+    "fields": [],
+    "rendered": "2026-03-29 07:05",
+    "cursor": null
+  },
+  {
+    "name": "half-hour zones and midnight",
+    "text": "{date} {date:H:mm}",
+    "now": 1774724700000,
+    "tz": "Asia/Kolkata",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        null,
+        0
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "date",
+        "H:mm",
+        0
+      ]
+    ],
+    "fields": [],
+    "rendered": "2026-03-29 0:35",
+    "cursor": null
+  },
+  {
+    "name": "a leap day",
+    "text": "{date+1d}",
+    "now": 1835352000000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        null,
+        1
+      ]
+    ],
+    "fields": [],
+    "rendered": "2028-02-29",
+    "cursor": null
+  },
+  {
+    "name": "other characters in a format",
+    "text": "{date:dé😀M}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "date",
+        "dé😀M",
+        0
+      ]
+    ],
+    "fields": [],
+    "rendered": "28é😀3",
+    "cursor": null
+  },
+  {
+    "name": "unknown formats stay",
+    "text": "{date:YYYY} {date:h a} {date:yyy} {date:} {date:MMMMM}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "{date:YYYY} {date:h a} {date:yyy} {date:} {date:MMMMM}"
+      ]
+    ],
+    "fields": [],
+    "rendered": "{date:YYYY} {date:h a} {date:yyy} {date:} {date:MMMMM}",
+    "cursor": null
+  },
+  {
+    "name": "unknown placeholders stay",
+    "text": "{x} {} {Date} { date } {date+1w} {date7d} {date+12345d} {input} {input:} {input: =a} {time:HH}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "{x} {} {Date} { date } {date+1w} {date7d} {date+12345d} {input} {input:} {input: =a} {time:HH}"
+      ]
+    ],
+    "fields": [],
+    "rendered": "{x} {} {Date} { date } {date+1w} {date7d} {date+12345d} {input} {input:} {input: =a} {time:HH}",
+    "cursor": null
+  },
+  {
+    "name": "escapes",
+    "text": "{{date}} {{x}} {{ }}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "{date} {x} { }"
+      ]
+    ],
+    "fields": [],
+    "rendered": "{date} {x} { }",
+    "cursor": null
+  },
+  {
+    "name": "three braces",
+    "text": "{{{time}}}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "{"
+      ],
+      [
+        "time"
+      ],
+      [
+        "text",
+        "}"
+      ]
+    ],
+    "fields": [],
+    "rendered": "{23:05}",
+    "cursor": null
+  },
+  {
+    "name": "four braces",
+    "text": "{{{{time}}}}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "{{time}}"
+      ]
+    ],
+    "fields": [],
+    "rendered": "{{time}}",
+    "cursor": null
+  },
+  {
+    "name": "unclosed",
+    "text": "a { b {time",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "a { b {time"
+      ]
+    ],
+    "fields": [],
+    "rendered": "a { b {time",
+    "cursor": null
+  },
+  {
+    "name": "a brace before one",
+    "text": "a {b {time}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "a {b "
+      ],
+      [
+        "time"
+      ]
+    ],
+    "fields": [],
+    "rendered": "a {b 23:05",
+    "cursor": null
+  },
+  {
+    "name": "not over a line break",
+    "text": "{input:a\n} {input:a\r\n}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "{input:a\n} {input:a\r\n}"
+      ]
+    ],
+    "fields": [],
+    "rendered": "{input:a\n} {input:a\r\n}",
+    "cursor": null
+  },
+  {
+    "name": "other line separators are ordinary",
+    "text": "{input:a=x y}{date:d}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "a",
+        "x y"
+      ],
+      [
+        "date",
+        "d",
+        0
+      ]
+    ],
+    "fields": [
+      [
+        "a",
+        "x y"
+      ]
+    ],
+    "rendered": "x y28",
+    "cursor": null
+  },
+  {
+    "name": "an accent on the = or a brace",
+    "text": "{input:a≠b}{́time}{time}́",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "a",
+        "̸b"
+      ],
+      [
+        "text",
+        "{́time}"
+      ],
+      [
+        "time"
+      ],
+      [
+        "text",
+        "́"
+      ]
+    ],
+    "fields": [
+      [
+        "a",
+        "̸b"
+      ]
+    ],
+    "rendered": "̸b{́time}23:05́",
+    "cursor": null
+  },
+  {
+    "name": "code",
+    "text": "if (a) { return {b: 1}; }",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "if (a) { return {b: 1}; }"
+      ]
+    ],
+    "fields": [],
+    "rendered": "if (a) { return {b: 1}; }",
+    "cursor": null
+  },
+  {
+    "name": "the clipboard",
+    "text": "> {clipboard}\n",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": "one\ntwo",
+    "tokens": [
+      [
+        "text",
+        "> "
+      ],
+      [
+        "clipboard"
+      ],
+      [
+        "text",
+        "\n"
+      ]
+    ],
+    "fields": [],
+    "rendered": "> one\ntwo\n",
+    "cursor": null
+  },
+  {
+    "name": "no clipboard: a field",
+    "text": "{clipboard} {input:clipboard=x}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {
+      "clipboard": "y"
+    },
+    "clipboard": null,
+    "tokens": [
+      [
+        "clipboard"
+      ],
+      [
+        "text",
+        " "
+      ],
+      [
+        "input",
+        "clipboard",
+        "x"
+      ]
+    ],
+    "fields": [
+      [
+        "clipboard",
+        "x"
+      ]
+    ],
+    "rendered": "y y",
+    "cursor": null
+  },
+  {
+    "name": "the cursor",
+    "text": "Dear {cursor},",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "Dear "
+      ],
+      [
+        "cursor"
+      ],
+      [
+        "text",
+        ","
+      ]
+    ],
+    "fields": [],
+    "rendered": "Dear ,",
+    "cursor": 5
+  },
+  {
+    "name": "the first cursor, in UTF-16",
+    "text": "😀é{cursor}x{cursor}y",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {},
+    "clipboard": null,
+    "tokens": [
+      [
+        "text",
+        "😀é"
+      ],
+      [
+        "cursor"
+      ],
+      [
+        "text",
+        "x"
+      ],
+      [
+        "cursor"
+      ],
+      [
+        "text",
+        "y"
+      ]
+    ],
+    "fields": [],
+    "rendered": "😀éxy",
+    "cursor": 4
+  },
+  {
+    "name": "the cursor after a field",
+    "text": "{input:a}{cursor}",
+    "now": 1774735509000,
+    "tz": "Europe/Berlin",
+    "inputs": {
+      "a": "1234"
+    },
+    "clipboard": null,
+    "tokens": [
+      [
+        "input",
+        "a",
+        null
+      ],
+      [
+        "cursor"
+      ]
+    ],
+    "fields": [
+      [
+        "a",
+        null
+      ]
+    ],
+    "rendered": "1234",
+    "cursor": 4
+  }
+]

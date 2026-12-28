@@ -8,7 +8,7 @@ private struct GrammarVectors: Decodable {
     let q, text: String
     let kind, app, notApp, day, notDay: String?
     let notKind: [String]?
-    let pinned: Bool?
+    let pinned, named: Bool?
   }
   struct Implicit: Decodable {
     let q: String
@@ -36,10 +36,11 @@ func checkSearchGrammar() throws {
     let got: [String?] = [
       q.text, q.kind?.rawValue, q.notKinds.map(\.rawValue).sorted().joined(separator: ","), q.app,
       q.notApp, q.day?.rawValue, q.notDay?.rawValue, q.pinned.map { "\($0)" },
+      "\(q.named)",
     ]
     let want: [String?] = [
       c.text, c.kind, (c.notKind ?? []).joined(separator: ","), c.app, c.notApp, c.day, c.notDay,
-      c.pinned.map { "\($0)" },
+      c.pinned.map { "\($0)" }, "\(c.named ?? false)",
     ]
     expect(got == want, "parse \(c.q): \(got) != \(want)")
   }

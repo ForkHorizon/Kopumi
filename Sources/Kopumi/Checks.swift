@@ -52,6 +52,8 @@ func runChecks() throws {
   checkNativeCmdV()
   checkPrewarmRules()
   try checkKeyboardRank()  // T42 (KeyboardChecks.swift)
+  try checkPinNames()  // T47 (PinChecks.swift)
+  try checkTemplates()  // T47
   try checkUserActions()  // T44 (UserActionChecks.swift)
   try checkMCP()  // T45 (AgentChecks.swift)
   // the installed app's numbers (its own defaults domain), else this binary's

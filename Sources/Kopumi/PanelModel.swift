@@ -59,6 +59,7 @@ final class PanelModel: ObservableObject {
   @Published var filter = FilterState()  // T25: pills, implicit kind, facets (PanelFilters.swift)
   @Published var picked: [String] = []  // T30: multi-select, in pick order (QueuePanel.swift)
   @Published var md = MarkdownState()  // T32: ⌥M (MarkdownPanel.swift)
+  @Published var pin = PinState()  // T47: naming a pin, filling a template (PinPanel.swift)
   @Published var skill = SkillState()  // T44: Ask… and saving it (PanelRun.swift, AskRow.swift)
   @Published var catalog = UserActions.shared.catalog  // T44: loadCatalog()
   var ran: RanAction?
@@ -187,7 +188,8 @@ final class PanelModel: ObservableObject {
   /// the user is in the middle of an action.
   func pendingChanged(_ delta: Int) {
     pending = max(0, pending + delta)
-    guard delta < 0, focus == .clips, running == nil, result == nil, consent == nil else { return }
+    guard delta < 0, focus == .clips, !typesText, running == nil, result == nil, consent == nil
+    else { return }
     if armed { refreshOnDisarm = true } else { refresh() }
   }
 
@@ -216,7 +218,7 @@ final class PanelModel: ObservableObject {
   private func searchMeaning(_ q: SearchQuery) {
     semanticTask?.cancel()
     semanticTask = nil
-    guard demo == nil, q.text.count >= 3, let index else { return }
+    guard demo == nil, !q.named, q.text.count >= 3, let index else { return }
     let delay = Self.semanticDelay(query)
     let embedder = embedder
     semanticTask = Task {
@@ -311,8 +313,8 @@ final class PanelModel: ObservableObject {
       cancelDownload()
       return true
     }
-    if skill.form != nil {
-      skill.form = nil
+    if skill.form != nil || pin.rename != nil || pin.form != nil {
+      (skill.form, pin) = (nil, PinState())
       return true
     }
     if consent != nil, result != nil {  // T44: "Retry in …" declined, the answer stays
@@ -339,6 +341,7 @@ final class PanelModel: ObservableObject {
     let i = index ?? selection
     guard clips.indices.contains(i) else { return }
     if demo != nil { return pasteDemo(clips[i]) }
+    if pasteTemplate(i, forcePlain: forcePlain, quick: quick) { return }  // T47
     let clip = (quick ? nil : commented(i, forcePlain: forcePlain)) ?? clips[i]  // T20: ⌥↩ badged
     cancelDownload()
     let blobs = (try? store.blobs(id: clip.id)) ?? []

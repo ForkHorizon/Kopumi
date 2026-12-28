@@ -19,6 +19,7 @@ filter is removed from the free text; every other token stays free text, unchang
 | `today`, `is:today` | last used today (local calendar day) |
 | `yesterday`, `is:yesterday` | last used yesterday (local calendar day) |
 | `pinned`, `is:pinned` | pinned clips |
+| `;`, `;<text>` | **named pins only (T47)**: the `;` is dropped, `<text>` stays in the free text, and all of the free text is looked up in the pins' names instead of the clips. |
 | `-<filter>` | the filter negated: `-type:image`, `-app:slack`, `-pinned`, `-today` |
 
 Kinds and their aliases (`type:<alias>`):
@@ -47,6 +48,8 @@ Rules:
   free text.
 - **Repeats.** For `type:`, `app:`, `-app:`, `from:`, `-from:`, the day, the negated day and `pinned` the last token
   wins. `-type:` tokens add up (any number of kinds can be excluded).
+- **`;` works on any token** (so also after a pill), has no negation, and what follows it is never a filter: `;pinned` looks for a
+  pin called "pinned".
 - **`from:` is where a clip was copied** (T33), not the device it came from: device filters (T39)
   need another word.
 - **Time column.** Days use `lastUsedAt` (the time a clip was last copied or pasted), in the
@@ -55,6 +58,17 @@ Rules:
   `copiedAt` instead.
 - **App ids differ by platform.** The Mac stores bundle ids (`com.apple.Safari`), Android stores
   package names, or a referrer host for shares. Display names are local only. Ids are not unified.
+
+## Named pins (T47)
+
+A pin may have a name (SYNC.md, `name`). Names and the free text are compared in search normal form (`norm` in
+`search.json`).
+
+- **Named pins only (`;`)**: names that contain the free text (all of them without any), with the other filters. Order: the
+  same name, then names that start with it, then the others; within the last two the shortest name (code points) first;
+  ties by `lastUsedAt`, latest first. No clip text and no meaning is searched.
+- **Any other query without filters**: pins whose name equals the free text, or starts with it from 2 characters on, come
+  first, in the same order, above every other result.
 
 ## Implicit kind
 
