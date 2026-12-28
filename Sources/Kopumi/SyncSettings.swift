@@ -131,6 +131,7 @@ struct SyncSection: View {
       note(
         "Where a clip was copied (a web page) syncs encrypted with it. Window titles and file "
           + "locations can name people and documents, so they stay on this Mac unless this is on.")
+      LanRows(sync: sync)
       if let skew = form.skew { note(skew) }
       RelayLimitRows(sync: sync)
       MoveRelayRow(sync: sync, form: form)

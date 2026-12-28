@@ -470,6 +470,7 @@ func checkSyncRelay(_ relay: URL) async throws {
     "B got the picture: \(b.state)")
 
   try await checkTextBeforePictures(a, b)
+  try await checkLanTransfer(a, b)  // T49 (LanChecks.swift)
   try await checkCodeNeverSyncs(a, b)  // T23
 
   try await checkRelayHousekeeping(a, b, account)

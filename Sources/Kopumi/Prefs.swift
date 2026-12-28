@@ -40,6 +40,9 @@ enum Prefs {
   static let copyLandKey = "copyLandMs"  // T34: then wait this long for a slow copy (no UI)
   static let syncSourceTitlesKey = SourceContext.syncTitlesKey  // T33: titles sync too; default off
 
+  static let lanKey = "lanTransfers"  // T49: unset until Settings › Sync has explained it, then on
+
+  static var lan: Bool { UserDefaults.standard.bool(forKey: lanKey) }
   static let agentAccessKey = "agentAccess"  // T45: AI agents may ask over MCP; default off
   static let agentWindowKey = "agentWindowHours"  // T45: 1, 24 (default) or 168
   static let agentPinsOnlyKey = "agentPinsOnly"

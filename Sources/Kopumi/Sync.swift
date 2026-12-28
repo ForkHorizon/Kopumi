@@ -79,7 +79,10 @@ final class Sync: ObservableObject {
     status = SyncStatus.reduce(status, e, now: .now)
     if status.saved != old.saved || e == .start || e == .stop { save() }
     // a failure too: the hint (and the icon badge) also depends on what waits to go up
-    if status.state != old.state || e != .fresh { onChange() }
+    if status.state != old.state || e != .fresh {
+      onChange()
+      lan?.update()  // sync was turned on or off
+    }
   }
 
   private func save() {
@@ -337,7 +340,8 @@ final class Sync: ObservableObject {
   // MARK: images (sealed blobs next to the records, see protocol/SYNC.md)
 
   /// "This picture is on the relay for this account", with when it went up (the relay keeps 7 days).
-  private func blobKey(_ a: SyncAccount, _ id: String) -> String { "blob:\(a.id):\(id)" }
+  /// "0": it came over the LAN (T49), so it may or may not be there.
+  func blobKey(_ a: SyncAccount, _ id: String) -> String { "blob:\(a.id):\(id)" }
   /// Uploads that failed lately, so one bad picture isn't retried on every sync: id → retry after.
   /// (Downloads: BlobFetcher.retryAt.)
   var blobRetryAt: [String: Int64] = [:]
@@ -358,7 +362,7 @@ final class Sync: ObservableObject {
         if mark == Self.blobSkip { continue }  // the relay refused it as too big: never again
         let upAt = Int64(mark ?? "") ?? 0
         if r.deleted {
-          guard upAt > 0 else { continue }
+          guard mark != nil else { continue }
           var req = request(a, "/blobs/\(r.id)", method: "DELETE")
           req.httpBody = nil
           _ = try await URLSession.shared.data(for: req)
@@ -366,6 +370,11 @@ final class Sync: ObservableObject {
           continue
         }
         guard now - upAt > Self.blobReupload else { continue }
+        // T49: it came over Wi-Fi; its own device has most likely uploaded it already.
+        if mark == "0", try await onRelay(r.id, a) {
+          try store.setKV(key, String(now))
+          continue
+        }
         let blobs = try store.blobs(id: r.id)
         let kind = r.kind
         // Off the main actor: a legacy TIFF or an over-8 MB picture is re-encoded (T13).
@@ -405,6 +414,10 @@ final class Sync: ObservableObject {
   }
   /// The network is metered or Low Data Mode (NWPathMonitor, main.swift): big pictures wait.
   var expensive = false
+  /// T49: other devices on this Wi-Fi (the app only, main.swift), and how each picture came (this run).
+  var lan: LanPeer?
+  var blobSources: [String: BlobSource] = [:]
+  @Published var lastTransfer: BlobSource?
 
   /// Queues the pictures other devices sent that aren't here (last 7 days), by the eager policy.
   func enqueueMissing() {
@@ -415,44 +428,6 @@ final class Sync: ObservableObject {
       guard BlobPolicy.eager(bytes: m.bytes, expensive: expensive, fresh: fresh) else { continue }
       fetcher.enqueue([m.id], priority: fresh ? .fresh : .normal)
     }
-  }
-
-  /// One download for BlobFetcher: GET, open, save. The network and the decrypt run off main.
-  func download(_ id: String, progress: @escaping @MainActor (Int64, Int64) -> Void) async throws {
-    guard let a = account else { throw BlobError.noAccount }
-    var req = request(a, "/blobs/\(id)", method: "GET")
-    req.timeoutInterval = 120
-    let (data, code) = try await Self.get(req, progress: progress)
-    if code == 404 { throw BlobError.notFound }
-    guard code == 200 else { throw SyncError(Self.relayError(code), code: code) }
-    let (uti, bytes) = try await Task.detached(priority: .utility) {
-      let plain = try a.open(String(decoding: data, as: UTF8.self), id: "blob:" + id)
-      guard let nl = plain.firstIndex(of: 0x0A) else { throw SyncError("bad picture") }
-      let mime = String(decoding: plain[..<nl], as: UTF8.self)
-      return (
-        UTType(mimeType: mime)?.identifier ?? UTType.png.identifier,
-        Data(plain[plain.index(after: nl)...])
-      )
-    }.value
-    guard account?.device == a.device else { throw BlobError.noAccount }  // re-paired meanwhile
-    guard try store.saveBlob(id: id, uti: uti, data: bytes) else { throw BlobError.deleted }
-    try store.setKV(blobKey(a, id), String(nowMs()))  // it's on the relay: no need to upload it
-  }
-
-  /// A GET that reports bytes received (every 100 ms) while it runs.
-  private static func get(
-    _ req: URLRequest, progress: @escaping @MainActor (Int64, Int64) -> Void
-  ) async throws -> (Data, Int) {
-    let watch = TaskWatch()
-    let poll = Task { @MainActor in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(100))
-        if let t = watch.task { progress(t.countOfBytesReceived, t.countOfBytesExpectedToReceive) }
-      }
-    }
-    defer { poll.cancel() }
-    let (data, resp) = try await URLSession.shared.data(for: req, delegate: watch)
-    return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
   }
 
   /// `token`: this device's own once the relay knows it, else the shared one (T39).
@@ -494,6 +469,7 @@ final class Sync: ObservableObject {
     d.blobRetries = blobRetryAt.count + fetcher.retryAt.count
     store.fillDiagnostics(&d, account: account?.id)
     d.relayHost = account?.relay.host()
+    (d.lanPeers, d.lastTransfer) = (lan?.running == true ? lan?.peers : nil, lastTransfer?.rawValue)
     return diagnosticsReport(d)
   }
 

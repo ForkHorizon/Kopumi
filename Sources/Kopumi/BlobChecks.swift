@@ -73,6 +73,7 @@ func checkBlobFetcher() async throws {
   precondition(BlobFetcher.retryDelay(BlobError.notFound, misses: 30) == 3_600_000, "1 h cap")
   try checkBlobRules()
   print("blob fetcher passed")
+  try await checkLan()  // T49 (LanChecks.swift)
 }
 
 /// The eager policy, the auto-apply follow-up rule, and saving a picture for a deleted clip.

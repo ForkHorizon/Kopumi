@@ -2,7 +2,7 @@
 
 > **Canonical copy:** `KopumiMacOs/protocol/`. Edit it only there, then run `KopumiMacOs/scripts/sync-protocol.sh`: it rewrites `PROTOCOL.sha256` and copies the folder byte for byte to `KopumiAndroind/protocol/` and `KopumiWeb/protocol/`. Each repo's CI runs `node protocol/check-hash.mjs` and fails if its copy differs.
 
-Every device (Mac, Android) talks only to the **relay**: an HTTPS + WebSocket mailbox that stores encrypted records. Devices never need to reach each other, so any mix of networks works (Wi-Fi, mobile data, different NATs), and a device that was offline catches up when it comes back.
+Every device (Mac, Android) talks only to the **relay**: an HTTPS + WebSocket mailbox that stores encrypted records. Devices never need to reach each other (**LAN** is only a shortcut for pictures), so any mix of networks works (Wi-Fi, mobile data, different NATs), and a device that was offline catches up when it comes back.
 
 ## Keys
 - `accountKey`: 32 random bytes, created by the first device. Reaches a new device sealed to that device's own key (**Invites**), never in the clear and never in the QR code.
@@ -98,6 +98,18 @@ Readers treat all of them as optional (older records have none) and never show o
 Sealed record = base64( nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16) ), key `encKey`, AAD = UTF-8 bytes of the clip `id` (the relay can't move a record to another id).
 
 **Padding (T41).** So that a pushed clip's size says little to Apple, a sender may add spaces to the end of the plaintext JSON before sealing: up to 740, 1508 or 2276 bytes, whichever comes first, so the sealed text is exactly 1024, 2048 or 3072 characters. Longer records aren't padded. A sender pads **every** record of that size, not just the ones it sends to an iPhone, or the relay would see which ones those are. Readers need nothing: spaces after JSON are JSON. Today the Mac pads (`pack.json`).
+
+## LAN (T49, optional)
+Two devices of one account on the same Wi-Fi may hand over **blob bytes** (**Image and file blobs**) directly. Records, their order and the merge stay on the relay, always. Nothing depends on LAN: a receiver races it against the relay. Vectors: `vectors/lan.json`.
+
+- `lanKey = HKDF-SHA256(ikm: the newest epoch's key, salt: empty, info: "kopumi-lan-v1", 32 bytes)`.
+- **Discovery**: Bonjour service `_kopumi._tcp`. Instance name = the first 16 hex characters of `HMAC-SHA256(lanKey, "name:" + utcDay)`, `utcDay` = `yyyy-MM-dd` in UTC; it changes at UTC midnight. A browser accepts today's name and those of the day before and after, also with the suffix mDNS adds when a second device of the account uses the same name (`<name> (2)`). No TXT record.
+- **Request**: HTTP/1.1, one per connection, headers at most 8 KB, no body: `GET /v1/lan/blob/<clipId>` with `X-Kopumi-Dev` (device id), `X-Kopumi-Ts` (Unix ms), `X-Kopumi-Nonce` (16 random bytes, hex) and `X-Kopumi-Mac` = hex `HMAC-SHA256(lanKey, "GET\n/v1/lan/blob/<clipId>\n<ts>\n<nonce>")`.
+- **Reply**, with `Content-Length`: `200` and the sealed blob, sealed exactly as for the relay; `404` not here, deleted or a secret; `401` wrong MAC, `ts` more than 30 s off, or a nonce seen in the last 60 s; `429` over 30 requests a minute from one address, or 2 transfers running; `400` anything else.
+- **Race**: the LAN request starts first and the relay's `GET` 150 ms later, or at once when no peer is known or LAN fails. The first blob that **opens** with the account's keys wins and the other is cancelled: a reply nobody in the account sealed counts as a failure.
+- A blob that came over LAN may not be on the relay: a receiver doesn't note it as uploaded.
+- A device that only receives (**Direction**) serves nothing. Nobody listens on mobile data or an expensive network (a hotspot).
+- The network sees: that some device runs Kopumi, clip ids, device ids and sizes. Never a name (the Mac's own `.local` host name is macOS's, not Kopumi's), a key or content.
 
 ## Order and merge
 **Clock.** Every stamp a device writes (`updatedAt`, `pinnedAt`, `lastUsedAt`, …) comes from a hybrid logical clock:
@@ -219,6 +231,7 @@ Echo suppression: each app remembers its last 8 clipboard writes (content hash, 
 All in `vectors/`, Node scripts with no deps, byte-identical on every run (the Mac CI regenerates them and fails on any diff). Mac (`Kopumi --check`) and Android (JVM unit tests) both run all of them; neither runs JS.
 - `hash.json`, `crypto.json`, `classify.json`: content hashes, keys/sealing/pairing link, the classifier. `pack.json`: the push batch rule (sealed sizes in, which records go in the batch and which stay local as too big), the padding (`pad`: plaintext bytes before and after, sealed characters) and one padded record, sealed with `crypto.json`'s key, that every reader must open. All from `gen-vectors.mjs`.
 - `invite.json` (T39): one invite from both ends (link, invite id, MAC, wrap key, the sealed key) and one key epoch with a record sealed by it.
+- `lan.json` (T49): the LAN key, the service name of a day and the MAC of one request, from `gen-vectors.mjs`.
 - `sync-scenarios.json`: named merge/prune/upload scenarios. Their expectations are **hand-written** in `gen-vectors.mjs`, and the reference model `model.mjs` (this file made executable) must agree with each one, or generation fails.
 - `sync-fuzz.json`: 200 seeded random op sequences over two devices from `gen-fuzz.mjs`, each ending with two full exchanges; the expected states are computed by `model.mjs`, and generation fails unless both devices then have nothing to push and hold the same clips.
 - `freshness.json` (T11): the constants (`freshMs`, `futureMs`, `liveMs`, `echoMs`, `echoRing`, which both apps assert against their own), `pick` cases (`records` as wire JSON, `me`, `after`, `now`, `live` → the expected pick id or null) and `echo` cases (`steps` on an empty ring: `write` {key, id, at}, `probe` {key, id, now, expect}).

@@ -364,11 +364,14 @@ func checkSyncPair(_ relay: URL) async throws {
   await mac.syncNow()
   await mac.devices.invite()
   print("LINK", mac.devices.open?.invite.link ?? "none: \(mac.devices.note ?? "")")
+  let lan = try await lanCheckServer(mac)  // T49: the phone's `lan` argument
+  defer { lan.stop() }
   fflush(stdout)
   for _ in 0..<180 {
     try await Task.sleep(for: .seconds(1))
     if let ask = mac.devices.asking {
       print("yes to:", joinQuestion(name: ask.name, platform: ask.platform))
+      if ask.platform == "Android" { try await shareOffRelay(mac, width: 1302) }
       await mac.devices.answer(true)
       if ask.platform == "iOS" { return try await sendTypedLines(mac) }  // T41
     }
