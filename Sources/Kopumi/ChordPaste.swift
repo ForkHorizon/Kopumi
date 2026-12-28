@@ -5,32 +5,40 @@ import AppKit
 import KopumiCore
 import Synchronization
 
-enum ChordAction: Sendable, Equatable { case plain, smart }
+enum ChordAction: Sendable, Equatable { case plain, smart, fix }
 
 /// A global chord. `keyCode` nil = the key that types "v" on the current layout (T06).
 struct Chord: Sendable, Equatable {
   var keyCode: Int64?
   var modifiers: CGEventFlags
   var action: ChordAction
+  /// Apps that keep this chord for themselves (T48).
+  var skip: Set<String> = []
 
   static let mask: CGEventFlags = [.maskCommand, .maskShift, .maskAlternate, .maskControl]
   static let plainV = Chord(
     keyCode: nil, modifiers: [.maskCommand, .maskShift, .maskAlternate], action: .plain)
 
   /// Pure: the chord this non-autorepeat key-down is, by key and exact modifier set.
-  static func match(_ chords: [Chord], keyCode: Int64, flags: CGEventFlags, vKey: CGKeyCode)
-    -> ChordAction?
-  {
+  static func match(
+    _ chords: [Chord], keyCode: Int64, flags: CGEventFlags, vKey: CGKeyCode, app: String? = nil
+  ) -> ChordAction? {
     let mods = flags.intersection(mask)
-    return chords.first { ($0.keyCode ?? Int64(vKey)) == keyCode && $0.modifiers == mods }?.action
+    return chords.first {
+      ($0.keyCode ?? Int64(vKey)) == keyCode && $0.modifiers == mods && !$0.skip.contains(app ?? "")
+    }?.action
   }
 
-  /// The chords in force for these prefs. `smart` = `Prefs.chordSmart` (keyCode | modifiers, 0 off).
-  static func table(plain: Bool, smart: Int) -> [Chord] {
+  /// The chords in force for these prefs. `smart`, `fix`: keyCode | modifiers, 0 off.
+  static func table(plain: Bool, smart: Int, fix: Int = 0, fixSkip: [String] = []) -> [Chord] {
     var out = plain ? [plainV] : []
-    let mods = CGEventFlags(rawValue: UInt64(smart)).intersection(mask)
-    if smart != 0, !mods.isEmpty {
-      out.append(Chord(keyCode: Int64(smart & 0xFF), modifiers: mods, action: .smart))
+    for (packed, action) in [(smart, ChordAction.smart), (fix, .fix)] where packed != 0 {
+      let mods = CGEventFlags(rawValue: UInt64(packed)).intersection(mask)
+      guard !mods.isEmpty else { continue }
+      out.append(
+        Chord(
+          keyCode: Int64(packed & 0xFF), modifiers: mods, action: action,
+          skip: action == .fix ? Set(fixSkip) : []))
     }
     return out
   }
@@ -92,7 +100,7 @@ extension KeyTap {
       keyDown: type == .keyDown, code: e.getIntegerValueField(.keyboardEventKeycode),
       flags: e.flags, autorepeat: e.getIntegerValueField(.keyboardEventAutorepeat) != 0,
       decide: {
-        Chord.match(table, keyCode: $0, flags: $1, vKey: vKeyCode)
+        Chord.match(table, keyCode: $0, flags: $1, vKey: vKeyCode, app: app)
           .flatMap {
             chordAllowed(
               busy: busy || PasteQueue.isRunning.load(ordering: .relaxed), app: app,
@@ -141,7 +149,9 @@ enum ChordPaste {
   /// Publishes the chord table now and whenever defaults change.
   static func track() {
     let update: @Sendable () -> Void = {
-      let table = Chord.table(plain: Prefs.chordPlain, smart: Prefs.chordSmart)
+      let table = Chord.table(
+        plain: Prefs.chordPlain, smart: Prefs.chordSmart, fix: Prefs.chordFix,
+        fixSkip: Prefs.fixSkipApps)
       KeyTap.chords.withLock { $0 = table }
     }
     update()
@@ -169,6 +179,7 @@ enum ChordPaste {
   /// Write the transformed string, ⌘V, then put the clipboard back exactly if it still holds our
   /// write. What isn't transformed goes as the app's own ⌘V of the clipboard as it is.
   static func run(_ action: ChordAction, target: String?, pb: NSPasteboard = Paster.pasteboard) {
+    if action == .fix { return FixInPlace.chord(pb: pb) }  // T48
     guard !secureInput() else { return }  // synthetic keys are dropped: write nothing
     flushRestore()
     PasteQueue.shared.flushRestore()  // a queue that just ended puts its clipboard back first
@@ -187,46 +198,81 @@ enum ChordPaste {
       case .smart:
         secret || (!isTerminal(target) && !types.isDisjoint(with: [.rtf, .rtfd, .html]))
           ? nil : smartTransform(text, target: target)
+      case .fix: nil
       }
     guard let out, out.text != text || (action == .plain && !types.isSubset(of: plainTypes))
     else { return post() }
-    guard let saved = pb.snapshotItems(maxBytes: snapshotMax) else {
+    guard swap(out.text, as: secret ? .secret : .own, delay: restoreDelay(target), pb: pb) else {
       return showReceipt("The clipboard is too large to paste this way")
     }
-    let (before, pending) = (pb.changeCount, Paster.cleanPending.withLock { $0 })
-    write(out.text, secret: secret, to: pb)
+    if let line = receipt(action, out.notes) { showReceipt(line) }
+  }
+
+  /// The user's clipboard, to put back exactly after Kopumi borrowed it.
+  struct Held {
+    let items: PasteboardItems
+    let changeCount: Int
+    let clean: Paster.CleanPending?
+
+    /// Nil when it's too large to keep, or an item can't be read (macOS denies it): putting that
+    /// back would empty it.
+    @MainActor init?(_ pb: NSPasteboard) {
+      guard let items = pb.snapshotItems(maxBytes: snapshotMax),
+        !items.contains(where: \.isEmpty), pb.types?.isEmpty != false || !items.isEmpty
+      else { return nil }
+      (self.items, changeCount) = (items, pb.changeCount)
+      clean = Paster.cleanPending.withLock { $0 }
+    }
+
+    @MainActor func putBack(_ pb: NSPasteboard) {
+      pb.restore(items, echo: false)  // the user's own copy: a real re-copy of it is still seen
+      Paster.onCleanWrite(pb.changeCount)  // not a new copy for the Watcher
+      // T27: a forgotten clip put back stays forgotten (no capture at the next launch)
+      if Prefs.forgottenChangeCount == changeCount { Prefs.forgottenChangeCount = pb.changeCount }
+      // T21/T23: a quick ⌘V on the restored copy still pastes it cleaned
+      if var p = clean, p.changeCount == changeCount {
+        p.changeCount = pb.changeCount
+        Paster.cleanPending.withLock { $0 = p }
+      }
+    }
+  }
+
+  /// `text` on the clipboard, ⌘V, and `delay` s later the clipboard back as it was, if it still
+  /// holds our write. False (nothing written) when it's too large to put back.
+  static func swap(_ text: String, as mark: Mark, delay: Double, pb: NSPasteboard) -> Bool {
+    guard let mine = Held(pb) else { return false }
+    write(text, mark, to: pb)
     let wrote = pb.changeCount
     post()
-    if let line = receipt(action, out.notes) { showReceipt(line) }
     restoreGen += 1
     let gen = restoreGen
     pendingRestore = {
       pendingRestore = nil
       guard PasteQueue.shouldRestore(current: pb.changeCount, lastWrite: wrote) else { return }
-      pb.restore(saved, echo: false)  // the user's own copy: a real re-copy of it is still seen
-      Paster.onCleanWrite(pb.changeCount)  // not a new copy for the Watcher
-      // T27: a forgotten clip put back stays forgotten (no capture at the next launch)
-      if Prefs.forgottenChangeCount == before { Prefs.forgottenChangeCount = pb.changeCount }
-      // T21/T23: a quick ⌘V on the restored copy still pastes it cleaned
-      if var p = pending, p.changeCount == before {
-        p.changeCount = pb.changeCount
-        Paster.cleanPending.withLock { $0 = p }
-      }
+      mine.putBack(pb)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + restoreDelay(target)) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
       MainActor.assumeIsolated { if gen == restoreGen { pendingRestore?() } }
     }
+    return true
   }
+
+  /// How a borrowed clipboard is marked. `.passing` (T48): no clipboard manager keeps it.
+  enum Mark { case own, secret, passing }
 
   /// This Mac only (no Universal Clipboard), and ours: never captured. Not in the echo ring, so a
   /// real copy of the same text later is still stored.
-  private static func write(_ text: String, secret: Bool, to pb: NSPasteboard) {
-    if secret {
+  private static func write(_ text: String, _ mark: Mark, to pb: NSPasteboard) {
+    if mark == .secret {
       copySecret(text, to: pb)
     } else {
       pb.prepareForNewContents(with: .currentHostOnly)
       pb.setString(text, forType: .string)
       pb.setString(Paster.bundleId, forType: Paster.sourceType)
+      if mark == .passing {
+        pb.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+        pb.setData(Data(), forType: .init("org.nspasteboard.AutoGeneratedType"))
+      }
     }
     Paster.lastWrite = pb.changeCount
     Paster.onCleanWrite(pb.changeCount)
@@ -316,7 +362,7 @@ enum ChordPaste {
   }
 
   /// Electron apps can read the pasteboard late: the restore waits a little longer there.
-  static func electron(_ bundle: String?) -> Bool {
+  nonisolated static func electron(_ bundle: String?) -> Bool {
     guard let bundle,
       let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
     else { return false }

@@ -76,6 +76,7 @@ extension PanelModel {
   func runSpecial(_ action: ClipAction, _ clip: Clip) -> Bool {
     let text = clip.text ?? ""
     switch action.id {
+    case "fix" where justCopied.fix && justCopied.id == clip.id: fixInPlace(clip)  // T48
     case ClipAction.splitId: splitIntoQueue(clip)  // T30
     case ClipAction.markdownId: copyAsMarkdown(clip)  // T32
     case "url.open": open(webURL(text))
@@ -203,6 +204,7 @@ extension PanelModel {
     guard let i = clips.firstIndex(where: { $0.id == id }) else { return }
     selection = i
     justCopied = JustCopied(id: id, edit: edit)
+    prepareFix(clips[i])  // T48
     if canAsk || !actions.isEmpty { enterActions() }
     // the enricher waits while the panel is open: look for a code now
     guard clips[i].kind == .image, !clips[i].hasQR else { return }

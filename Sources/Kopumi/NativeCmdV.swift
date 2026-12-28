@@ -105,13 +105,21 @@ extension KeyTap {
 
   /// The ⌘V (or ⌥⌘V) down/up pair, tagged, on the resolved V key (checked without posting).
   static func pasteEvents(flags: CGEventFlags = .maskCommand) -> [CGEvent] {
+    cmdEvents(key: vKeyCode, flags: flags)
+  }
+
+  /// T48: a tagged ⌘C, which the tap ignores: no merge, no hold.
+  static func postCopy() {
+    for e in cmdEvents(key: cKeyCode) { e.post(tap: .cgSessionEventTap) }
+  }
+
+  static func cmdEvents(key: CGKeyCode, flags: CGEventFlags = .maskCommand) -> [CGEvent] {
     let source = pasteSource()
-    let v = vKeyCode
     // some apps check which Command / Option key
     var all = flags.union(leftCommandBit)
     if flags.contains(.maskAlternate) { all.formUnion(leftOptionBit) }
     return [true, false].compactMap { down in
-      let e = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: down)
+      let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
       e?.flags = all
       e?.setIntegerValueField(.eventSourceUserData, value: marker)
       return e

@@ -238,7 +238,7 @@ final class Watcher {
       reschedule(now: now)
     }
     let pb = pasteboard
-    guard pb.changeCount != lastCount else { return }
+    guard pb.changeCount != lastCount, !Paster.awaitingCopy else { return }
     lastCount = pb.changeCount  // also while paused, so resuming doesn't grab an old copy
     Paster.cleanPending.withLock { $0 = nil }  // T21: made for a copy that's gone now
     lastSeenAt = now
@@ -389,6 +389,7 @@ final class Watcher {
   /// (apps take 0–300 ms to write the pasteboard), attributed to `app`, and on the second press of
   /// a double Cmd+C merge the two. Signposted ("copy"): press → "seen" → stored.
   func copied(app: String?, at pressAt: TimeInterval, double: Bool) {
+    Paster.awaitingCopy = false  // T48: the user's own copy wins
     hint = CopyHint(app: app, at: pressAt)
     stashSource(app: app, at: pressAt)
     busyAt = pressAt

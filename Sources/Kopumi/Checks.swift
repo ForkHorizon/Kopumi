@@ -18,6 +18,8 @@ func runChecks() throws {
   try checkSubstringSearch()  // T26 (SubstringChecks.swift)
   checkDiff()  // T28 (DiffChecks.swift)
   checkPasteQueue()  // T30 (QueueChecks.swift)
+  checkFixGate()  // T48 (FixChecks.swift)
+  checkClipboardRestore()
   try checkMarkdown()  // T32 (MarkdownChecks.swift)
   try checkSourceContext()  // T33 (SourceChecks.swift)
   checkAdbGrant()  // T37 (AndroidChecks.swift)
@@ -263,6 +265,7 @@ func runAIChecks() async {
   await checkOCR()
   await checkQRDecode()  // T34 (CopyChecks.swift)
   await checkFoundationModels()
+  await checkFixModel()  // T48 (FixChecks.swift)
   print("ai checks done")
 }
 

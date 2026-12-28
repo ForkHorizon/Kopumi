@@ -7,28 +7,41 @@ struct ChordSection: View {
   @AppStorage(Prefs.chordPlainKey) private var plain = false
   @AppStorage(Prefs.chordSmartKey) private var smart = 0
   @AppStorage(Prefs.chordSmartLabelKey) private var label = ""
-  @State private var monitor: Any?
-  @State private var message: String?
+  @AppStorage(Prefs.chordFixKey) private var fix = 0
 
   var body: some View {
     Section("Paste shortcuts") {
       Toggle("⌥⇧⌘V pastes plain text in every app", isOn: $plain)
-      LabeledContent("Smart paste") {
-        Button(monitor != nil ? "Press a shortcut…" : smart == 0 ? "Record Shortcut" : label) {
-          if monitor != nil { stop() } else { record() }
-        }
-        if smart != 0 {
-          Button("Clear") { (smart, label, message) = (0, "", nil) }
-        }
-      }
-      if let message { Text(message).font(.caption).foregroundStyle(.orange) }
+      ChordRow(title: "Smart paste", chord: $smart, label: $label, taken: fix)
       Text(
         "Smart paste removes link trackers and outer spaces; in a terminal it also minifies JSON. "
           + "Try ⌃⌥⌘V. Both paste the clipboard as it is now, then put it back: nothing is saved."
       )
       .font(.caption).foregroundStyle(.secondary)
     }
+  }
+}
+
+/// A shortcut to record: smart paste, or fix in place (T48). `taken`: the other one's.
+struct ChordRow: View {
+  let title: String
+  @Binding var chord: Int
+  @Binding var label: String
+  let taken: Int
+  @State private var monitor: Any?
+  @State private var message: String?
+
+  var body: some View {
+    LabeledContent(title) {
+      Button(monitor != nil ? "Press a shortcut…" : chord == 0 ? "Record Shortcut" : label) {
+        if monitor != nil { stop() } else { record() }
+      }
+      if chord != 0 {
+        Button("Clear") { (chord, label, message) = (0, "", nil) }
+      }
+    }
     .onDisappear(perform: stop)
+    if let message { Text(message).font(.caption).foregroundStyle(.orange) }
   }
 
   /// The next key-down in this window is the chord; esc cancels.
@@ -39,15 +52,16 @@ struct ChordSection: View {
         let mods = ChordRecorder.flags(e.modifierFlags)
         if e.keyCode == 53, mods.isEmpty { return stop() }
         let key = (e.characters(byApplyingModifiers: []) ?? "").uppercased()  // "2", not "@"
-        if let why = ChordRecorder.refusal(
+        let packed = Int(mods.rawValue) | Int(e.keyCode)
+        if packed == taken {
+          message = "Kopumi already uses that shortcut"
+        } else if let why = ChordRecorder.refusal(
           keyCode: Int64(e.keyCode), mods: mods, key: key,
           layout: (KeyTap.vKeyCode, KeyTap.cKeyCode, KeyTap.zKeyCode.load(ordering: .relaxed)))
         {
           message = why
         } else {
-          (smart, label) = (
-            Int(mods.rawValue) | Int(e.keyCode), ChordRecorder.label(mods, key: key)
-          )
+          (chord, label) = (packed, ChordRecorder.label(mods, key: key))
           checkMenus(key: key, mods: mods)
           stop()
         }
@@ -64,8 +78,8 @@ struct ChordSection: View {
   /// Warns when the app used last (not Kopumi) has a menu item on the same chord.
   private func checkMenus(key: String, mods: CGEventFlags) {
     guard let app = ChordRecorder.lastApp else { return }
-    let (pid, name, chord, packed) = (
-      app.processIdentifier, app.localizedName ?? "That app", label, smart
+    let (pid, name, shown, packed) = (
+      app.processIdentifier, app.localizedName ?? "That app", label, chord
     )
     Task.detached(priority: .userInitiated) {
       guard
@@ -73,8 +87,8 @@ struct ChordSection: View {
           pid: pid, char: key, axMods: ChordRecorder.axModifiers(mods))
       else { return }
       await MainActor.run {
-        guard smart == packed else { return }  // cleared or recorded again meanwhile
-        message = "\(name) uses \(chord) for “\(item)”: there, Kopumi takes it first."
+        guard chord == packed else { return }  // cleared or recorded again meanwhile
+        message = "\(name) uses \(shown) for “\(item)”: there, Kopumi takes it first."
       }
     }
   }
@@ -87,7 +101,7 @@ enum ChordRecorder {
     CGEventFlags(rawValue: UInt64(m.intersection(mask).rawValue)).intersection(Chord.mask)
   }
 
-  /// Why a chord can't be the smart paste chord, or nil. Two modifiers with ⌘ or ⌃ (a lone ⌘ key is
+  /// Why a chord can't be recorded, or nil. Two modifiers with ⌘ or ⌃ (a lone ⌘ key is
   /// every app's menu), and never one of the V chords Kopumi or ⌥⇧⌘V already use.
   /// Also never the paste queue's C chords (T30) or the global undo ⌥⌘Z (T18), and only keys that type a letter, digit or
   /// symbol (an arrow or F-key has no name a menu would show).

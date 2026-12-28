@@ -8,11 +8,9 @@ import KopumiCore
 /// are immutable references, asked one read at a time.
 struct EditTarget: Equatable, @unchecked Sendable {
   let pid: pid_t
-  // periphery:ignore - read by the synthesized ==
   let window: AXUIElement
   let element: AXUIElement
   /// The selected range (location, length).
-  // periphery:ignore - read by the synthesized ==: has the selection moved?
   let selection: [Int]
 
   /// Off the main thread (AX can block: 150 ms at most). Nil unless app `pid` is in front and its
@@ -25,8 +23,12 @@ struct EditTarget: Equatable, @unchecked Sendable {
     else { return nil }
     let ax = AXRead(budget: 0.15, timeout: 0.05)
     let app = AXUIElementCreateApplication(pid)
-    guard let window = ax.element(app, kAXFocusedWindowAttribute),
-      let element = ax.element(app, kAXFocusedUIElementAttribute),
+    let focused = ax.element(app, kAXFocusedUIElementAttribute)
+    // T48: Electron (Slack) shows its text only after an app asks for it; from the next try on
+    if focused == nil, !isCodeApp(bundle), ChordPaste.electron(bundle) {
+      AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+    guard let element = focused, let window = ax.element(app, kAXFocusedWindowAttribute),
       let role = ax.copy(element, kAXRoleAttribute) as? String,
       let selection = selection(of: element, ax),
       isEditable(role: role, settable: { settable(element, $0) })
@@ -80,6 +82,8 @@ struct JustCopied {
   var edit: EditTarget?
   /// ↩ found another selection, field or window: nothing was pasted, the result stays on screen.
   var moved = false
+  /// T48: "Fix" puts its result over the selection by itself.
+  var fix = false
 }
 
 extension PanelModel {

@@ -128,6 +128,7 @@ extension UndoCenter {
   /// The commit runs on `capturer` (off main); on quit or sleep, or without one (checks), on
   /// `store` right away so it can't be lost. The rows stay hidden until it's done.
   func clearHistory(store: Store, capturer: Capturer? = nil) {
+    FixInPlace.last = nil  // T48
     commitPending()
     let n = (try? store.liveCount()) ?? 0
     guard n > 0, let top = try? store.int("SELECT max(rowid) FROM clips"),

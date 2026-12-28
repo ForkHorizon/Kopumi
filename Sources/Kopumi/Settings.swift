@@ -173,6 +173,10 @@ struct SettingsView: View {
   @AppStorage(Prefs.queueChordKey) private var queueChord = "shiftCmdC"  // T30
   @AppStorage(Prefs.queueIdleKey) private var queueIdle = 60
   @AppStorage(Prefs.queueTabKey) private var queueTab = false
+  @AppStorage(Prefs.chordFixKey) private var chordFix = 0  // T48
+  @AppStorage(Prefs.chordFixLabelKey) private var fixLabel = ""
+  @AppStorage(Prefs.chordSmartKey) private var chordSmart = 0
+  @AppStorage(Prefs.fixSkipAppsKey) private var fixSkipApps = ""
   @StateObject private var model = SettingsModel()
 
   private var apps: [String] { lines(ignoredApps) }
@@ -234,6 +238,7 @@ struct SettingsView: View {
       }
       nativeSection
       ChordSection()  // T31
+      fixSection
       Section("Privacy") {
         Picker("Delete secrets after", selection: $secretMinutes) {
           ForEach([1, 5, 10, 30, 60], id: \.self) { Text("\($0) min") }
@@ -327,6 +332,26 @@ struct SettingsView: View {
       note(
         "Games, terminals, apps that read ⌘V themselves: there ⌘V is never intercepted and holding "
           + "it repeats natively. Also from the menu bar: Use Native ⌘V in …")
+    }
+  }
+
+  /// T48. Off until a shortcut is recorded; "Fix in place" after a held ⌘C needs none.
+  private var fixSection: some View {
+    Section("Fix in place") {
+      ChordRow(
+        title: "Fix the selected text", chord: $chordFix, label: $fixLabel, taken: chordSmart)
+      ForEach(lines(fixSkipApps), id: \.self) { id in
+        LabeledContent(appDisplayName(id) ?? id) {
+          Button("Remove") { removeApp(id, from: &fixSkipApps) }
+        }
+      }
+      LabeledContent("Not in") {
+        Button("Add App…") { addApp(to: &fixSkipApps) }
+      }
+      note(
+        "Try ⌃⌥F. Fixes spelling, grammar and punctuation on this Mac, over the selection; bigger "
+          + "changes are shown first. The clipboard stays as it was. Also in the actions of a held "
+          + "⌘C. Never in code apps, and never code, links or secrets.")
     }
   }
 

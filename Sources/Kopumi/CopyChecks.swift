@@ -270,6 +270,7 @@ func checkCopyActionsFlow() async throws {
     try await checkPictureOffer(watcher, pb)
     try await checkCopyPanel(store, id: id, pb: pb)
   }
+  try await checkFixInPlace()  // T48 (FixChecks.swift)
   print("copy actions passed")
 }
 
@@ -474,6 +475,7 @@ private func checkQREnrich(_ png: Data, says: String) async {
 
 @MainActor
 func snapshotCopyActions(to dir: String) throws {
+  try snapshotFix(to: dir)  // T48
   try withTempStore { s in
     let secret = try s.upsert(
       textClip("sk-live-0123456789abcdef", secret: true), now: nowMs() - 9000)
@@ -514,6 +516,8 @@ func snapshotCopyActions(to dir: String) throws {
     let e = AXUIElementCreateApplication(1)
     model.reset()
     model.openActions(text, edit: EditTarget(pid: 1, window: e, element: e, selection: [0, 5]))
+    model.justCopied.fix = true  // T48: "Fix in place"
+    try render(panel(model), "\(dir)/panel-copied-fix-light.png", .aqua)
     model.runAction(model.actions.firstIndex { $0.id == "case.title" }!)
     try render(panel(model), "\(dir)/panel-copied-replace-light.png", .aqua)
     model.justCopied.moved = true

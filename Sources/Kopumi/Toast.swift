@@ -45,8 +45,13 @@ enum Toast {
   }
 
   /// T30: the same caret HUD without a button (the paste queue's "next: …"), ~2 s.
-  static func showAtCaret(text: String, subtitle: String?, seconds: Double = 2) {
-    atCaret(UndoHUDView(text: text, subtitle: subtitle, undo: nil), seconds: seconds)
+  static func showAtCaret(
+    text: String, subtitle: String?, seconds: Double = 2, extra: HUDExtra? = nil,
+    busy: Bool = false
+  ) {
+    atCaret(
+      UndoHUDView(text: text, subtitle: subtitle, busy: busy, extra: extra, undo: nil),
+      seconds: seconds)
   }
 
   private static func atCaret(_ view: UndoHUDView, seconds: Double = undoSeconds) {
@@ -244,12 +249,14 @@ final class HUDHost<Content: View>: NSHostingView<Content> {
 struct UndoHUDView: View {
   let text: String
   let subtitle: String?
+  var busy = false  // T48: a spinner
   var extra: HUDExtra?
   let undo: (() -> Void)?  // nil: no Undo button (T30's queue HUD)
   @State private var extraDone = false
 
   var body: some View {
     HStack(spacing: 14) {
+      if busy { ProgressView().controlSize(.small) }
       VStack(alignment: .leading, spacing: 2) {
         Text(text).font(.system(size: 12, weight: .medium)).lineLimit(1).layoutPriority(1)
         if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.muted) }
