@@ -32,6 +32,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key><string>$(git rev-list --count HEAD 2>/dev/null || echo 1)</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Kopumi sends pictures and files directly to your other devices on the same Wi-Fi.</string>
+  <key>NSBonjourServices</key><array><string>_kopumi._tcp</string></array>
 </dict></plist>
 EOF
 DEV_ID=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)

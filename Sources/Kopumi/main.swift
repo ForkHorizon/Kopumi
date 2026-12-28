@@ -425,6 +425,7 @@ Paster.onCleanWrite = { watcher.lastCount = $0 }  // T21: the tap's cleaned link
 Paster.onCodePaste = { try? store.expireSoon(id: $0) }  // T23: the tap's code from a message
 let sync = Sync(store: store, account: SyncKeychain.mac.load())
 Sync.shared = sync
+sync.lan = LanPeer(sync: sync)  // T49
 sync.onChange = refreshStatusIcon
 /// A fresh remote picture picked before it downloaded (T14): applied when BlobFetcher brings it.
 var pendingImageApply: PendingImageApply?
@@ -522,6 +523,7 @@ pathMonitor.start(queue: .global(qos: .utility))
 Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
   MainActor.assumeIsolated {
     if sync.hasUnsent { sync.kick() }
+    sync.lan?.update()  // a new UTC day, sync key or direction; a listener that failed
   }
 }
 enricher.kick()  // backfill anything not enriched yet

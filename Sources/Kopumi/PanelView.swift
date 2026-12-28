@@ -454,7 +454,7 @@ private struct Row: View {
             // ponytail: one neutral glyph; phone vs Mac comes with the device registry (T39)
             Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 9))
               .foregroundStyle(inverted ? Theme.surface : Theme.muted)
-              .help("From another device").accessibilityLabel("from another device")
+              .help(elsewhereNote(clip.id)).accessibilityLabel("from another device")
           }
           if clip.hasQR {  // T34
             Image(systemName: "qrcode").font(.system(size: 10))

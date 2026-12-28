@@ -254,6 +254,9 @@ public struct SyncDiagnostics: Sendable {
   var blobs = 0
   public var blobRetries = 0
   var clockSkewMs: Int64?
+  /// T49: devices of the account on this Wi-Fi (nil: LAN transfers are off), and the last picture's way.
+  public var lanPeers: Int?
+  public var lastTransfer: String?
 
   public init(status: SyncStatus, live: Bool = true) {
     self.status = status
@@ -302,6 +305,10 @@ public func diagnosticsReport(_ d: SyncDiagnostics) -> String {
     "clips: \(d.clips) · pictures/files: \(d.blobs) · picture retries: \(d.blobRetries)",
     "clock: \(d.clockSkewMs.map { "another device was \($0 / 60_000) min ahead" } ?? "no skew seen")",
   ]
+  if d.live {
+    let peers = d.lanPeers.map { "\($0) peer(s)" } ?? "off"
+    lines.append("same Wi-Fi: \(peers) · last picture: \(d.lastTransfer ?? "none")")
+  }
   return lines.joined(separator: "\n") + "\n"
 }
 

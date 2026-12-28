@@ -700,4 +700,22 @@ save("template.json", [
   tpl("the first cursor, in UTF-16", "\u{1F600}e\u0301{cursor}x{cursor}y", "\u{1F600}e\u0301xy"),
   tpl("the cursor after a field", "{input:a}{cursor}", "1234", { inputs: { a: "1234" } }),
 ]);
+
+// T49: the LAN key, one day's service name and one request's MAC.
+{
+  const lanKey = hkdf("kopumi-lan-v1");
+  const mac = (s) => createHmac("sha256", lanKey).update(s).digest("hex");
+  const name = (utcDay) => mac("name:" + utcDay).slice(0, 16);
+  const ts = Date.UTC(2026, 11, 31, 23, 59, 30);
+  const nonce = "000102030405060708090a0b0c0d0e0f";
+  const path = "/v1/lan/blob/" + imageId;
+  save("lan.json", {
+    accountKeyHex: accountKey.toString("hex"),
+    lanKeyHex: lanKey.toString("hex"),
+    service: "_kopumi._tcp",
+    now: ts,
+    names: ["2026-12-30", "2026-12-31", "2027-01-01"].map((utcDay) => ({ utcDay, name: name(utcDay) })),
+    request: { id: imageId, path, ts, nonce, mac: mac(`GET\n${path}\n${ts}\n${nonce}`) },
+  });
+}
 console.log("vectors written");
