@@ -160,14 +160,14 @@ func checkCycleModel() throws {
   model.step(1)
   model.query = "x"  // typing: a new list, no arm left over
   expect(!model.armed && model.armedId == nil, "a new query disarms")
-  try checkOpenPanel(store, ids)
+  try checkOpenPanel(store)
   try checkStoredWhileOpen(store)
 }
 
 /// The panel "open" (never shown, no ⌘V posted, a private pasteboard): ⌘ up pastes the clip stepped
 /// to, and ⌘1–9 work by the digit row where it types no digits.
 @MainActor
-private func checkOpenPanel(_ store: Store, _ ids: [String]) throws {
+private func checkOpenPanel(_ store: Store) throws {
   let (pb, board) = (NSPasteboard(name: .init("kopumi-check-commit-\(UUID())")), Paster.pasteboard)
   Paster.pasteboard = pb
   defer {
