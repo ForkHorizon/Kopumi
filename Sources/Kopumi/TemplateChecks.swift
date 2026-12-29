@@ -9,6 +9,7 @@ func checkTemplates() throws {
   checkTemplateCursor()
   try checkTemplateStore()
   try checkTemplatePaste()
+  try checkTemplateIntoTerminal()
   try checkFieldFromPreview()
 }
 
@@ -211,6 +212,27 @@ private func checkTemplatePaste() throws {
     m.refresh()
     m.paste(row(id))
     expect(pb.string(forType: .string)?.hasPrefix("Hi {input:Name=you}") == true, "unflagged")
+  }
+}
+
+/// A template pasted from the menu bar into a terminal: its safe text (P-13).
+@MainActor
+private func checkTemplateIntoTerminal() throws {
+  let old = Paster.pasteboard
+  let pb = NSPasteboard(name: .init("kopumi-template-terminal-\(UUID())"))
+  Paster.pasteboard = pb
+  defer {
+    Paster.pasteboard = old
+    pb.releaseGlobally()
+  }
+  try withTempStore { s in
+    let id = try s.upsert(textClip("ls {date}\u{200B}\n"), now: 1)
+    try s.setTemplate(id: id, true, now: 2)
+    let panel = PanelController(store: s, embedder: Embedder())
+    pasteTemplate(try s.clip(id: id)!, s, panel, target: "com.apple.Terminal", post: false)
+    let typed = pb.string(forType: .string) ?? ""
+    expect(
+      typed.hasPrefix("ls 2") && !typed.contains("\u{200B}") && !typed.hasSuffix("\n"), "cleaned")
   }
 }
 

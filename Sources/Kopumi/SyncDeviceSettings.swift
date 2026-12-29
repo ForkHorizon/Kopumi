@@ -86,9 +86,9 @@ struct DeviceRows: View {
       VStack(alignment: .leading, spacing: 8) {
         Text("Add a device").fontWeight(.medium)
         Text(
-          "In Kopumi on Android: Settings → Scan Pairing Code. On another Mac: copy the link and "
-            + "paste it in Settings → Sync. Both need the latest Kopumi. This Mac then asks you "
-            + "before anything is shared."
+          "On an iPhone: scan the code in Kopumi, or paste the link there. On Android: Settings → "
+            + "Scan Pairing Code. On another Mac: copy the link and paste it in Settings → Sync. "
+            + "All need the latest Kopumi. This Mac then asks you before anything is shared."
         )
         .font(.caption).foregroundStyle(.secondary)
         Text("Works once, for \(Text(timerInterval: Date.now...max(.now, open.until)))")

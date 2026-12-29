@@ -92,7 +92,7 @@ func checkDiffModel() async throws {
   let model = PanelModel(store: store, embedder: Embedder())
   model.reset()
   model.postPaste = false
-  let pb = NSPasteboard(name: .init("kopumi-check-diff"))
+  let pb = NSPasteboard(name: .init("kopumi-check-diff-\(UUID())"))
   let saved = Paster.pasteboard
   Paster.pasteboard = pb
   defer {

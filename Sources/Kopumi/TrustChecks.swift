@@ -67,7 +67,7 @@ func checkDoubleCopyMerge() async throws {
     undo.schedule = { _, work in timers.append(work) }
     undo.hud = { _, _, _ in }
     defer { undo.commitPending() }
-    let pb = NSPasteboard(name: .init("kopumi-check-double"))
+    let pb = NSPasteboard(name: .init("kopumi-check-double-\(UUID())"))
     defer { pb.releaseGlobally() }
     let pinned = try store.upsert(textClip("pinned note"), now: 1)
     try store.setPinned(id: pinned, true, now: 2)
@@ -131,6 +131,88 @@ func checkDoubleCopyMerge() async throws {
     pb.setString("copied since", forType: .string)
     undo.undo()
     precondition(pb.string(forType: .string) == "copied since", "a newer copy wins over undo")
+  }
+  try await checkInterruptedMerge()
+}
+
+/// Something copied while the merge was being saved: never overwritten, and the merge syncs.
+@MainActor
+private func checkInterruptedMerge() async throws {
+  try await withTempStores { store, capturer in
+    let w = Watcher(store: store, capturer: capturer)
+    let undo = UndoCenter()
+    undo.schedule = { _, _ in }
+    undo.hud = { _, _, _ in }
+    let pb = NSPasteboard(name: .init("kopumi-check-interrupted-\(UUID())"))
+    defer { pb.releaseGlobally() }
+    try store.upsert(textClip("older copy"), now: 1)
+    let b = try store.upsert(textClip("newer copy"), now: 2)
+    pb.clearContents()
+    pb.setString("newer copy", forType: .string)
+    w.captures = [
+      Watcher.Captured(
+        changeCount: pb.changeCount, id: b, storedAt: 1000.1, sourceApp: "app", sensitive: false)
+    ]
+    await w.mergeLatest(pressAt: 1000, pb: pb, frontmost: "app", undo: undo) {
+      pb.clearContents()
+      pb.setString("copied during the save", forType: .string)
+    }
+    precondition(pb.string(forType: .string) == "copied during the save", "a newer copy stays")
+    expect(try store.search("older newer", limit: 9).count == 1, "the merge was stored")
+    expect(undo.pending == nil && Store.hidden.withLock { $0.held.isEmpty }, "not held any more")
+  }
+  checkBorrowedClipboard()
+}
+
+/// What an undo puts back is the user's own copy, like after a chord: on this Mac only, not an
+/// echo, still forgotten, its cleaned link still pending. A clipboard macOS won't let Kopumi read
+/// is never put back empty (T04).
+@MainActor
+private func checkBorrowedClipboard() {
+  let pb = NSPasteboard(name: .init("kopumi-check-borrow-\(UUID())"))
+  let saved = (
+    Paster.pasteboard, Paster.onCleanWrite, Prefs.forgottenChangeCount, AccessGuard.shared,
+    Paster.cleanPending.withLock { $0 }
+  )
+  Paster.pasteboard = pb
+  var told = -1
+  Paster.onCleanWrite = { told = $0 }
+  defer {
+    (Paster.pasteboard, Paster.onCleanWrite) = (saved.0, saved.1)
+    (Prefs.forgottenChangeCount, AccessGuard.shared) = (saved.2, saved.3)
+    Paster.cleanPending.withLock { $0 = saved.4 }
+    pb.releaseGlobally()
+  }
+  let undo = UndoCenter()
+  undo.schedule = { _, _ in }
+  undo.hud = { _, _, _ in }
+  func paste() {
+    undo.pastedAI {
+      pb.clearContents()
+      pb.setString("AI result", forType: .string)
+    }
+  }
+  pb.clearContents()
+  pb.setString("mine", forType: .string)
+  Prefs.forgottenChangeCount = pb.changeCount
+  let link = Paster.CleanPending(changeCount: pb.changeCount, text: "clean", removed: 1)
+  Paster.cleanPending.withLock { $0 = link }
+  let echoes = Paster.recentWrites
+  paste()
+  let undone = undo.undo()
+  let count = pb.changeCount
+  let forgotten = Prefs.forgottenChangeCount
+  Prefs.forgottenChangeCount = saved.2  // explicit: a crash mid-check must not keep it
+  precondition(undone && pb.string(forType: .string) == "mine", "the clipboard is back")
+  precondition(forgotten == count && Paster.lastWrite == count && told == count, "ours, forgotten")
+  precondition(Paster.cleanPending.withLock { $0?.changeCount } == count, "still pasted cleaned")
+  precondition(Paster.recentWrites == echoes, "a real re-copy of it counts")
+  for state in [AccessState.asks, .denied, .deniedSuspected] {
+    let access = AccessGuard(read: { .default })
+    access.force(state)
+    AccessGuard.shared = access
+    paste()
+    precondition(undo.pending == nil, "\(state): not read, so nothing to put back")
   }
 }
 
@@ -220,7 +302,7 @@ func checkPairingLinkSecret() throws {
     relay: URL(string: "https://relay.example.com")!, account: UUID().uuidString.lowercased(),
     secret: randomBytes(16), inviterPub: randomBytes(32))
   precondition(isSensitive(invite.link), "an invite is a secret")  // T39
-  let pb = NSPasteboard(name: .init("kopumi-check-link"))
+  let pb = NSPasteboard(name: .init("kopumi-check-link-\(UUID())"))
   defer { pb.releaseGlobally() }
   copySecret(link, to: pb)
   precondition(pb.string(forType: .string) == link, "link copied")

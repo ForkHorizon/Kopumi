@@ -23,6 +23,18 @@ func checkSemanticMerge() throws {
   expect(VectorIndex.topK(mx, query: [0, 1], k: 1, minScore: 0).map(\.id) == ["r"], "k limit")
   expect(VectorIndex.topK(mx, query: [1, 0, 0], k: 5, minScore: 0).isEmpty, "other dim: nothing")
 
+  // real vectors all point much the same way: only what stands out for the query counts
+  let near: [(String, Float)] = [("cat", 0.78), ("tax", 0.66), ("bus", 0.65), ("sql", 0.67)]
+  let real = VectorIndex.Matrix(
+    ids: near.map(\.0), values: near.flatMap { [$0.1, (1 - $0.1 * $0.1).squareRoot()] }, dim: 2)
+  let out = VectorIndex.topK(real, query: [1, 0], k: 5, minScore: nil).map(\.id)
+  expect(out == ["cat"], "no unrelated clips at 0.65: \(out)")
+  let alone = VectorIndex.Matrix(ids: ["only"], values: [0.7, 0.71], dim: 2)
+  expect(
+    VectorIndex.topK(alone, query: [1, 0], k: 5, minScore: nil).count == 1, "nothing beside it")
+  expect(PanelModel.meaningLimit(SearchQuery("pet resting")) == 30, "no filter")
+  expect(PanelModel.meaningLimit(SearchQuery("pet type:url")) > 30, "a filter: more read before it")
+
   var lru = LRU<Int>(capacity: 2)
   lru.set("a", 1)
   lru.set("b", 2)

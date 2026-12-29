@@ -105,7 +105,9 @@ enum FixGate {
   }
 
   /// "not", "never", "don't" (also typed "dont"): one more or less turns the meaning around.
-  /// ponytail: English only; a lost "nicht" or "не" is caught only by the other rules.
+  /// ponytail: one set for six languages: a word that means something else in another one only
+  /// makes a fix ask first. No French "ne": adding the missing one is a usual fix. Any other
+  /// language is left to the other rules.
   private static func negations(_ s: String) -> Int {
     tokens(s.lowercased()).filter {
       negative.contains($0.filter { $0 != "'" && $0 != "’" })
@@ -115,6 +117,17 @@ enum FixGate {
     "not", "no", "never", "none", "nobody", "nothing", "nor", "without", "cannot", "dont",
     "doesnt", "didnt", "cant", "couldnt", "wont", "wouldnt", "shouldnt", "isnt", "arent", "wasnt",
     "werent", "hasnt", "havent", "hadnt", "mustnt", "neednt", "aint",
+    // German
+    "nicht", "nichts", "nie", "niemals", "niemand", "kein", "keine", "keinen", "keinem", "keiner",
+    "keines", "ohne", "weder",
+    // French
+    "pas", "jamais", "rien", "aucun", "aucune", "sans",
+    // Spanish
+    "nunca", "jamás", "nada", "nadie", "ningún", "ninguno", "ninguna", "tampoco", "sin", "ni",
+    // Polish ("nie" is above)
+    "nic", "nigdy", "nikt", "żaden", "żadna", "żadne", "bez", "ani",
+    // Russian
+    "не", "нет", "ни", "никогда", "ничего", "никто", "нельзя", "без",
   ]
 
   /// "accept" → "reject": another word, not a spelling of the same one. Short words change

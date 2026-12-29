@@ -49,7 +49,7 @@ func checkGhostExpiry() {
 /// What `Watcher.read` reports for each kind of copy (the watchdog's input).
 @MainActor
 func checkReadOutcomes() {
-  let pb = NSPasteboard(name: .init("kopumi-check-outcomes"))
+  let pb = NSPasteboard(name: .init("kopumi-check-outcomes-\(UUID())"))
   defer { pb.releaseGlobally() }
   func outcome(_ app: String? = nil) -> String {
     switch Watcher.read(pb, sourceApp: app) {

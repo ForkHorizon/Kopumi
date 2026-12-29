@@ -155,6 +155,163 @@
     {
       "text": "Authorization: Bearer 1b4e28ba-2fa1-41d2-883f-0016d3cca427",
       "secretKind": "token"
+    },
+    {
+      "text": "DB_HOST=db\nDB_PASSWORD=Zx9#kLm2$vQ7\nDEBUG=1",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "password: Zx9#kLm2$vQ7",
+      "secretKind": "password"
+    },
+    {
+      "text": "Password: hunter2",
+      "secretKind": "password"
+    },
+    {
+      "text": "user: bob, pwd=x9y8z7.",
+      "secretKind": "password"
+    },
+    {
+      "text": "{\"password\": \"hunter2\"}",
+      "secretKind": "password"
+    },
+    {
+      "text": "db.password=hunter2",
+      "secretKind": "password"
+    },
+    {
+      "text": "Пароль: qwerty12",
+      "secretKind": "password"
+    },
+    {
+      "text": "password: 48291020",
+      "secretKind": "password"
+    },
+    {
+      "text": "SECRET=Winter+2024",
+      "secretKind": "password"
+    },
+    {
+      "text": "my_postgres://user:pass@host",
+      "secretKind": "password"
+    },
+    {
+      "text": "correcthorsebatterystaplecorrecthorsebattery1bX+",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Welcome+2024",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Wx7(kPq2Lm",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Abc123+x",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "P@ssw0rd1",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Summer2024!",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Password1!",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Berlin1950*",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Qw7)rT(2pLm",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "aB3:xYzQw",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "Hello#World1",
+      "secretKind": "password",
+      "label": "•••• password"
+    },
+    {
+      "text": "whsec_q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5e",
+      "secretKind": "webhook secret",
+      "label": "whsec_…gU5e"
+    },
+    {
+      "text": "ASIAIOSFODNN7EXAMPLE",
+      "secretKind": "AWS key",
+      "label": "ASIA…MPLE"
+    },
+    {
+      "text": "ya29.a0q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oIq8Zt",
+      "secretKind": "Google token",
+      "label": "ya29.…q8Zt"
+    },
+    {
+      "text": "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",
+      "secretKind": "Google client secret",
+      "label": "GOCSPX-…6hJ1"
+    },
+    {
+      "text": "AGE-SECRET-KEY-1Q8ZTR2MVX7LPN4SKW9YBC3DF6HJ1GU5EA0OIQ8ZTR2MVX7LPN4SKW9YBC3",
+      "secretKind": "age key",
+      "label": "AGE-SECRET-KEY-…YBC3"
+    },
+    {
+      "text": "https://hooks.slack.com/services/T0000/B0000/q8ZtR2mVx7LpN4sKw9YbC3dF",
+      "secretKind": "Slack webhook"
+    },
+    {
+      "text": "otpauth://totp/Acme:bob?secret=JBSWY3DPEHPK3PXP&issuer=Acme",
+      "secretKind": "authenticator link"
+    },
+    {
+      "text": "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none",
+      "secretKind": "private key"
+    },
+    {
+      "text": "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+      "secretKind": "private key"
+    },
+    {
+      "text": "[Peer]\nPrivateKey = q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU5eA0oIq8ZtR2m=",
+      "secretKind": "API key"
+    },
+    {
+      "text": "redis://:hunter2@cache.example.com:6379/0",
+      "secretKind": "password"
+    },
+    {
+      "text": "5555 5555 5555 4444",
+      "secretKind": "card"
+    },
+    {
+      "text": "378282246310005",
+      "secretKind": "card"
+    },
+    {
+      "text": "6011111111111117",
+      "secretKind": "card"
     }
   ],
   "notSensitive": [
@@ -182,6 +339,31 @@
     "MAIN_CLASS=com.daliys.kopumi.MainActivity",
     "GIT_COMMIT=3f786850e387550fdab836ed7e6dc881de23001b",
     "author: q8ZtR2mVx7LpN4sKw9YbC3dF",
+    "getUserByID(42)",
+    ".lineSpacing(3)",
+    "Button1:hover",
+    "Ctrl+Shift+F5",
+    "C:\\Users\\Bob1",
+    "John(2nd)",
+    "React@18.2.0",
+    "git@github.com:Org/Repo1.git",
+    "Me1@Example.com",
+    "$0.createdAt1",
+    "pub.base64EncodedString(),",
+    "UInt8(clamping:",
+    "https://blog.example.com/flask-login-tutorial-for-beginners-2024",
+    "sk-learn-tutorial-for-beginners",
+    "risk-assessment-template-v2-final",
+    "4006381333931",
+    "356938035643809",
+    "password: String",
+    "password: required",
+    "let password = config.db1.password",
+    "password: getPass1()",
+    "password=$DB_PASS1",
+    "parseHTTPResponse2(XMLBody)",
+    "NODE_OPTIONS=--max-old-space-size=8192",
+    "password: hunter2 is only an example in this long text. is only an example in this long text. is only an example in this long text. is only an example in this long text. is only an example in this long text. is only an example in this long text. is only an example in this long text. is only an example in this long text. is only an example in this long text. ",
     {
       "text": "q8ZtR2mVx7LpN4sKw9YbC3dF",
       "sourceApp": "com.apple.Safari"
@@ -297,6 +479,354 @@
     {
       "text": "zip\u000bcode 48291",
       "code": "48291"
+    },
+    {
+      "text": "Your verification code is: 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Verification code\n482913",
+      "code": "482913"
+    },
+    {
+      "text": "Your Uber code is 4829. Never share this code.",
+      "code": "4829"
+    },
+    {
+      "text": "482913 es tu código de verificación",
+      "code": "482913"
+    },
+    {
+      "text": "Код подтверждения 4829",
+      "code": "4829"
+    },
+    {
+      "text": "Введите код 4829",
+      "code": "4829"
+    },
+    {
+      "text": "4829 — ваш код для входа",
+      "code": "4829"
+    },
+    {
+      "text": "4829 - код подтверждения",
+      "code": "4829"
+    },
+    {
+      "text": "Никому не говорите код 1234",
+      "code": "1234"
+    },
+    {
+      "text": "Your code to sign in to Acme is 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Security code: 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Your OTP for login is 482913",
+      "code": "482913"
+    },
+    {
+      "text": "482913 is the OTP for your transaction",
+      "code": "482913"
+    },
+    {
+      "text": "OTP is 482913 for txn of INR 5000",
+      "code": "482913"
+    },
+    {
+      "text": "Kod weryfikacyjny: 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Twój kod autoryzacyjny to 4829",
+      "code": "4829"
+    },
+    {
+      "text": "Votre code est 4829",
+      "code": "4829"
+    },
+    {
+      "text": "Votre code de vérification est 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Use 482913 to log in to Acme",
+      "code": "482913"
+    },
+    {
+      "text": "Your one-time password (OTP) is 482913",
+      "code": "482913"
+    },
+    {
+      "text": "PIN-код: 7731",
+      "code": "7731"
+    },
+    {
+      "text": "Ваш код: 123-456",
+      "code": "123-456"
+    },
+    {
+      "text": "Your Google verification code is G-482913",
+      "code": "G-482913"
+    },
+    {
+      "text": "Dein Sicherheitscode ist 482913",
+      "code": "482913"
+    },
+    {
+      "text": "[Acme] Code 482913 expires in 5 minutes",
+      "code": "482913"
+    },
+    {
+      "text": "Your login code:\n\n482 913",
+      "code": "482 913"
+    },
+    {
+      "text": "Your code is 482913\n@example.com #482913",
+      "code": "482913"
+    },
+    {
+      "text": "Ваш код для входа в Банк: 4829",
+      "code": "4829"
+    },
+    {
+      "text": "Your verification code for Acme: 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Your code - 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Apple ID Code is: 482913. Don't share it",
+      "code": "482913"
+    },
+    {
+      "text": "Your code expires in 10 minutes: 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Here is your code. 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Your verification code: **482913**",
+      "code": "482913"
+    },
+    {
+      "text": "**482913** is your verification code",
+      "code": "482913"
+    },
+    {
+      "text": "Seu código é 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Votre code de vérification est le 482913",
+      "code": "482913"
+    },
+    {
+      "text": "Код подтверждения операции: 4829",
+      "code": "4829"
+    },
+    {
+      "text": "Verification code: \"482913\"",
+      "code": "482913"
+    },
+    {
+      "text": "Verification code (valid 10 min): 482913",
+      "code": "482913"
+    },
+    {
+      "text": "482913 is OTP for login",
+      "code": "482913"
+    },
+    {
+      "text": "48291 is your promo code",
+      "code": null
+    },
+    {
+      "text": "20451 is your zip code",
+      "code": null
+    },
+    {
+      "text": "48213 is your discount code for today",
+      "code": null
+    },
+    {
+      "text": "Use 8443 to log in to the admin console",
+      "code": null
+    },
+    {
+      "text": "Enter 5000 to confirm the amount",
+      "code": null
+    },
+    {
+      "text": "use 8080 for authentication server",
+      "code": null
+    },
+    {
+      "text": "Process exited with code 1234",
+      "code": null
+    },
+    {
+      "text": "Use code 20451 for 20% off",
+      "code": null
+    },
+    {
+      "text": "Fixed your code. 48213 is next",
+      "code": null
+    },
+    {
+      "text": "Code review for ticket 48213 is done, please merge",
+      "code": null
+    },
+    {
+      "text": "The code review for ticket 48213 is done",
+      "code": null
+    },
+    {
+      "text": "The codebase has 12000 lines now",
+      "code": null
+    },
+    {
+      "text": "Please verify invoice 20451 before Friday",
+      "code": null
+    },
+    {
+      "text": "Please review the code in PR 4821 before Friday, thanks!",
+      "code": null
+    },
+    {
+      "text": "Verified 15000 users this week",
+      "code": null
+    },
+    {
+      "text": "Kodak 5222 film",
+      "code": null
+    },
+    {
+      "text": "Codex used 12000 tokens",
+      "code": null
+    },
+    {
+      "text": "Invoice 20261229 - verified by Ann, total 4500 EUR",
+      "code": null
+    },
+    {
+      "text": "The building code requires 1200 mm clearance",
+      "code": null
+    },
+    {
+      "text": "Посмотри код в задаче 4821, пожалуйста",
+      "code": null
+    },
+    {
+      "text": "The code is 4821 lines long",
+      "code": null
+    },
+    {
+      "text": "This error code 4821 means timeout",
+      "code": null
+    },
+    {
+      "text": "exit code 1234",
+      "code": null
+    },
+    {
+      "text": "Merged 48213, the code is clean",
+      "code": null
+    },
+    {
+      "text": "48213 is your ticket, please fix the code style",
+      "code": null
+    },
+    {
+      "text": "Codes for rooms 1204 and 1305 changed",
+      "code": null
+    },
+    {
+      "text": "Ticket 48213: code cleanup",
+      "code": null
+    },
+    {
+      "text": "Pin the version to 48213",
+      "code": null
+    },
+    {
+      "text": "He wrote code from 1998 to 48213",
+      "code": null
+    },
+    {
+      "text": "My code broke after commit 4821377",
+      "code": null
+    },
+    {
+      "text": "Discuss code freeze on 12345",
+      "code": null
+    },
+    {
+      "text": "Building 4829 verification pending",
+      "code": null
+    },
+    {
+      "text": "Проверка кода 48213 завершена",
+      "code": null
+    },
+    {
+      "text": "Verification of order 482913 failed",
+      "code": null
+    },
+    {
+      "text": "Product code: 482913",
+      "code": null
+    },
+    {
+      "text": "Order 482913 needs a code from support",
+      "code": null
+    },
+    {
+      "text": "verify 482913",
+      "code": null
+    },
+    {
+      "text": "Pinned 4821 items",
+      "code": null
+    },
+    {
+      "text": "one-time payment of 4500 received",
+      "code": null
+    },
+    {
+      "text": "Can you explain code 200 and 4040 on port 8080",
+      "code": null
+    },
+    {
+      "text": "The source code: 48213",
+      "code": null
+    },
+    {
+      "text": "Use 48213 for the invoice",
+      "code": null
+    },
+    {
+      "text": "Room 4821, dress code: smart",
+      "code": null
+    },
+    {
+      "text": "Ask Tom for the code, his extension is 4821",
+      "code": null
+    },
+    {
+      "text": "I pushed code to PR 48213",
+      "code": null
+    },
+    {
+      "text": "Code on line 48213 fails",
+      "code": null
     },
     {
       "text": "2024",

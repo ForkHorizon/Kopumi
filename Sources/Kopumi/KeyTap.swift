@@ -286,17 +286,14 @@ enum KeyTap {
     }
     if type == .flagsChanged { setCmdDown(event.flags.contains(.maskCommand)) }
     // ⌘⌥Z is swallowed only while an undo is pending (≤ 8 s); otherwise the app gets it.
-    if type == .keyDown,
-      isGlobalUndo(
-        keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags,
-        autorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-        zKey: zKeyCode.load(ordering: .relaxed),
-        pending: nowNs() <= undoUntil.load(ordering: .relaxed))
-    {
+    let undo = undoKey(
+      type, event, pending: nowNs() <= undoUntil.load(ordering: .relaxed),
+      zKey: zKeyCode.load(ordering: .relaxed))
+    if undo.run {
       undoUntil.store(0, ordering: .relaxed)
       toMain { onUndo() }
-      return nil
     }
+    if undo.swallow { return nil }
     // T30: the queue chord, Esc, ⌘Z (observed only); T31: transform chords (swallowed)
     if type == .keyDown { observeQueueKey(event, panel: machine.panelVisible) }
     let busy = machine.panelVisible || machine.state != .idle
@@ -306,7 +303,7 @@ enum KeyTap {
     if type == .keyDown, isPlainCmd(cKeyCode, event) || isPlainCmd(xKeyCode, event) {
       let at = ProcessInfo.processInfo.systemUptime
       let app = frontmost.withLock { $0.bundle }
-      let double = isPlainCmd(cKeyCode, event) && copyTap.press(at: at)
+      let double = copyTap.press(at: at, copy: isPlainCmd(cKeyCode, event))
       if double { mergeCopyHold() }  // no actions on top
       // observe only: the copy itself always goes through, and nothing here waits on main
       Task { @MainActor in onCopy(app, at, double) }

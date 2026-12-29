@@ -12,10 +12,10 @@ final class PanelModel: ObservableObject {
   }
   /// `reset()` clears the query itself: no refresh of its own for that.
   private var resetting = false
-  @Published private(set) var clips: [Clip] = []
+  @Published var clips: [Clip] = []
   /// T17: where the meaning-only hits start, below the "Related" divider (= the keyword count once
   /// they merged; nil before). Keyword rows above it never move.
-  @Published private(set) var relatedStart: Int?
+  @Published var relatedStart: Int?
   @Published var selection = 0 { didSet { if selection != oldValue { resetAction() } } }
   /// Copies still being stored: one blurred row each, never any text (it may be a secret).
   @Published private(set) var pending = 0
@@ -191,7 +191,7 @@ final class PanelModel: ObservableObject {
     pending = max(0, pending + delta)
     guard delta < 0, focus == .clips, !typesText, running == nil, result == nil, consent == nil
     else { return }
-    if armed { refreshOnDisarm = true } else { refresh() }
+    if armed { refreshOnDisarm = true } else { refreshInPlace() }
   }
 
   /// Only whitespace changed: the same list. A trailing space fires a pending meaning search now.
@@ -207,6 +207,7 @@ final class PanelModel: ObservableObject {
     refreshOnDisarm = false
     disarm()  // a new list (typing, delete, pin): the armed row may be gone
     let (q, keyword) = keywordHits(prefetched)  // T25: with the pills, or the implicit kind
+    freshenFacets()
     clips = arrange(keyword, q, suggested: suggested)  // T23 live code first, T24 suggestions
     relatedStart = nil
     selection = 0
@@ -225,7 +226,7 @@ final class PanelModel: ObservableObject {
     semanticTask = Task {
       if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }  // debounce typing
       guard !Task.isCancelled else { return }
-      let ids = await index.search(q.text, embedder: embedder, limit: 30)
+      let ids = await index.search(q.text, embedder: embedder, limit: Self.meaningLimit(q))
       guard !Task.isCancelled else { return }
       semanticTask = nil
       mergeIn(Self.liveMeaning(ids: ids, store: store, q))
@@ -281,8 +282,7 @@ final class PanelModel: ObservableObject {
     armedId = nil
     if refreshOnDisarm {
       refreshOnDisarm = false
-      refresh()  // newer than any deferred merge
-      return
+      refreshInPlace()  // a merge that waited too lands below it
     }
     if let m = deferredMerge {
       deferredMerge = nil

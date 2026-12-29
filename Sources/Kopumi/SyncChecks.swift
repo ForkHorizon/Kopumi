@@ -461,7 +461,7 @@ func checkSyncRelay(_ relay: URL) async throws {
     NewClip(
       kind: .image, text: nil, contentHash: Watcher.hash("image", png), blobs: [("public.png", png)]
     ))
-  await a.syncNow()
+  await a.runToEnd()
   await b.syncNow()
   try await settleBlobs(b)  // T14: pictures follow the sync run
   let got = try b.store.blobs(id: img)
@@ -470,6 +470,7 @@ func checkSyncRelay(_ relay: URL) async throws {
     "B got the picture: \(b.state)")
 
   try await checkTextBeforePictures(a, b)
+  try await checkUploadsBesideRuns(a, b)  // (DataChecks.swift)
   try await checkLanTransfer(a, b)  // T49 (LanChecks.swift)
   try await checkCodeNeverSyncs(a, b)  // T23
 
@@ -535,7 +536,7 @@ private func checkTextBeforePictures(_ a: Sync, _ b: Sync) async throws {
     encoded(testImage(1200, 800, noise: true), .png), uti: "public.png", sourceApp: "x")!
   let picId = try a.store.upsert(pic)
   let urlId = try a.store.upsert(clip("https://example.com/after-the-picture"))
-  await a.syncNow()
+  await a.runToEnd()
   let gate = Gate()
   let real = b.fetcher.fetch
   b.fetcher.fetch = { id, progress in

@@ -30,6 +30,7 @@ func checkPasteQueue() {
   withQueue(checkQueueSteps)
   withQueue(checkQueueEnds)
   withQueue(checkQueuePassthrough)
+  withQueue(checkQueueNewerCopy)
   print("paste queue checks passed")
 }
 
@@ -182,6 +183,62 @@ private func checkQueueEnds(_ q: PasteQueue, _ c: Clock, _ pb: NSPasteboard) {
   c.t += 1
   q.end(.esc)
   expect(text() == "y", "a concealed clipboard is never restored")
+}
+
+/// A copy made while a queue pastes is what comes back; "Paste all" shortens a code's life; a
+/// forgotten clip leaves the queue; a clipboard Kopumi may not read is left as the queue wrote it.
+@MainActor
+private func checkQueueNewerCopy(_ q: PasteQueue, _ c: Clock, _ pb: NSPasteboard) {
+  func text() -> String? { pb.string(forType: .string) }
+  func copy(_ s: String) {
+    pb.clearContents()
+    pb.setString(s, forType: .string)
+  }
+  func finish() {
+    c.t += 5
+    q.end(.exhausted, restoreNow: true)
+  }
+  let abc = ["a", "b", "c"].map { (qclip($0), [Blob]()) }
+  q.start(items: abc)
+  q.pasteNext()
+  copy("newer")
+  q.pasteNext()
+  q.pasteNext()
+  finish()
+  expect(text() == "newer", "the user's newer copy: \(text() ?? "nil")")
+  q.start(items: abc)
+  copy("newest")
+  q.pasteAll(target: nil, post: false)
+  q.flushRestore()
+  expect(text() == "newest", "also after Paste all")
+
+  let expire = Paster.onCodePaste
+  var codes: [String] = []
+  Paster.onCodePaste = { codes.append($0) }
+  let otp = Clip(id: "otp", kind: .otp, text: "123456", sensitive: true)
+  q.start(items: [(qclip("x"), []), (otp, [])])
+  q.pasteAll(target: nil, post: false)
+  Paster.onCodePaste = expire
+  expect(codes == ["otp"], "a code pasted by Paste all goes soon")
+  q.flushRestore()
+
+  q.start(items: abc)
+  q.pasteNext()
+  q.drop(["a", "b"])
+  expect(q.state.items.map(\.clip.id) == ["c"] && q.state.peek?.clip.id == "c", "forgotten: gone")
+  q.key(.undo)
+  expect(q.state.cursor == 0, "nothing pasted to step back to")
+  q.drop(["c"])
+  expect(q.state.isExhausted && !q.pasteNext(), "nothing left to paste")
+  finish()
+
+  let access = AccessGuard.shared
+  AccessGuard.shared = AccessGuard(read: { .alwaysDeny })
+  q.start(items: abc)
+  q.pasteNext()
+  finish()
+  AccessGuard.shared = access
+  expect(text() == "a", "never an empty clipboard put back")
 }
 
 private func checkQueueState() {

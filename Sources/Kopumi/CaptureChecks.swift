@@ -46,7 +46,7 @@ private func same(_ got: NewClip?, _ want: NewClip?, _ what: String) {
 /// `build(snapshot(pb))` gives exactly the clip the one-step capture gave before T02.
 @MainActor
 func checkCaptureParity() throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-parity"))
+  let pb = NSPasteboard(name: .init("kopumi-check-parity-\(UUID())"))
   defer { pb.releaseGlobally() }
   let rtf = Data("{\\rtf1 hi}".utf8)
   // Text with rich text kept.
@@ -154,7 +154,7 @@ private func checkCaptureParityFiles(_ pb: NSPasteboard, png: Data) throws {
 /// A 10 MB copy: the main-thread part only reads the pasteboard; the Capturer builds and stores it.
 @MainActor
 func checkCaptureOffMain() async throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-offmain"))
+  let pb = NSPasteboard(name: .init("kopumi-check-offmain-\(UUID())"))
   defer { pb.releaseGlobally() }
   let big = String(repeating: "lorem ipsum dolor sit amet 0123456789\n", count: 10_000_000 / 38)
   pb.clearContents()
@@ -190,7 +190,7 @@ func checkCaptureOffMain() async throws {
 @MainActor
 func checkCaptureQueue() async throws {
   try await withTempStores { store, capturer in
-    let pb = NSPasteboard(name: .init("kopumi-check-queue"))
+    let pb = NSPasteboard(name: .init("kopumi-check-queue-\(UUID())"))
     defer { pb.releaseGlobally() }
     @MainActor func snap(_ t: String) -> PasteSnapshot {
       pb.clearContents()

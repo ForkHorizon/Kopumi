@@ -62,7 +62,12 @@ final class LanPeer: ObservableObject {
   func update(now: Int64 = nowMs()) {
     guard enabled(), let a = sync.account else { return stop() }
     let name = LanWire.name(a.lanKey, now: now)
-    if self.name != nil, name != self.name { stop() }  // nil after a failure: `retryAt` stays
+    // A new day: announced under its new name. Only the listener goes; a transfer that is running
+    // and the peers found stay. (nil after a failure: `retryAt` stays.)
+    if self.name != nil, name != self.name {
+      listener?.cancel()
+      listener = nil
+    }
     guard now >= retryAt else { return }
     self.name = name
     // "Only receive": nothing leaves this Mac, over the LAN neither.
@@ -293,7 +298,7 @@ final class LanPeer: ObservableObject {
     return c.kind == .image || c.kind == .files
   }
 
-  /// The blob as `uploadBlobs` would send it; read here, encoded and sealed off the main actor.
+  /// The blob as `Sync.upload` would send it; read here, encoded and sealed off the main actor.
   static func sealed(_ id: String, store: Store, account: SyncAccount) async -> Data? {
     guard let clip = try? store.clip(id: id), let blobs = try? store.blobs(id: id), !blobs.isEmpty
     else { return nil }

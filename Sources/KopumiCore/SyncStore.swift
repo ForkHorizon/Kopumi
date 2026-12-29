@@ -160,6 +160,7 @@ extension Store {
         return nil
       }
       var absorbed: String?  // T27: the local twin this record replaces
+      var picture: [Blob] = []  // and its picture or rich text
       var took: SyncRecord?
       let twin = r.deleted ? nil : try self.twin(of: r)
       // A local secret never gives way to an unflagged copy: whichever row stays is flagged.
@@ -170,6 +171,7 @@ extension Store {
           r.makeTombstone()
           push = true
         } else {
+          picture = try inherited(r.id, from: twin, secret: secret)
           try tombstone(where: "id=?", [twin.id], now: now)
           absorbed = twin.id
         }
@@ -183,6 +185,7 @@ extension Store {
           UPDATE clips SET copiedAt=max(copiedAt, coalesce((SELECT copiedAt FROM clips WHERE id=?), 0))
             WHERE id=?
           """, [absorbed, r.id])
+        for b in picture { try saveBlob(id: r.id, uti: b.uti, data: b.data) }
       }
       try run("COMMIT")
       if push, hlc.used(t) { try saveClock() }
@@ -203,6 +206,15 @@ extension Store {
       twin = (self.text($0, 0)!, sqlite3_column_int($0, 1) != 0)
     }
     return twin
+  }
+
+  /// What `id` takes over from the local twin it replaces: its picture or rich text, if it has none
+  /// (only this device may have the bytes). Nothing for a row that is a secret only now.
+  private func inherited(_ id: String, from twin: (id: String, secret: Bool), secret: Bool) throws
+    -> [Blob]
+  {
+    guard !secret || twin.secret, try blobs(id: id).isEmpty else { return [] }
+    return try blobs(id: twin.id)
   }
 
   /// Writes a merged record (applyRemote's last step); a tombstone is never stored as a secret.
@@ -238,7 +250,7 @@ extension Store {
       [
         r.id, r.createdAt, r.updatedAt, r.lastUsedAt, r.deviceId, r.kind, r.sourceApp, r.text,
         // A secret is searchable by a synthetic title only (another device's title may quote it).
-        secret ? secretTitle(kind: kind, app: appDisplayName(r.sourceApp)) : r.title,
+        secret ? secretTitle(kind: kind, app: r.sourceApp.flatMap(AppNames.name)) : r.title,
         r.meta, r.contentHash, r.pinned, r.derivedFrom, r.deleted, r.extraColumn,
         r.pinnedAt, r.titleAt, r.titleSrc, r.lastUsedBy,
         secret ? nil : r.name, r.nameAt, r.template && !secret, r.templateAt,  // T47
@@ -335,4 +347,11 @@ extension Store {
     if found { try setKV("via:" + contentHash, "universal-clipboard") }
     return found
   }
+}
+
+/// The picture to upload next, of the waiting `rows` (oldest first): one that was just copied, else
+/// the oldest. Over its limit the relay drops what went up first, so in a long queue (a new account)
+/// the newest have to go up last.
+public func nextPicture(_ rows: [SyncRecord], now: Int64 = nowMs()) -> SyncRecord? {
+  rows.last { $0.updatedAt > now - 600_000 } ?? rows.first
 }

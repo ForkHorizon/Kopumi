@@ -261,7 +261,10 @@ actor AgentDesk {
     let keyword = try store.search(q, limit: Self.readAhead)
     guard q.text.count >= 3, let index else { return keyword }
     let (first, done) = AsyncStream<[String]>.makeStream()
-    Task { [embedder] in done.yield(await index.search(q.text, embedder: embedder, limit: 30)) }
+    Task { [embedder] in
+      let limit = PanelModel.meaningLimit(q)
+      done.yield(await index.search(q.text, embedder: embedder, limit: limit))
+    }
     Task {
       try? await Task.sleep(for: .seconds(2))
       done.finish()

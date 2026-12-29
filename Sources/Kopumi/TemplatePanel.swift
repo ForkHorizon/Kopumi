@@ -310,12 +310,19 @@ struct TemplateNote: View {
 
 /// From the menu bar's menu: pasted at once, or the panel asks for its fields.
 @MainActor
-func pasteTemplate(_ clip: Clip, _ store: Store, _ panel: PanelController) {
+func pasteTemplate(
+  _ clip: Clip, _ store: Store, _ panel: PanelController, target: String? = menuTarget(),
+  post: Bool = true
+) {
   let recent = (try? store.recent(limit: 200)) ?? []
   guard let out = TemplateFiller.plain(clip, recent: recent) else {
     panel.show()
     return panel.model.fillIn(clip.id)
   }
   try? store.touch(id: clip.id)
-  Paster.paste(out, blobs: [])
+  Paster.paste(out, blobs: [], target: target, post: post)
 }
+
+/// Where a paste from the menu bar lands (the menu takes no focus): a terminal gets its safe text.
+@MainActor
+func menuTarget() -> String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }

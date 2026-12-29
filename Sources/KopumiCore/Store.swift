@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 public struct DBError: LocalizedError, Sendable {
   let message: String
   /// SQLite's primary result code (SQLITE_CORRUPT, SQLITE_BUSY, …); 0 when not from SQLite.
-  var code: Int32 = 0
+  public var code: Int32 = 0
 
   public init(message: String, code: Int32 = 0) {
     self.message = message
@@ -482,11 +482,11 @@ public final class Store: @unchecked Sendable {
     // An auto title is stamped with createdAt (T10): it never overrides a user's title or a newer one
     // from another device, and a new one still goes out (updatedAt grows, dirty).
     let fresh = """
-      (?2 IS NOT NULL AND coalesce(titleSrc, 'auto')='auto' AND titleAt<=createdAt AND title IS NOT ?2)
+      (?2 IS NOT NULL AND sensitive=0 AND coalesce(titleSrc, 'auto')='auto' AND titleAt<=createdAt AND title IS NOT ?2)
       """
     try stamped(
       """
-      UPDATE clips SET ocr=?3, enrichedAt=?4,
+      UPDATE clips SET ocr=CASE WHEN sensitive=0 THEN ?3 END, enrichedAt=?4,
         updatedAt=CASE WHEN \(fresh) THEN max(?1, updatedAt + 1) ELSE updatedAt END,
         dirty=CASE WHEN \(fresh) THEN 1 ELSE dirty END,
         titleAt=CASE WHEN \(fresh) THEN createdAt ELSE titleAt END,
@@ -499,7 +499,7 @@ public final class Store: @unchecked Sendable {
       try run(
         """
         INSERT OR REPLACE INTO embeddings(clipId, model, vec)
-        SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM clips WHERE id=? AND deleted=0)
+        SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM clips WHERE id=? AND deleted=0 AND sensitive=0)
         """, [id, e.model, e.vector.data, id])
     }
   }
@@ -532,7 +532,7 @@ public final class Store: @unchecked Sendable {
       id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
       title: text(st, 3), sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
       lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
-      lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false,
+      lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false, lastUsedBy: text(st, 8),
       lossy: sqlite3_column_int(st, 9) != 0, cloud: sqlite3_column_type(st, 10) != SQLITE_NULL,
       thumb: cloud?.t, bytes: cloud?.b.flatMap { Int($0) }, deviceId: text(st, 11),
       blobTypes: Set((text(st, 12) ?? "").split(separator: " ").map(String.init)),
@@ -544,7 +544,7 @@ public final class Store: @unchecked Sendable {
   }
 
   public func text(_ st: OpaquePointer, _ i: Int32) -> String? {
-    sqlite3_column_text(st, i).map { String(cString: $0) }
+    sqlite3_column_text(st, i).map { _ in String(decoding: blob(st, i), as: UTF8.self) }
   }
 
   public func blob(_ st: OpaquePointer, _ i: Int32) -> Data {
@@ -575,7 +575,7 @@ public final class Store: @unchecked Sendable {
       let idx = Int32(i + 1)
       switch arg {
       case nil: sqlite3_bind_null(st, idx)
-      case let v as String: sqlite3_bind_text(st, idx, v, -1, transient)
+      case let v as String: sqlite3_bind_text(st, idx, v, Int32(v.utf8.count), transient)
       case let v as Bool: sqlite3_bind_int(st, idx, v ? 1 : 0)
       case let v as Int64: sqlite3_bind_int64(st, idx, v)
       case let v as Int: sqlite3_bind_int64(st, idx, Int64(v))

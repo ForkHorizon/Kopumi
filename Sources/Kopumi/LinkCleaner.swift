@@ -10,6 +10,7 @@ enum LinkCleaner {
   static let global: Set<String> = [
     "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "mc_eid", "_hsenc", "_hsmi",
     "mkt_tok", "igshid", "yclid", "ysclid", "twclid", "ttclid", "li_fat_id",
+    "igsh", "srsltid", "gad_source",
   ]
   /// Any of these (or `expires` with `key-pair-id`) marks a signed link: it's never touched.
   static let signed: Set<String> = [
@@ -53,6 +54,7 @@ enum LinkCleaner {
     for m in finder.matches(in: text, range: scan).reversed() {
       // a link cut by the scan limit isn't whole: leave it
       if NSMaxRange(m.range) == scan.length, scan.length < ns.length { continue }
+      if runsOn(text, after: NSMaxRange(m.range)) { continue }
       let r = NSRange(
         location: m.range.location, length: trimLinkEnd(ns, m.range) - m.range.location)
       guard let (url, removed) = clean(ns.substring(with: r)) else { continue }
@@ -60,6 +62,19 @@ enum LinkCleaner {
       total += removed.count
     }
     return total == 0 ? nil : (ns as String, total)
+  }
+
+  /// A letter right behind the link (`utm_campaign=весна`): the link may well go on, so cutting a
+  /// tracker out of the part found would leave a broken one.
+  private static func runsOn(_ text: String, after end: Int) -> Bool {
+    let i = String.Index(utf16Offset: end, in: text)
+    guard i < text.endIndex else { return false }
+    switch text.unicodeScalars[i].properties.generalCategory {
+    case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+      .decimalNumber:
+      return true
+    default: return false
+    }
   }
 
   /// Kinds never cleaned: pictures, files, and code/JSON (a URL in code or config is meant as is).

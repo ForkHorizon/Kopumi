@@ -1,6 +1,6 @@
 // T31: direct transform chords. ⌥⇧⌘V pastes the live clipboard as plain text in every app; one
-// user-bound "Smart paste" chord cleans it first. Both opt-in. The clipboard is put back after,
-// and nothing is stored or synced. Settings and the recorder are in ChordSettings.swift.
+// user-bound "Smart paste" chord cleans it first, and converts Markdown where the target wants it
+// (T32). Both opt-in. The clipboard is put back after, and nothing is stored or synced. Settings and the recorder are in ChordSettings.swift.
 import AppKit
 import KopumiCore
 import Synchronization
@@ -111,22 +111,45 @@ extension KeyTap {
     return swallow
   }
 
+  nonisolated(unsafe) private static var undoKeys = ChordKeys()
+
+  /// Tap thread: whether this event is the global ⌘⌥Z (T18), and whether it runs the undo. The
+  /// chord's repeats and key-up are swallowed too: the undo is no longer pending by then, and the
+  /// app would get a ⌘⌥Z of its own.
+  static func undoKey(
+    _ type: CGEventType, _ e: CGEvent, pending: @autoclosure () -> Bool,
+    zKey: @autoclosure () -> UInt16
+  ) -> (swallow: Bool, run: Bool) {
+    guard type == .keyDown || type == .keyUp else { return (false, false) }
+    let r = undoKeys.handle(
+      keyDown: type == .keyDown, code: e.getIntegerValueField(.keyboardEventKeycode),
+      flags: e.flags, autorepeat: e.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+      decide: {
+        isGlobalUndo(keyCode: $0, flags: $1, autorepeat: false, zKey: zKey(), pending: pending())
+          ? .plain : nil  // any action: only whether there is one counts
+      })
+    return (r.swallow, r.run != nil)
+  }
+
   private static func runChord(_ action: ChordAction, target: String?) {
     let gate = CleanGate()
     (cleanGate, queuedGate) = (gate, true)  // queued: a fallback never posts a ⌘V of its own
     replay.armEmpty()
     Task { @MainActor in
       if gate.take() { ChordPaste.run(action, target: target) }
-      onTapThread { flushChord() }
+      onTapThread { flushChord(gate) }
     }
     let fallback = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 0.5, 0, 0, 0) {
-      _ in if gate.take() { flushChord() }
+      _ in if gate.take() { flushChord(gate) }
     }
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), fallback, .commonModes)
   }
 
   /// Tap thread: the keys typed behind the chord, after its paste, minus its own repeats and up.
-  private static func flushChord() {
+  /// Nothing once a newer paste holds the queue (`gate` isn't the one in force): a late chord must
+  /// not send that paste's keys early, nor swallow its ⌘V.
+  static func flushChord(_ gate: CleanGate) {
+    guard cleanGate === gate else { return }
     replay.drop {
       chordKeys.dropHeld(
         code: $0.getIntegerValueField(.keyboardEventKeycode), keyUp: $0.type == .keyUp,
@@ -145,6 +168,10 @@ enum ChordPaste {
   static var secureInput: () -> Bool = SecureInput.isOn
   static var showReceipt: (String) -> Void = { Toast.show(text: $0, seconds: 1.5) }  // T18 HUD
   static var restoreDelay: (String?) -> Double = { electron($0) ? 0.4 : 0.25 }
+  /// Whether history has this text as code: its HTML is an editor's (Panel.swift sets it).
+  static var storedAsCode: (String) -> Bool = { _ in false }
+  /// The page in front in a browser, ≤ 0.2 s (T32).
+  static var host: () -> String? = { webHost(pid: KeyTap.frontmost.withLock { $0.pid }) }
 
   /// Publishes the chord table now and whenever defaults change.
   static func track() {
@@ -193,16 +220,17 @@ enum ChordPaste {
     let out: Output? =
       switch action {
       case .plain: plainTransform(text, target: target)
-      // ponytail: no rich→Markdown yet (T32 isn't merged): formatted clips keep their formatting,
-      // except in a terminal, which only takes text (VS Code copies with HTML)
-      case .smart:
-        secret || (!isTerminal(target) && !types.isDisjoint(with: [.rtf, .rtfd, .html]))
-          ? nil : smartTransform(text, target: target)
+      case .smart: secret ? nil : smart(text, target: target, pb: pb)
       case .fix: nil
       }
-    guard let out, out.text != text || (action == .plain && !types.isSubset(of: plainTypes))
+    guard let out,
+      out.text != text || !out.rich.isEmpty
+        || (action == .plain && !types.isSubset(of: plainTypes))
     else { return post() }
-    guard swap(out.text, as: secret ? .secret : .own, delay: restoreDelay(target), pb: pb) else {
+    guard
+      swap(
+        out.text, rich: out.rich, as: secret ? .secret : .own, delay: restoreDelay(target), pb: pb)
+    else {
       return showReceipt("The clipboard is too large to paste this way")
     }
     if let line = receipt(action, out.notes) { showReceipt(line) }
@@ -224,8 +252,14 @@ enum ChordPaste {
       clean = Paster.cleanPending.withLock { $0 }
     }
 
+    /// For a restore nobody asked for by itself (queue, undo): not read at all while macOS blocks
+    /// or asks about reading (T04).
+    @MainActor static func ifAllowed(_ pb: NSPasteboard) -> Held? {
+      (AccessGuard.shared?.state ?? .ok) == .ok ? Held(pb) : nil
+    }
+
     @MainActor func putBack(_ pb: NSPasteboard) {
-      pb.restore(items, echo: false)  // the user's own copy: a real re-copy of it is still seen
+      pb.restore(items)
       Paster.onCleanWrite(pb.changeCount)  // not a new copy for the Watcher
       // T27: a forgotten clip put back stays forgotten (no capture at the next launch)
       if Prefs.forgottenChangeCount == changeCount { Prefs.forgottenChangeCount = pb.changeCount }
@@ -239,9 +273,11 @@ enum ChordPaste {
 
   /// `text` on the clipboard, ⌘V, and `delay` s later the clipboard back as it was, if it still
   /// holds our write. False (nothing written) when it's too large to put back.
-  static func swap(_ text: String, as mark: Mark, delay: Double, pb: NSPasteboard) -> Bool {
+  static func swap(
+    _ text: String, rich: [String: Data] = [:], as mark: Mark, delay: Double, pb: NSPasteboard
+  ) -> Bool {
     guard let mine = Held(pb) else { return false }
-    write(text, mark, to: pb)
+    write(text, rich, mark, to: pb)
     let wrote = pb.changeCount
     post()
     restoreGen += 1
@@ -262,11 +298,14 @@ enum ChordPaste {
 
   /// This Mac only (no Universal Clipboard), and ours: never captured. Not in the echo ring, so a
   /// real copy of the same text later is still stored.
-  private static func write(_ text: String, _ mark: Mark, to pb: NSPasteboard) {
+  private static func write(
+    _ text: String, _ rich: [String: Data], _ mark: Mark, to pb: NSPasteboard
+  ) {
     if mark == .secret {
       copySecret(text, to: pb)
     } else {
       pb.prepareForNewContents(with: .currentHostOnly)
+      for (type, data) in rich { pb.setData(data, forType: .init(type)) }
       pb.setString(text, forType: .string)
       pb.setString(Paster.bundleId, forType: Paster.sourceType)
       if mark == .passing {
@@ -281,6 +320,8 @@ enum ChordPaste {
   struct Output: Equatable {
     var text: String
     var notes: [String]
+    /// HTML and RTF next to the text, by type (Markdown source into Mail).
+    var rich: [String: Data] = [:]
   }
 
   /// ⌥⇧⌘V: the string only; terminals get their usual safe text (T20). Its notes are only what a
@@ -295,7 +336,6 @@ enum ChordPaste {
 
   /// Smart paste, deterministic only (no LLM on this path): links lose their trackers (not in code
   /// or JSON), outer whitespace goes, and a terminal gets JSON minified and its safe text.
-  /// ponytail: no rich→Markdown step yet; T32 (Markdown.swift) isn't merged. Add it after the links.
   nonisolated static func smartTransform(
     _ text: String, target: String?, clean: Bool = Prefs.terminalClean
   ) -> Output {
@@ -317,6 +357,37 @@ enum ChordPaste {
     let safe = clean ? terminalSafe(t) : (dropTrailingNewlines(t), 0)
     if safe.1 > 0 { notes.append(hiddenLabel(safe.1)) }
     return Output(text: safe.0, notes: notes)
+  }
+
+  /// Smart paste of `pb` into `target`; nil = the app's own ⌘V of the clipboard as it is.
+  /// `markdownOffer` decides (T32): formatted text becomes Markdown in an editor and on a site
+  /// where the user picked it twice, Markdown source becomes formatted text in Mail. A terminal
+  /// takes text only. Any other app gets formatted text untouched, or as cleaned plain text when a
+  /// link in it has trackers, like ↩ in the panel (T21).
+  static func smart(_ text: String, target: String?, pb: NSPasteboard) -> Output? {
+    let plain = smartTransform(text, target: target)
+    guard let target, !isTerminal(target) else { return plain }
+    let blobs = richTypes.compactMap { t in pb.data(forType: .init(t)).map { (uti: t, data: $0) } }
+    var clip = Clip(
+      id: "chord", kind: storedAsCode(text) ? .code : classify(text).kind, text: text,
+      sensitive: false)
+    clip.blobTypes = Set(blobs.map(\.uti))
+    let known = MarkdownSites.known(target) && MarkdownSites.remembered(target, host())
+    // on main: up to 100 KB, like a quick ↩ (`markdownPaste`)
+    if text.utf8.count <= 100_000, blobs.allSatisfy({ $0.data.count <= 100_000 }),
+      let o = markdownOffer(for: clip, target: target, remembered: known),
+      o.on || isCodeApp(target),
+      let r = convertForPaste(
+        o.offer, text: text, kind: clip.kind, blobs: blobs, cleanLinks: Prefs.cleanLinksOnPaste)
+    {
+      let (c, rich) = markdownVariant(clip, r)
+      return Output(
+        text: (c.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+        notes: [o.offer == .toMarkdown ? "Markdown" : "formatted from Markdown"],
+        rich: Dictionary(uniqueKeysWithValues: rich.map { ($0.uti, $0.data) }))
+    }
+    let formatted = !Set(pb.types ?? []).isDisjoint(with: [.rtf, .rtfd, .html])
+    return formatted && !isCodeApp(target) && LinkCleaner.forPaste(clip) == nil ? nil : plain
   }
 
   /// Whitespace outside strings removed; keys, numbers and escapes stay exactly as written

@@ -48,7 +48,7 @@ extension Store {
       if secret {
         out = uuidv7(now: now)
         let title = secretTitle(
-          kind: secretKind(text, sourceApp: row.app), app: appDisplayName(row.app))
+          kind: secretKind(text, sourceApp: row.app), app: row.app.flatMap(AppNames.name))
         // Copy (pin, derivedFrom, meta but its source kept), then tombstone the old id: drops blobs, frees the hash.
         try run(
           """

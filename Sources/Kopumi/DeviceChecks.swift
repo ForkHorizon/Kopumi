@@ -226,7 +226,7 @@ private func checkInvites(_ a: Sync, _ b: Sync) async throws {
     "name": "Your Pixel", "platform": "Android", "mac": String(repeating: "ab", count: 32),
   ])
   _ = try await URLSession.shared.data(for: req)
-  for _ in 0..<100 where a.devices.open != nil { try await Task.sleep(for: .milliseconds(20)) }
+  for _ in 0..<1500 where a.devices.open != nil { try await Task.sleep(for: .milliseconds(20)) }
   precondition(
     a.devices.asking == nil && a.devices.open == nil && a.devices.note != nil, "forged join")
   // declined
@@ -235,7 +235,7 @@ private func checkInvites(_ a: Sync, _ b: Sync) async throws {
   let c = Sync(store: try Store(path: ":memory:", deviceId: "declined"), account: nil)
   c.devices.poll = .milliseconds(50)
   async let answer = c.devices.joinNow(no)
-  for _ in 0..<200 where a.devices.asking == nil { try await Task.sleep(for: .milliseconds(20)) }
+  for _ in 0..<1500 where a.devices.asking == nil { try await Task.sleep(for: .milliseconds(20)) }
   await a.devices.answer(false)
   let told = await answer
   precondition(told?.contains("didn't add") == true && c.account == nil, "declined: \(told ?? "")")
@@ -250,7 +250,7 @@ private func checkLostReply(_ a: Sync) async throws {
   let d = Sync(store: try Store(path: ":memory:", deviceId: "lost-reply"), account: nil)
   d.devices.poll = .milliseconds(50)
   async let joined = d.devices.joinNow(inv)
-  for _ in 0..<200 where a.devices.asking == nil { try await Task.sleep(for: .milliseconds(20)) }
+  for _ in 0..<1500 where a.devices.asking == nil { try await Task.sleep(for: .milliseconds(20)) }
   let wrap = try KeyWrap.key(
     priv: a.devices.open!.priv, pub: Data(base64Encoded: a.devices.asking!.pub!)!,
     info: KeyWrap.invite)

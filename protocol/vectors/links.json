@@ -57,5 +57,10 @@
   {"in": "http://169.254.169.254/latest?utm_source=x", "out": null, "removed": 0},
   {"in": "http://100.64.1.2/?utm_source=x", "out": null, "removed": 0},
   {"in": "http://[fe80::1]/?fbclid=1", "out": null, "removed": 0},
-  {"in": "http://[::ffff:192.168.0.1]/?fbclid=1", "out": null, "removed": 0}
+  {"in": "http://[::ffff:192.168.0.1]/?fbclid=1", "out": null, "removed": 0},
+  {"in": "https://shop.example.ru/sale?utm_source=tg&utm_campaign=весна", "out": null, "removed": 0},
+  {"in": "https://shop.example.ru/sale?utm_campaign=весна&id=5", "out": null, "removed": 0},
+  {"in": "https://e.com/a?utm_source=x次の文", "out": null, "removed": 0},
+  {"in": "https://www.instagram.com/p/abc/?igsh=MzRl", "out": "https://www.instagram.com/p/abc/", "removed": 1},
+  {"in": "https://shop.example.com/lamp?srsltid=Afm&gad_source=1&id=5", "out": "https://shop.example.com/lamp?id=5", "removed": 2}
 ]

@@ -39,8 +39,9 @@ struct HoldMachine {
   static let repeatEveryNs: UInt64 = 1_000_000_000 / 12  // autorepeat: at most 12 steps/s
 
   /// `lostEvents`: the tap was off, so a V-up may never come. Otherwise (the panel closed) a V
-  /// still held after a commit stays swallowed until its key-up.
+  /// still held stays swallowed until its key-up: its repeats would each be a native paste.
   mutating func reset(lostEvents: Bool = false) {
+    if state == .pending || state == .holding { vHeld = true }
     state = .idle
     if lostEvents { vHeld = false }
   }

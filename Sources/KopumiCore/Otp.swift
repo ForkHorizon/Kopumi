@@ -20,17 +20,61 @@ private func icu(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegula
 }
 private let strongCode = icu(#"^(?:[A-Z]{1,3}-)?[0-9]{4,8}\z|^[0-9]{3}[- ][0-9]{3}\z"#)
 private let yearLike = icu(#"^(?:19|20)[0-9]{2}\z"#)
-/// A code inside a message: not glued to letters, other digits, prices, versions or colours.
-private let codeToken = icu(
-  #"(?<![\p{L}\p{N}$€£₽¥+#/.,-])(?<![0-9][ -])(?:[A-Z]{1,3}-[0-9]{4,8}|[0-9]{3}[- ][0-9]{3}|[0-9]{4,8})"#
-    + #"(?![\p{L}\p{N}€£₽¥%$]|[ .,:/-][0-9])"#)
-private let codeKeyword = icu(
-  #"(?<![\p{L}\p{N}])(?:code|passcode|verif|otp(?!\p{L})|pin(?!\p{L})|one[- ]time|код|пароль"#
-    + #"|подтвержд|одноразов|bestätigungscode|código|codigo|kod)"#, .caseInsensitive)
-/// "zip code", "promo code": the word before a keyword that makes it no code at all.
-private let notCodeBefore = icu(
-  #"(?:zip|postal|area|country|promo|discount|coupon|gift|error|status|source|qr|bar)[ -]?\z"#,
+/// A code inside a message: not glued to letters, other digits, prices, versions or colours, and
+/// not a count ("4821 lines").
+private let codeToken =
+  #"(?<![\p{L}\p{N}$€£₽¥+#/.,-])(?<![0-9][ -])([A-Z]{1,3}-[0-9]{4,8}|[0-9]{3}[- ][0-9]{3}|[0-9]{4,8})"#
+  + #"(?![\p{L}\p{N}€£₽¥%$]|[ .,:/-][0-9]|[ \u00A0](?:lines?|loc|rows?|files?|bytes?|[kmgt]b|chars?"#
+  + #"|characters?|words?|tokens?|users?|people|items?|times|points?|mm|cm|km|kg|ms|usd|eur|gbp|pln"#
+  + #"|rub|uah|строк\p{L}*|файл\p{L}*|символ\p{L}*|руб\p{L}*|linii|zł)(?![\p{L}\p{N}])"#
+  + #"|[ ]for (?:[$€£]|[0-9]{1,3} ?%))"#
+/// The words for a code, whole words only: "codebase", "verified" or "Kodak" say nothing, and a "zip
+/// code" or "promo code" is none.
+private let codeWord =
+  #"(?<![\p{L}\p{N}])(?<!(?:zip|postal|area|country|promo|discount|coupon|gift|error|status|source"#
+  + #"|qr|bar|exit|exited with|return|response|http|region|dial|dialing|product|item|voucher"#
+  + #"|referral|tax|building|dress|colou?r|sort|swift|branch|class|module)[ -]?)"#
+  + #"(?:one[- ]time (?:code|password|passcode|pin)|(?:pass)?code|otp"#
+  + #"|pin(?:[- ]?(?:code|код|kod))?|код|пароль|kod"#
+  + #"|(?:bestätigungs|sicherheits|verifizierungs|anmelde|zugangs|einmal)code|c[oó]digo|codice)"#
+  + #"(?![\p{L}\p{N}])"#
+private let codeSpace = #"[ \t\r\n\u00A0]"#
+/// "your code: 4829", "code 4829", "код подтверждения 4829"; after "code for X" / "code to sign in"
+/// only with a real link (`:`, "is"); "your code. 4829" when it ends there. A number that is merely
+/// near the word is not a code: "Code review for ticket 48213".
+private let codeAfterWord = icu(
+  codeWord
+    + #"(?: \([\p{L}0-9 ]{2,30}\)| (?:подтвер|підтвер|доступ|безопасн|вход|авториз|проверк|weryfikac"#
+    + #"|autoryz|potwierdz|dostęp)\p{L}*(?: [а-яё]{3,16}(?=:))?| d[ei] \p{L}{4,16})?"#
+    + #"(?:(?: (?:for|to|from|with|on|at|для|от|в|do|para|de|für|zum|zur|per|pour|expires"#
+    + #"|valid|действителен|gilt|ważny)(?![\p{L}\p{N}])"#
+    + #"[^.!?:\n=]{1,40}?)?"# + codeSpace
+    + #"{0,2}(?::|[—–-](?= )|(?:is|es|ist|lautet|est(?: le)?|è|é|jest|это)(?![\p{L}\p{N}]):?"#
+    + #"|(?<=kod|jny|cji) to(?![\p{L}\p{N}])"#
+    + #"|(?<=(?:your|ваш|twój|ihr|dein)[^.!?:\n]{0,20} (?:code|код|kod))\."#
+    + #"(?=[ \t\r\n]{1,4}[A-Z0-9 -]{4,12}\.?\z)))?"# + codeSpace
+    + #"{0,4}[*"'«“]{0,2}"# + codeToken,
   .caseInsensitive)
+/// "4829 is your Google code", "4829 — ваш код", "4829 is the OTP".
+private let codeBeforeWord = icu(
+  codeToken + #"[*"'»”]{0,2}"# + codeSpace
+    + #"{0,2}(?:(?:(?:is|es|ist|est|è|é|to|jest|это|[—–-])"# + codeSpace
+    + #"{0,2})?(?:your|ваш|твой|tu|su|seu|twój|ihr|dein|votre|il tuo)(?![\p{L}\p{N}])"#
+    + #"[^.!?:\n0-9]{0,40}?"#
+    + codeSpace + "|(?:is(?: the)?|[—–-])" + codeSpace + "(?=otp|one|код|пароль|kod))" + codeWord
+    + #"(?![ -](?:review|base|change|freeze|style|path|block|coverage|owner|quality|snippet|sample"#
+    + #"|example|page|smell|generat|comment|cleanup|sign))"#,
+  .caseInsensitive)
+/// "Use 482913 to verify your account": six digits or more, since nothing says "code" ("Use 8443 to
+/// log in to the console").
+private let codeToUse = icu(
+  #"(?<![\p{L}\p{N}])(?:use|enter|type|введите|используйте|wpisz|użyj)"# + codeSpace
+    + "(?=[0-9]{6}|[0-9]{3}[- ]|[A-Z]{1,3}-)" + codeToken + codeSpace
+    + "(?:to|as|for|для|чтобы|aby)" + codeSpace + #"[^.!?\n0-9]{0,20}?"#
+    + #"(?:verif|confirm|log[ -]?in|sign[ -]?in|authent|activat|вход|войти|подтвер|zalogow|potwierdz)"#,
+  .caseInsensitive)
+/// The prefix is capitals ("G-4829"); the patterns above ignore case.
+private let typedCode = icu(#"^(?:[A-Z]{1,3}-)?[0-9 -]+\z"#)
 
 /// What both platforms trim (Swift's and Kotlin's own whitespace sets differ).
 private let codeTrim = CharacterSet(
@@ -38,7 +82,7 @@ private let codeTrim = CharacterSet(
 
 /// The one-time code in `text` as typed, or nil (then it's normal text).
 /// Strong: the whole clip is a code: 6–8 digits, or 4–5 from a known code app. Message (≤ 300
-/// UTF-16 units, no `= { }`): the token closest to a keyword, at most 40 characters away.
+/// UTF-16 units, no `= { }`): a number that the sentence itself calls a code.
 /// `maxLength`: T22's code chip looks into longer clips too.
 public func otpCode(_ text: String, sourceApp: String?, maxLength: Int = 300) -> String? {
   let s = text.trimmingCharacters(in: codeTrim)
@@ -53,25 +97,18 @@ public func otpCode(_ text: String, sourceApp: String?, maxLength: Int = 300) ->
   // Turkish İ/ı fold differently in ICU and Java: the same letters for both (UTF-16 length kept)
   let folded = s.replacingOccurrences(of: "\u{130}", with: "I")
     .replacingOccurrences(of: "\u{131}", with: "i")
-  let keywords = codeKeyword.matches(in: folded, range: all).map(\.range).filter {
-    let from = max(0, $0.location - 12)
-    let before = ns.substring(with: NSRange(location: from, length: $0.location - from))
-    let range = NSRange(location: 0, length: (before as NSString).length)
-    return notCodeBefore.firstMatch(in: before, range: range) == nil
-  }
-  guard !keywords.isEmpty else { return nil }
-  var best: (gap: Int, code: String)?
-  for m in codeToken.matches(in: s, range: all) {
-    let token = ns.substring(with: m.range)
-    if yearLike.firstMatch(in: token, range: NSRange(location: 0, length: m.range.length)) != nil {
-      continue
+  for pattern in [codeAfterWord, codeBeforeWord, codeToUse] {
+    for m in pattern.matches(in: folded, range: all) {
+      let code = ns.substring(with: m.range(at: 1))
+      let range = NSRange(location: 0, length: m.range(at: 1).length)
+      if yearLike.firstMatch(in: code, range: range) == nil,
+        typedCode.firstMatch(in: code, range: range) != nil
+      {
+        return code
+      }
     }
-    let gap = keywords.map { k in
-      max(0, max(m.range.location - NSMaxRange(k), k.location - NSMaxRange(m.range)))
-    }.min()!
-    if gap <= 40, gap < best?.gap ?? .max { best = (gap, token) }
   }
-  return best?.code
+  return nil
 }
 
 extension Character {
@@ -95,6 +132,9 @@ extension Clip {
 extension Store {
   public static let otpMinutesKey = "otpMinutes"
   public static var otpTTL: Int64 { minutes(otpMinutesKey, 5) }
+  /// Settings › Recognise one-time codes (on unless switched off).
+  public static let otpDetectKey = "otpDetect"
+  static var otpDetect: Bool { UserDefaults.standard.object(forKey: otpDetectKey) as? Bool ?? true }
   public static let pastedCodeTTL: Int64 = 60_000
 
   /// A code was pasted: it goes within 60 s (never later than it would have) and shows faded.

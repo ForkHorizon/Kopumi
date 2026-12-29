@@ -133,11 +133,13 @@ extension Store {
     return ours
   }
 
-  /// What the passive rule may look at: not a fresh send this Mac refused (a secret here, or for another device).
+  /// What the passive rule may look at: never a secret here (this Mac's rules may know more than the
+  /// device that sent it), nor a fresh send meant for another device.
   public func passive(_ records: [SyncRecord], now: Int64 = nowMs()) -> [SyncRecord] {
     records.filter { r in
+      guard !r.deleted, (try? clip(id: r.id))??.sensitive == false else { return false }
       guard let at = r.explicitAt, now - at <= Freshness.freshMs else { return true }
-      return (r.sendTo ?? deviceId) == deviceId && (try? clip(id: r.id))??.sensitive == false
+      return (r.sendTo ?? deviceId) == deviceId
     }
   }
 

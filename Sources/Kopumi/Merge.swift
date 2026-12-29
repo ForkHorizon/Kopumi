@@ -21,7 +21,7 @@ extension Watcher {
   func mergeLatest(
     pressAt: TimeInterval, pb: NSPasteboard = .general,
     frontmost: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-    undo: UndoCenter = .shared
+    undo: UndoCenter = .shared, saved: @escaping () -> Void = {}
   ) async {
     await enqueue {
       let count = pb.changeCount
@@ -32,11 +32,18 @@ extension Watcher {
           self.captures, pressAt: pressAt, changeCount: count, frontmost: frontmost),
         let newClip = try? self.store.clip(id: new.id),
         let previous = try? self.store.previousClip(before: new.id),
-        let merged = await self.capturer.merge(previous, into: newClip),
-        // Something copied during the save wins: the merge then stays in history only.
-        pb.changeCount == count
+        let merged = await self.capturer.merge(previous, into: newClip)
       else { return }
-      let before = pb.snapshotItems()  // nil when too big to keep: undo then only removes the merge
+      saved()
+      // nil when too big to keep or unreadable: undo then only removes the merge
+      let before = ChordPaste.Held.ifAllowed(pb)
+      // Something copied during the save (or the read) wins: the merge then stays in history only,
+      // with nothing to undo, so it may sync.
+      guard pb.changeCount == count else {
+        Store.updateHidden { $0.held.remove(merged.id) }
+        _ = Sync.shared?.kick()
+        return self.onChange()
+      }
       pb.clearContents()
       pb.setString(merged.text, forType: .string)
       pb.setString(Paster.bundleId, forType: Paster.sourceType)
@@ -48,7 +55,7 @@ extension Watcher {
       let id = merged.id
       undo.push(
         label: Self.mergeLabel(previousUsedAt: previous.lastUsedAt, now: nowMs()),
-        subtitle: before == nil ? "Too big to restore the clipboard on Undo" : nil,
+        subtitle: before == nil ? "Undo can't put this clipboard back" : nil,
         commit: {
           Store.updateHidden { $0.held.remove(id) }
           _ = Sync.shared?.kick()
@@ -61,7 +68,7 @@ extension Watcher {
           Store.updateHidden { $0.held.remove(id) }
           // A copy made since wins: only our own write is put back.
           if let before, pb.changeCount == written {
-            pb.restore(before)
+            before.putBack(pb)
             self.lastCount = pb.changeCount
           }
           self.onChange()

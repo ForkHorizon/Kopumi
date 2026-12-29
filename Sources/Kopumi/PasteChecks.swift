@@ -47,7 +47,7 @@ func checkPastePlan() throws {
 /// Every label matches what Paster.write puts on the pasteboard for that plan.
 @MainActor
 private func checkWritesMatchLabels() {
-  let wpb = NSPasteboard(name: .init("kopumi-check-write"))
+  let wpb = NSPasteboard(name: .init("kopumi-check-write-\(UUID())"))
   defer { wpb.releaseGlobally() }
   for (clip, types, target, plain, _, label) in planCases {
     let p = pastePlan(for: clip, blobTypes: types, target: target, forcePlain: plain)
@@ -104,7 +104,7 @@ private func checkPasteHints() {
 /// Paster.paste writes what the plan says (a private pasteboard, nothing posted).
 @MainActor
 private func checkPasterUsesPlan() {
-  let pb = NSPasteboard(name: .init("kopumi-check-plan"))
+  let pb = NSPasteboard(name: .init("kopumi-check-plan-\(UUID())"))
   let saved = Paster.pasteboard
   Paster.pasteboard = pb
   defer {

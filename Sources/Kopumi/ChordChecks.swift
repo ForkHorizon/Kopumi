@@ -240,6 +240,78 @@ private func checkChordRun() async throws {
   try await checkChordRestore(rig)
   try await checkChordPassThrough(rig)
   try await checkChordEdges(rig)
+  try await checkChordMarkdown(rig)
+  checkLateChord()
+}
+
+/// T31 + T32: which app gets Markdown, formatted text, or the clipboard as it is.
+@MainActor
+private func checkChordMarkdown(_ rig: ChordRig) async throws {
+  let pb = rig.pb
+  let name = "kopumi-check-chord-sites"
+  let saved = (MarkdownSites.defaults, ChordPaste.host, ChordPaste.storedAsCode)
+  MarkdownSites.defaults = UserDefaults(suiteName: name)!
+  defer {
+    MarkdownSites.defaults.removePersistentDomain(forName: name)
+    (MarkdownSites.defaults, ChordPaste.host, ChordPaste.storedAsCode) = saved
+  }
+  var page = "github.com"
+  ChordPaste.host = { page }
+  ChordPaste.storedAsCode = { _ in false }
+  rig.receipts = []
+  let html = "<h2>Plan</h2><p>Ship <b>it</b></p>"
+  /// What a smart paste of the clipboard puts on it for `app`; nil: nothing, the app's own paste.
+  func smart(_ app: String) async throws -> (text: String, rich: Bool)? {
+    let (cc, before) = (pb.changeCount, rig.items())
+    ChordPaste.run(.smart, target: app, pb: pb)
+    defer { precondition(rig.items() == before, "\(app): clipboard back") }
+    guard pb.changeCount != cc else { return nil }
+    let out = (pb.string(forType: .string) ?? "", pb.data(forType: .rtf) != nil)
+    precondition(out.1 == (pb.data(forType: .html) != nil))
+    try await rig.settle()
+    return out
+  }
+  rig.fill("Plan\nShip it", html: html)
+  for app in ["com.microsoft.VSCode", "com.jetbrains.intellij"] {
+    let r = try await smart(app)
+    precondition(r?.text == "## Plan\n\nShip **it**" && r?.rich == false, "\(app): \(r as Any)")
+  }
+  precondition(rig.receipts.last == "Smart paste · Markdown", "\(rig.receipts)")
+  for app in ["com.tinyspeck.slackmacgap", "notion.id", "com.apple.mail", "com.apple.Notes"] {
+    expect(try await smart(app) == nil, "\(app) takes formatted text itself")
+  }
+  expect(try await smart("com.apple.Terminal") == nil, "a terminal takes the text as it is")
+  // a browser: only the site where the user picked Markdown twice
+  let safari = "com.apple.Safari"
+  expect(try await smart(safari) == nil, "no site remembered")
+  for _ in 0..<2 { MarkdownSites.picked(safari, page, on: true) }
+  expect(try await smart(safari)?.text == "## Plan\n\nShip **it**", "a remembered site")
+  page = "docs.google.com"
+  expect(try await smart(safari) == nil, "another site")
+  // code from an editor: its HTML is only colours
+  ChordPaste.storedAsCode = { _ in true }
+  expect(try await smart("com.microsoft.VSCode") == nil, "code stays code")
+  ChordPaste.storedAsCode = { _ in false }
+  // Markdown source: formatted in Mail, as it is in apps that show it or parse it themselves
+  rig.fill("# Plan\n\n- **one**\n- two")
+  let mail = try await smart("com.apple.mail")
+  precondition(mail?.rich == true && mail?.text == "# Plan\n\n- **one**\n- two", "Mail: formatted")
+  precondition(rig.receipts.last == "Smart paste · formatted from Markdown", "\(rig.receipts)")
+  for app in ["com.tinyspeck.slackmacgap", "com.apple.TextEdit", "com.microsoft.VSCode"] {
+    expect(try await smart(app) == nil, "\(app): Markdown as written")
+  }
+}
+
+/// A chord main answers late (its keys already went out after 500 ms): a newer ⌘V waiting for its
+/// paste keeps its queue and its gate. Nothing is held here, so no key event is ever posted.
+private func checkLateChord() {
+  let (old, new) = (CleanGate(), CleanGate())
+  KeyTap.cleanGate = new
+  KeyTap.replay.armEmpty()
+  KeyTap.flushChord(old)
+  precondition(KeyTap.replay.armed && KeyTap.cleanGate === new, "the newer paste still waits")
+  KeyTap.flushChord(new)
+  precondition(!KeyTap.replay.armed && KeyTap.cleanGate == nil && !new.take(), "its own flush")
 }
 
 /// Plain on rich text: string only while ⌘V goes out, then every type back byte for byte.
@@ -310,11 +382,14 @@ private func checkChordPassThrough(_ rig: ChordRig) async throws {
   ChordPaste.run(.smart, target: "com.apple.TextEdit", pb: pb)
   precondition(
     pb.changeCount == cc && rig.posts == 2 && rig.receipts.count == 1, "unchanged: silent")
-  // formatted text keeps its formatting until T32's Markdown lands: the app's own paste
+  // formatted text with a dirty link: cleaned plain text, like ↩ in the panel; then all of it back
   rig.fill("see https://example.com/?utm_source=x", html: "<a href=\"x\">see</a>")
-  cc = pb.changeCount
+  let formatted = rig.items()
   ChordPaste.run(.smart, target: "com.apple.TextEdit", pb: pb)
-  precondition(pb.changeCount == cc && rig.posts == 3, "formatted: not cleaned yet (T32)")
+  precondition(pb.string(forType: .string) == "see https://example.com/" && rig.posts == 3)
+  precondition(pb.data(forType: .html) == nil, "the dirty link isn't in the HTML either")
+  try await rig.settle()
+  precondition(rig.items() == formatted, "restored")
   // ...except into a terminal, which takes text only (VS Code copies JSON with HTML)
   rig.fill("{\n  \"a\": 1\n}\n", html: "<pre>{ \"a\": 1 }</pre>")
   ChordPaste.run(.smart, target: "com.apple.Terminal", pb: pb)
@@ -371,9 +446,9 @@ private func checkChordEdges(_ rig: ChordRig) async throws {
   let original = rig.items()
   ChordPaste.run(.plain, target: "com.apple.Safari", pb: pb)
   ChordPaste.run(.smart, target: "com.apple.Safari", pb: pb)
-  precondition(rig.posts == 2 && rig.items() == original, "the first chord's restore ran first")
+  precondition(rig.posts == 2 && pb.string(forType: .string) == "https://example.com/")
   try await rig.settle()
-  precondition(rig.items() == original)
+  precondition(rig.items() == original, "the first chord's restore ran first")
   // a paste queue starting (PasteQueue.begin) flushes a waiting restore before its snapshot
   ChordPaste.run(.plain, target: nil, pb: pb)
   precondition(pb.data(forType: .html) == nil)
@@ -385,7 +460,8 @@ private func checkChordEdges(_ rig: ChordRig) async throws {
   let cc = pb.changeCount
   ChordPaste.run(.plain, target: nil, pb: pb)
   ChordPaste.snapshotMax = max
-  precondition(pb.changeCount == cc && rig.posts == 3 && rig.receipts.count == 1)
+  precondition(pb.changeCount == cc && rig.posts == 3)
+  precondition(rig.receipts.last == "The clipboard is too large to paste this way")
   // a copied link (string + URL type): plain sends the string alone
   pb.clearContents()
   pb.setString("https://example.com/", forType: .string)

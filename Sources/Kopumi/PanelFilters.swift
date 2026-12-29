@@ -11,6 +11,8 @@ struct FilterState {
   /// The user removed the auto pill: not again until the query is cleared.
   var autoOff = false
   var facets = Facets()
+  /// `Store.version` when they were last asked for.
+  var facetsVersion = -1
 }
 
 extension PanelModel {
@@ -92,16 +94,28 @@ extension PanelModel {
     loadFacets()
   }
 
-  /// Read on a read-only connection off the main thread, once per open (not per keystroke).
+  /// The counts follow what changed since (P-18: a copy, a delete, a pin while the panel is open).
+  func freshenFacets() {
+    if demo == nil, filter.facetsVersion != Store.version.load(ordering: .acquiring) {
+      loadFacets()
+    }
+  }
+
+  /// Read on a read-only connection off the main thread, once per open or change (not per keystroke).
   /// Also resolves every source app's name, so a typed `app:` finds `AppNames` warm.
   func loadFacets() {
     let (path, device) = (store.path, store.deviceId)
+    let version = Store.version.load(ordering: .acquiring)
+    filter.facetsVersion = version
     Task.detached(priority: .utility) { [weak self] in
       guard let r = try? Store(path: path, deviceId: device, readOnly: true),
         let f = try? r.facets()
       else { return }
       _ = try? r.appIds(named: "")
-      await MainActor.run { self?.filter.facets = f }
+      await MainActor.run {
+        // a newer read is on its way: its counts win
+        if let self, self.filter.facetsVersion == version { self.filter.facets = f }
+      }
     }
   }
 }

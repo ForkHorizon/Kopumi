@@ -7,7 +7,7 @@ import SQLite3
 @MainActor
 func checkOTP() throws {
   checkOTPLabelsAndOrder()
-  let pb = NSPasteboard(name: .init("kopumi-check-otp"))
+  let pb = NSPasteboard(name: .init("kopumi-check-otp-\(UUID())"))
   defer { pb.releaseGlobally() }
   pb.clearContents()
   pb.setString("Your Telegram code: 48291. Don't share it.", forType: .string)
@@ -137,7 +137,7 @@ private func checkOTPLabelsAndOrder() {
 /// whole message pastes the code alone (T21's tap hook) and expires it.
 @MainActor
 private func checkCodePasteboard() throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-otp-paste"))
+  let pb = NSPasteboard(name: .init("kopumi-check-otp-paste-\(UUID())"))
   defer { pb.releaseGlobally() }
   let code = Clip(id: "c", kind: .otp, text: "482913", sensitive: true)
   Paster.write(code, blobs: [], style: .asCopied, to: pb)

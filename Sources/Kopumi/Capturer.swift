@@ -1,6 +1,7 @@
 // The one writer for captures: builds clips off the main thread and stores them in order.
 import Foundation
 import KopumiCore
+import SQLite3
 import UniformTypeIdentifiers
 
 /// Serial: hashing, secret regexes, file reads and SQLite writes for every copy, screenshot and
@@ -11,7 +12,19 @@ actor Capturer {
   /// The app's one Capturer (nil in checks and snapshots), for Settings.
   @MainActor static var shared: Capturer?
 
-  init(store: Store) { self.store = store }
+  /// Copies aren't being saved, and the user was told; said again after one that is.
+  private var failing = false
+  private let tell: @Sendable (String) -> Void
+
+  init(
+    store: Store,
+    tell: @escaping @Sendable (String) -> Void = { text in
+      Task { @MainActor in Toast.show(text: text, seconds: 6) }
+    }
+  ) {
+    self.store = store
+    self.tell = tell
+  }
 
   /// Builds and stores one copy. `ifNew`: only when that content isn't in the history yet.
   func ingest(_ s: PasteSnapshot, ifNew: Bool = false) -> (id: String, clip: NewClip)? {
@@ -32,13 +45,28 @@ actor Capturer {
 
   /// Stores a clip (a merge, a screenshot); prunes only when well over the limit.
   func save(_ clip: NewClip, id: String? = nil) throws -> String {
-    let id = try store.upsert(clip, id: id)
+    let id = try upsert(clip, id: id)
     // ponytail: the full prune runs only past +50 and when the panel or menu opens; a copy only
     // pays a count. Secret expiry is enforced at read time meanwhile.
-    if try store.liveCount() > Prefs.maxItems + 50 {
-      try store.prune(maxItems: Prefs.maxItems, maxAgeDays: Prefs.maxAgeDays)
-    }
+    do {
+      if try store.liveCount() > Prefs.maxItems + 50 {
+        try store.prune(maxItems: Prefs.maxItems, maxAgeDays: Prefs.maxAgeDays)
+      }
+    } catch { print("prune:", error) }  // the clip is stored all the same
     return id
+  }
+
+  private func upsert(_ clip: NewClip, id: String?) throws -> String {
+    do {
+      let id = try store.upsert(clip, id: id)
+      failing = false
+      return id
+    } catch {
+      print("copy not saved:", error)  // SQLite's words, never the clip's
+      if !failing { tell("Your copies aren't being saved: \(dbTrouble(error))") }
+      failing = true
+      throw error
+    }
   }
 
   /// A ⌘⇧3 screenshot file: read, normalized and stored here, not on the main thread. Returns the
@@ -70,8 +98,8 @@ actor Capturer {
   }
 
   /// Clear History's commit (T18), off the main thread.
-  func clearHistory(upToRowid: Int64, usedUpTo: Int64) {
-    try? store.clearHistory(upToRowid: upToRowid, usedUpTo: usedUpTo)
+  func clearHistory(upToRowid: Int64, usedUpTo: Int64) throws {
+    try store.clearHistory(upToRowid: upToRowid, usedUpTo: usedUpTo)
   }
 
   func prune() {
@@ -103,11 +131,19 @@ actor Capturer {
       if Store.trigramOK {
         try store.run("INSERT INTO clips_tri(clips_tri) VALUES('integrity-check')")
       }
+      // That says only that the index is sound in itself, not that every clip is in it.
+      guard try store.int(Self.unindexed) == 0 else { throw DBError(message: "clips are missing") }
     } catch {
       print("search index:", error, "- repopulating")
       try? store.reindex()
     }
   }
+
+  /// Live clips the search index lacks. (A row it has for no clip never shows: search joins them.)
+  private static let unindexed = """
+    SELECT count(*) FROM (SELECT rowid FROM clips WHERE deleted=0
+      EXCEPT SELECT id FROM clips_fts_docsize)
+    """
 
   // MARK: - Enrichment (its DB access, off the main thread)
 
@@ -140,6 +176,11 @@ extension Capturer {
       return nil
     }
   }
+}
+
+/// Why a write to the history failed, for the user.
+func dbTrouble(_ error: Error) -> String {
+  (error as? DBError)?.code == SQLITE_FULL ? "the disk is full" : "the history can't be written"
 }
 
 /// The raw pasteboard contents of one copy, taken on the main thread and built into a clip later.

@@ -270,8 +270,30 @@ func checkCopyActionsFlow() async throws {
     try await checkPictureOffer(watcher, pb)
     try await checkCopyPanel(store, id: id, pb: pb)
   }
+  try checkCopyUnderPins()
+  try checkDeviceNames()  // CycleChecks.swift
+  try await checkLateUpdates()
+  try await checkDetectedCLI()  // T29 (CloudChecks.swift)
+  checkWarnContrast()  // T20 (TerminalChecks.swift)
   try await checkFixInPlace()  // T48 (FixChecks.swift)
   print("copy actions passed")
+}
+
+/// A held ⌘C with 50+ pins, which fill the panel's list: its actions open all the same.
+@MainActor
+private func checkCopyUnderPins() throws {
+  try withTempStore { s in
+    for i in 0..<55 {
+      let id = try s.upsert(textClip("pin \(i)"), now: Int64(i))
+      try s.setPinned(id: id, true, now: Int64(i))
+    }
+    let copy = try s.upsert(textClip("just copied"), now: 100)
+    let model = PanelModel(store: s, embedder: Embedder())
+    model.reset()
+    expect(!model.clips.contains { $0.id == copy }, "the list holds pins only")
+    model.openActions(copy, edit: nil)
+    expect(model.selected?.id == copy && model.focus == .actions, "its actions open")
+  }
 }
 
 /// ⌘⇧T belongs to the app again once something else is copied.

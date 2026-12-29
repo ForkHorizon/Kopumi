@@ -2,6 +2,7 @@
 // regexes, the provenance gate, warn-once and ⌥↩ commented out.
 import AppKit
 import KopumiCore
+import SwiftUI
 
 @MainActor
 func checkTerminalSafety() throws {
@@ -140,7 +141,7 @@ private func checkTerminalPanel() throws {
     let safe = model.commented(web, forcePlain: true)
     precondition(safe?.text == "# " + riskyCmd && safe?.kind == .text, "⌥↩ commented")
     precondition(model.commented(own, forcePlain: true) == nil, "only the selected clip")
-    let pb = NSPasteboard(name: .init("kopumi-check-t20"))
+    let pb = NSPasteboard(name: .init("kopumi-check-t20-\(UUID())"))
     let saved = Paster.pasteboard
     Paster.pasteboard = pb
     defer {
@@ -167,5 +168,24 @@ private func checkTerminalPanel() throws {
       model.risk == nil && model.commented(model.selection, forcePlain: true) == nil,
       "warned once: no badge, ⌥↩ is plain again")
     model.trust.snapshotTarget = nil
+  }
+}
+
+/// Text in the warning colour is readable (4.5:1) on the panel's surface, light and dark.
+@MainActor
+func checkWarnContrast() {
+  func luminance(_ c: Color) -> Double {
+    let n = NSColor(c).usingColorSpace(.sRGB)!
+    let l = [n.redComponent, n.greenComponent, n.blueComponent].map { v in
+      v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+  }
+  for name in [NSAppearance.Name.aqua, .darkAqua] {
+    NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+      let (a, b) = (luminance(Theme.warn), luminance(Theme.surface))
+      let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+      precondition(ratio >= 4.5, "warning text \(name.rawValue): \(ratio)")
+    }
   }
 }
