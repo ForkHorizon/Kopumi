@@ -438,10 +438,8 @@ sync.onChange = refreshStatusIcon
 var pendingImageApply: PendingImageApply?
 sync.onApplied = { records, live in
   enricher.kick()
-  if let pick = watcher.remoteClip(records, live: live) { place(pick.clip, since: pick.since) }
-}
-/// On the pasteboard now, or when its picture lands (`since`: what its 2 minutes count from).
-@MainActor func place(_ pick: SyncRecord, since: Int64? = nil) {
+  guard let (pick, since) = watcher.remoteClip(records, live: live) else { return }
+  // On the pasteboard now, or when its picture lands (`since`: what its 2 minutes count from).
   pendingImageApply = nil  // a newer pick replaces one still downloading
   if applyToPasteboard(pick, store: store) { return blinkStatusIcon() }
   pendingImageApply = PendingImageApply(
