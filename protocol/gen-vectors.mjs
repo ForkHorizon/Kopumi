@@ -701,6 +701,21 @@ save("template.json", [
   tpl("the cursor after a field", "{input:a}{cursor}", "1234", { inputs: { a: "1234" } }),
 ]);
 
+// T49 phase 2: the request for a file too big for the relay, and its frames (small ones here).
+function bigFile(mac, ts, nonce) {
+  const path = "/v1/lan/file/" + imageId;
+  const parts = [Buffer.alloc(40, "a"), Buffer.from("the end")];
+  const bytes = parts[0].length + parts[1].length;
+  const frames = parts.map((plain, index) => {
+    const iv = Buffer.alloc(12, index + 1);
+    const c = createCipheriv("aes-256-gcm", encKey, iv);
+    c.setAAD(Buffer.from(`file:${imageId}:${bytes}:${index}`, "utf8"));
+    const sealed = Buffer.concat([iv, c.update(plain), c.final(), c.getAuthTag()]);
+    return { index, nonceHex: iv.toString("hex"), plain: plain.toString("utf8"), sealed: sealed.toString("base64") };
+  });
+  return { id: imageId, path, ts, nonce, mac: mac(`GET\n${path}\n${ts}\n${nonce}`), bytes, frames };
+}
+
 // T49: the LAN key, one day's service name and one request's MAC.
 {
   const lanKey = hkdf("kopumi-lan-v1");
@@ -716,6 +731,7 @@ save("template.json", [
     now: ts,
     names: ["2026-12-30", "2026-12-31", "2027-01-01"].map((utcDay) => ({ utcDay, name: name(utcDay) })),
     request: { id: imageId, path, ts, nonce, mac: mac(`GET\n${path}\n${ts}\n${nonce}`) },
+    file: bigFile(mac, ts, nonce),
   });
 }
 console.log("vectors written");

@@ -366,6 +366,8 @@ func checkSyncPair(_ relay: URL) async throws {
   print("LINK", mac.devices.open?.invite.link ?? "none: \(mac.devices.note ?? "")")
   let lan = try await lanCheckServer(mac)  // T49: the phone's `lan` argument
   defer { lan.stop() }
+  var big: URL?  // T49 phase 2: too big for the relay
+  defer { if let big { try? FileManager.default.removeItem(at: big) } }
   fflush(stdout)
   for _ in 0..<180 {
     try await Task.sleep(for: .seconds(1))
@@ -377,6 +379,7 @@ func checkSyncPair(_ relay: URL) async throws {
     }
     await mac.syncNow()
     let texts = try mac.store.recent(limit: 9).compactMap(\.text)
+    if big == nil, texts.contains("ready for a big file") { big = try await shareBigFile(mac) }
     if texts.contains("from android") {
       let first = try mac.store.record(id: id)
       expect(first?.meta?.contains("srcTitle") == true, "the source stays: \(first?.meta ?? "nil")")

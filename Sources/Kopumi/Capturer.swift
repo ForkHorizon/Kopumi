@@ -148,6 +148,8 @@ struct PasteSnapshot: Sendable {
     var isRegular: Bool
     var size: Int
     var mtime: Double
+    /// Part of the clip's hash: another size or time is another file.
+    var stamp: String { "\n\(size)\n\(mtime)" }
   }
   enum Payload: Sendable {
     case text(String, rich: [Blob])  // + rtf/html

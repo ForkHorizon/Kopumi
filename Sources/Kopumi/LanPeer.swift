@@ -40,6 +40,8 @@ final class LanPeer: ObservableObject {
   private var guardian = LanGuard()
   private var open: [ObjectIdentifier: NWConnection] = [:]
   var transfers = 0  // checks set it
+  /// One big file at a time, beside the pictures.
+  var sendingFile = false
   var peakOpen = 0  // for the checks
   var opened: Int { open.count }
 
@@ -236,14 +238,22 @@ final class LanPeer: ObservableObject {
   }
 
   private func answer(_ c: NWConnection, _ head: Data) async {
+    let (status, request) = judge(head, from: Self.address(c.endpoint), now: nowMs())
+    if let request, request.file, let a = sync.account {
+      sendingFile = true
+      defer { sendingFile = false }
+      if let file = await LanFile.find(request.id, in: sync.store) {
+        return await LanFile.send(file, on: c, account: a) { self.servable(request.id) }
+      }
+    }
+    let id = request.flatMap { $0.file ? nil : $0.id }
     let limit = Task {
       try await Task.sleep(for: .seconds(120))
       c.cancel()  // a reader that stalls keeps no transfer slot
     }
     defer { limit.cancel() }
-    let (status, id) = judge(head, from: Self.address(c.endpoint), now: nowMs())
     var body = Data()
-    var final = status
+    var final = request?.file == true ? 404 : status
     if let id, let a = sync.account {
       transfers += 1
       if let sealed = await Self.sealed(id, store: sync.store, account: a) {
@@ -255,27 +265,26 @@ final class LanPeer: ObservableObject {
     defer { if id != nil { transfers -= 1 } }
     let reply = LanWire.reply(final, body: body)
     guard (try? await c.sendAll(reply)) != nil else { return }
-    // The other side closes when it has it all: cancelling sooner could cut the end off. Who got no
-    // blob is not waited for long.
+    // Who got no blob is not waited for long.
     let refused = Task {
       if final == 200 { return }
       try await Task.sleep(for: .seconds(1))
       c.cancel()
     }
     defer { refused.cancel() }
-    c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
-    _ = try? await c.receiveSome()
+    await c.finish()
   }
 
-  /// The status for a request and, for a 200, which blob. Pure but for the guard's own counters.
-  func judge(_ head: Data, from address: String, now: Int64) -> (Int, String?) {
+  /// The status for a request and, for a 200, what it asks. Pure but for the guard's own counters.
+  func judge(_ head: Data, from address: String, now: Int64) -> (Int, LanWire.Request?) {
     guard guardian.admit(address, now: now) else { return (429, nil) }
     guard let r = LanWire.parse(head) else { return (400, nil) }
     guard enabled(), let key = sync.account?.lanKey, guardian.verify(r, key: key, now: now) else {
       return (401, nil)
     }
     guard sync.direction() != .receive, servable(r.id) else { return (404, nil) }
-    return transfers < Self.maxTransfers ? (200, r.id) : (429, nil)
+    let free = r.file ? !sendingFile : transfers < Self.maxTransfers
+    return free ? (200, r) : (429, nil)
   }
 
   /// Never a secret, a deleted or an expired clip (`clip(id:)` leaves those out).
@@ -314,7 +323,8 @@ struct LanRows: View {
       .onChange(of: on) { sync.lan?.update() }
     Text(
       "Pictures and files come straight from your other devices when they are on this Wi-Fi, still "
-        + "encrypted; everything else uses the relay. macOS asks once to allow the local network."
+        + "encrypted; everything else uses the relay. Files over 8 MB (up to 2 GB) only go this way: "
+        + "on your Android phone, tap the file to get it. macOS asks once to allow the local network."
     ).font(.caption).foregroundStyle(.secondary)
       // Really in view (a Form appears whole, scrolled away or not), and for a second.
       .onScrollVisibilityChange(threshold: 0.9) { seen = $0 }

@@ -74,6 +74,7 @@ func checkBlobFetcher() async throws {
   try checkBlobRules()
   print("blob fetcher passed")
   try await checkLan()  // T49 (LanChecks.swift)
+  try await checkLanFiles()  // T49 phase 2 (LanFileChecks.swift)
 }
 
 /// The eager policy, the auto-apply follow-up rule, and saving a picture for a deleted clip.

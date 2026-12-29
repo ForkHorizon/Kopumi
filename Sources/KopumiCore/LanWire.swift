@@ -6,6 +6,8 @@ import Foundation
 public enum LanWire {
   public static let service = "_kopumi._tcp"
   static let path = "/v1/lan/blob/"
+  /// A file too big for the relay, in frames (`meta.lanOnly`).
+  static let filePath = "/v1/lan/file/"
   public static let maxHead = 8192
   /// The relay's own limit for a sealed blob.
   public static let maxBody = 12_000_000
@@ -30,8 +32,8 @@ public enum LanWire {
     HMAC<SHA256>.authenticationCode(for: Data(s.utf8), using: key)
   }
 
-  static func signed(_ id: String, ts: Int64, nonce: String) -> String {
-    "GET\n\(path)\(id)\n\(ts)\n\(nonce)"
+  static func signed(_ target: String, ts: Int64, nonce: String) -> String {
+    "GET\n\(target)\n\(ts)\n\(nonce)"
   }
 
   static func validId(_ id: String) -> Bool {
@@ -49,12 +51,25 @@ public enum LanWire {
     _ id: String, key: SymmetricKey, device: String, now: Int64,
     nonce: String? = nil
   ) -> Data? {
-    guard validId(id), validId(device) else { return nil }
+    validId(id) ? get(path + id, key: key, device: device, now: now, nonce: nonce) : nil
+  }
+
+  /// The same for a file too big for the relay.
+  public static func fileRequest(
+    _ id: String, key: SymmetricKey, device: String, now: Int64, nonce: String? = nil
+  ) -> Data? {
+    validId(id) ? get(filePath + id, key: key, device: device, now: now, nonce: nonce) : nil
+  }
+
+  private static func get(
+    _ target: String, key: SymmetricKey, device: String, now: Int64, nonce: String?
+  ) -> Data? {
+    guard validId(device) else { return nil }
     let nonce = nonce ?? hexString(randomBytes(16))
-    let mac = hexString(hmac(key, signed(id, ts: now, nonce: nonce)))
+    let mac = hexString(hmac(key, signed(target, ts: now, nonce: nonce)))
     return Data(
       """
-      GET \(path)\(id) HTTP/1.1\r
+      GET \(target) HTTP/1.1\r
       Host: kopumi\r
       X-Kopumi-Dev: \(device)\r
       X-Kopumi-Ts: \(now)\r
@@ -71,6 +86,8 @@ public enum LanWire {
     public let ts: Int64
     public let nonce: String
     public let mac: String
+    public let file: Bool
+    var target: String { (file ? filePath : path) + id }
   }
 
   /// The bytes up to the blank line; nil while it hasn't come.
@@ -99,19 +116,24 @@ public enum LanWire {
   public static func parse(_ head: Data) -> Request? {
     guard let lines = lines(head), let f = fields(lines.dropFirst()) else { return nil }
     let start = lines[0].components(separatedBy: " ")
-    guard start.count == 3, start[0] == "GET", start[2] == "HTTP/1.1", start[1].hasPrefix(path),
+    guard start.count == 3, start[0] == "GET", start[2] == "HTTP/1.1",
+      let prefix = [path, filePath].first(where: start[1].hasPrefix),
       let ts = f["x-kopumi-ts"].flatMap(Int64.init), let nonce = f["x-kopumi-nonce"],
       let mac = f["x-kopumi-mac"], bytes(hex: nonce)?.count == 16
     else { return nil }
-    let id = String(start[1].dropFirst(path.count))
-    return validId(id) ? Request(id: id, ts: ts, nonce: nonce, mac: mac) : nil
+    let id = String(start[1].dropFirst(prefix.count))
+    return validId(id)
+      ? Request(id: id, ts: ts, nonce: nonce, mac: mac, file: prefix == filePath) : nil
   }
 
   public static func reply(_ status: Int, body: Data = Data()) -> Data {
-    let head =
-      "HTTP/1.1 \(status) \(status == 200 ? "OK" : "No")\r\nContent-Type: text/plain\r\n"
-      + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-    return Data(head.utf8) + body
+    head(status, type: "text/plain", length: body.count) + body
+  }
+
+  public static func head(_ status: Int, type: String, length: Int) -> Data {
+    Data(
+      ("HTTP/1.1 \(status) \(status == 200 ? "OK" : "No")\r\nContent-Type: \(type)\r\n"
+        + "Content-Length: \(length)\r\nConnection: close\r\n\r\n").utf8)
   }
 
   /// A reply's status and body length, or nil if it isn't a reply we take.
@@ -166,7 +188,8 @@ public struct LanGuard: Sendable {
     guard r.ts >= now - Self.skewMs, r.ts <= now + Self.skewMs,
       let mac = LanWire.bytes(hex: r.mac),
       HMAC<SHA256>.isValidAuthenticationCode(
-        mac, authenticating: Data(LanWire.signed(r.id, ts: r.ts, nonce: r.nonce).utf8), using: key)
+        mac, authenticating: Data(LanWire.signed(r.target, ts: r.ts, nonce: r.nonce).utf8),
+        using: key)
     else { return false }
     nonces = nonces.filter { now - $0.value <= Self.nonceMs }
     return nonces.updateValue(now, forKey: r.nonce) == nil
@@ -175,4 +198,15 @@ public struct LanGuard: Sendable {
 
 extension SyncAccount {
   public var lanKey: SymmetricKey { hkdf(newestKey, "kopumi-lan-v1") }
+
+  /// Frame `index` of the `bytes` long file of clip `id`: nonce ‖ ciphertext ‖ tag. Its place and the
+  /// file's length are in the AAD, so frames can't be swapped, dropped or cut off unseen.
+  public func sealFrame(
+    _ data: Data, id: String, bytes: Int, index: Int, nonce: AES.GCM.Nonce = .init()
+  ) throws -> Data {
+    try AES.GCM.seal(
+      data, using: encKey, nonce: nonce,
+      authenticating: Data("file:\(id):\(bytes):\(index)".utf8)
+    ).combined!
+  }
 }
