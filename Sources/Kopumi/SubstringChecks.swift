@@ -151,7 +151,7 @@ private func checkSubstringWritePaths() throws {
 /// after that never rebuilds clips_tri.
 @MainActor
 private func checkSubstringMigration() throws {
-  let path = NSTemporaryDirectory() + "kopumi-tri-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-tri-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   var s: Store? = try Store(path: path, deviceId: "mac")
   try s!.upsert(textClip("old clip with hash 9a8b7c6d5e4f"), now: 1)
@@ -252,7 +252,7 @@ func sameFile(_ a: String, _ b: String) -> Bool {
 
 /// sameFile on scratch files only (never the live database).
 func checkSameFile() throws {
-  let dir = NSTemporaryDirectory() + "kopumi-same-\(UUID())/"
+  let dir = checkTemp + "kopumi-same-\(UUID())/"
   let fm = FileManager.default
   try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? fm.removeItem(atPath: dir) }

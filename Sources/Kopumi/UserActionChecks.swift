@@ -237,7 +237,7 @@ private func checkActionUsage() throws {
 
 @MainActor
 func tempDir() throws -> URL {
-  let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kopumi-act-\(UUID())")
+  let dir = URL(filePath: checkTemp).appendingPathComponent("kopumi-act-\(UUID())")
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   return dir.resolvingSymlinksInPath()
 }

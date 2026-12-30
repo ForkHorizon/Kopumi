@@ -165,7 +165,7 @@ private func checkAgePrune(_ s: Store) throws {
 /// v11 on a v10 database: copiedAt = createdAt.
 @MainActor
 private func checkCopiedAtBackfill() throws {
-  let path = NSTemporaryDirectory() + "kopumi-forget-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-forget-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   var id = ""
   do {

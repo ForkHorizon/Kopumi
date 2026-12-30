@@ -183,7 +183,7 @@ private func checkSourceOpening() throws {
     sourceOpening(clip(prURL)) == .open(URL(string: prURL + "#:~:text=hi%20there")!), "web")
   expect(sourceOpening(clip(prURL, kind: .image)) == .open(URL(string: prURL)!), "a picture")
   expect(sourceOpening(clip("javascript:alert(1)")) == nil, "only http(s) and files")
-  let dir = FileManager.default.temporaryDirectory.appending(path: "kopumi-src-\(UUID())")
+  let dir = URL(filePath: checkTemp).appending(path: "kopumi-src-\(UUID())")
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: dir) }
   let (doc, script) = (dir.appending(path: "a b.txt"), dir.appending(path: "run.command"))

@@ -13,6 +13,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--mcp") {  // T45: no database,
 if CommandLine.arguments.contains("--check") {
   Task {
     do {
+      try checkTempFolder()  // (CheckTemp.swift)
       try await checkDataKept()  // (DataChecks.swift)
       try runChecks()
       try checkOTP()  // T23

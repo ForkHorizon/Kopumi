@@ -180,7 +180,7 @@ func textClip(_ t: String, secret: Bool = false) -> NewClip {
 /// Runs `body` against a throwaway database.
 @MainActor
 func withTempStore(_ body: (Store) throws -> Void) throws {
-  let path = NSTemporaryDirectory() + "kopumi-check-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-check-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   try body(try Store(path: path, deviceId: "check"))
 }
@@ -421,7 +421,7 @@ private func checkInputSafety() {
   precondition(trips == [false, false, false, false, true], "fuse \(trips)")
 
   // A deleted executable (rebuild/update under the running app) must be noticed at once.
-  let file = NSTemporaryDirectory() + "kopumi-watch-\(getpid())"
+  let file = checkTemp + "kopumi-watch-\(getpid())"
   FileManager.default.createFile(atPath: file, contents: nil)
   let gone = DispatchSemaphore(value: 0)
   let watch = KeyTap.watchFileGone(file) { gone.signal() }
@@ -434,7 +434,7 @@ private func checkInputSafety() {
 /// Regression checks for the QA report of 2026-12-03 (QA-2026-12-03.md), Mac side.
 @MainActor
 private func checkQAFixes() throws {
-  let dir = NSTemporaryDirectory() + "kopumi-qa-\(UUID())"
+  let dir = checkTemp + "kopumi-qa-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   let store = try Store(path: dir + "/qa.sqlite", deviceId: "mac")

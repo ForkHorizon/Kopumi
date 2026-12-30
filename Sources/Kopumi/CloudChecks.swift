@@ -13,7 +13,7 @@ func checkCloud() async throws {
   let bigEcho = try await CloudAI.run(big, command: "cat", within: .seconds(60))
   precondition(bigEcho == big, "150k")
   // T29: over 200,000 characters is refused before anything starts (`touch` would leave a file).
-  let marker = NSTemporaryDirectory() + "kopumi-cap-\(UUID())"
+  let marker = checkTemp + "kopumi-cap-\(UUID())"
   for size in [CloudAI.maxCharacters + 1, 1_000_000] {
     do {
       _ = try await CloudAI.run(String(repeating: "x", count: size), command: "touch \(marker)")
@@ -144,7 +144,7 @@ private func checkCloudPanel() async throws {
     ClipAction.available(for: secret).map(\.id) == ["secret.once", "secret.forget"],
     "secrets never get an action that reads them")
 
-  let path = NSTemporaryDirectory() + "kopumi-cloud-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-cloud-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let store = try Store(path: path, deviceId: "mac")
   try store.upsert(textClip(String(repeating: "long text ", count: 700)))
@@ -181,7 +181,7 @@ private func checkEscalation(_ model: PanelModel) async throws {
 /// The CLI sees ⟦SECRET_1⟧, never the key; the result has the key back; the UI counts it.
 @MainActor
 private func checkMaskedSend(_ store: Store, _ model: PanelModel) async throws {
-  let seen = NSTemporaryDirectory() + "kopumi-seen-\(UUID())"
+  let seen = checkTemp + "kopumi-seen-\(UUID())"
   defer { try? FileManager.default.removeItem(atPath: seen) }
   CloudAI.command = "tee \(seen)"
   let tee = await CloudAI.check(CloudAI.command)

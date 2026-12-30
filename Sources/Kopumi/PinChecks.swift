@@ -95,7 +95,7 @@ private func checkNameSearch() throws {
 /// A v13 database, with a name an app that didn't know the field kept in `extra`.
 @MainActor
 private func checkNameMigration() throws {
-  let path = NSTemporaryDirectory() + "kopumi-names-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-names-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   var s: Store? = try Store(path: path, deviceId: "mac")
   let ids = try ["a", "b", "c", "d"].map { try s!.upsert(textClip($0), now: 1) }

@@ -46,7 +46,7 @@ func checkPrewarmRules() {
 /// single main-thread query (the main store traps if touched), never applied once stale or cancelled.
 @MainActor
 func checkPrewarm() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-prewarm-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-prewarm-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }

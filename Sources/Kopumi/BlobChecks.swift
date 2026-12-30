@@ -131,7 +131,7 @@ func checkThumbMeta() throws {
   let p = ctx.data!.assumingMemoryBound(to: UInt8.self)
   precondition(p[0] > 240 && p[1] > 240 && p[2] > 240, "transparent → white: \(p[0])")
   // A single file: its size, never a thumbnail.
-  let dir = NSTemporaryDirectory() + "kopumi-thumb-\(UUID())"
+  let dir = checkTemp + "kopumi-thumb-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   let url = URL(fileURLWithPath: dir + "/notes.txt")

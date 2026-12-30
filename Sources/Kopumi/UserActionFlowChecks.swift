@@ -291,7 +291,7 @@ private func checkOutputs(_ store: Store, _ capturer: Capturer, _ model: PanelMo
 
 @MainActor
 private func checkCloudChain(_ store: Store, _ model: PanelModel) async throws {
-  let seen = NSTemporaryDirectory() + "kopumi-chain-\(UUID())"
+  let seen = checkTemp + "kopumi-chain-\(UUID())"
   CloudAI.command = "tee \(seen)"
   let tee = await CloudAI.check(CloudAI.command)
   expect(tee, "tee is installed")

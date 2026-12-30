@@ -72,7 +72,7 @@ func checkUndoCenter() {
 /// and marks them dirty.
 @MainActor
 func checkHiddenRows() throws {
-  let path = NSTemporaryDirectory() + "kopumi-undo-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-undo-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let s = try Store(path: path, deviceId: "mac")
   let u = UndoCenter()
@@ -170,7 +170,7 @@ private func checkHiddenClear(
 
   // The newest row is hard-deleted inside the window (an expired secret), so the next insert
   // reuses its rowid; a clip arriving from another device then must survive the commit.
-  let path2 = NSTemporaryDirectory() + "kopumi-undo-remote-\(UUID()).sqlite"
+  let path2 = checkTemp + "kopumi-undo-remote-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path2) }
   let other = try Store(path: path2, deviceId: "phone")
   let remote = try other.records(forCheck: other.upsert(textClip("from the phone"), now: 1))

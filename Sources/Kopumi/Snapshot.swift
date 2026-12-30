@@ -5,7 +5,7 @@ import SwiftUI
 
 @MainActor
 func snapshotPanel(to dir: String) throws {
-  let path = NSTemporaryDirectory() + "kopumi-snapshot-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-snapshot-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let store = try Store(path: path, deviceId: "snapshot")
   let samples: [(ClipKind, String, String)] = [
@@ -376,7 +376,7 @@ private struct IconView: View {
 /// open with one clip, copy two more, reopen, move the selection. Each row must appear once.
 @MainActor
 func snapshotLivePanel(to dir: String) throws {
-  let path = NSTemporaryDirectory() + "kopumi-live-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-live-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let store = try Store(path: path, deviceId: "live")
   let model = PanelModel(store: store, embedder: Embedder())

@@ -123,7 +123,7 @@ func checkImagePipeline() async throws {
 private func checkLossyAndDepth() async throws -> CGImage {
   // A ⌘⇧3 screenshot over 20 MB is kept too (lossy), not dropped.
   try await withTempStores { store, capturer in
-    let path = NSTemporaryDirectory() + "kopumi-shot-\(UUID()).png"
+    let path = checkTemp + "kopumi-shot-\(UUID()).png"
     defer { try? FileManager.default.removeItem(atPath: path) }
     let shot = encoded(testImage(5120, 2880, noise: true), .png)
     expect(shot.count > Watcher.maxBlobBytes, "screenshot fixture over 20 MB")
@@ -174,7 +174,7 @@ private func checkLossyAndDepth() async throws -> CGImage {
 /// Finder image files: `meta.file` follows the stored type; the file URL still pastes the file.
 @MainActor
 private func checkImageFiles(_ pb: NSPasteboard) throws {
-  let dir = NSTemporaryDirectory() + "kopumi-images-\(UUID())"
+  let dir = checkTemp + "kopumi-images-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   for (name, type, want) in [

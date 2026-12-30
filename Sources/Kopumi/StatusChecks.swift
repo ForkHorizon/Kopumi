@@ -169,7 +169,7 @@ private func checkDiagnosticsRedacted() throws {
     report.contains("relay.example.com") && report.contains(String(account.id.prefix(4)) + "…")
       && report.contains("cursor: 42") && report.contains("pending: 1"), "report fields\n\(report)")
   // the read-only CLI path (`--diagnostics`) reads what the app saved, and can't write
-  let path = NSTemporaryDirectory() + "kopumi-diag-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-diag-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }

@@ -54,7 +54,7 @@ func checkSemanticMerge() throws {
       && PanelModel.semanticDelay("foo") == 120, "adaptive debounce")
 
   // The model: late hits append below, the highlight stays on its clip, a space doesn't refresh.
-  let path = NSTemporaryDirectory() + "kopumi-merge-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-merge-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }
@@ -86,7 +86,7 @@ func checkSemanticMerge() throws {
 
 /// The index: per-model matrices from the store, reloaded after a write, read off the main thread.
 func checkVectorIndex() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-vectors-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-vectors-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }

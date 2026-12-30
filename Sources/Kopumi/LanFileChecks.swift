@@ -48,7 +48,7 @@ func checkLanFiles() async throws {
     precondition(sealed.base64EncodedString() == f.sealed, "frame \(f.index)")
   }
 
-  let dir = FileManager.default.temporaryDirectory.appending(path: "kopumi-lan-\(UUID())")
+  let dir = URL(filePath: checkTemp).appending(path: "kopumi-lan-\(UUID())")
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: dir) }
   let store = try Store(path: ":memory:", deviceId: "dev-a")
@@ -180,7 +180,7 @@ private func wholeReply(_ peer: NWEndpoint, _ request: Data) async throws -> (In
 /// A big file on this Mac whose record is on the relay, for the pair check: byte n is n * 31 + 7.
 @MainActor
 func shareBigFile(_ s: Sync) async throws -> URL {
-  let url = FileManager.default.temporaryDirectory.appending(path: "kopumi big \(UUID()).bin")
+  let url = URL(filePath: checkTemp).appending(path: "kopumi big \(UUID()).bin")
   try Data((0..<20_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) }).write(to: url)
   _ = try copied(url, in: s.store)
   await s.syncNow()

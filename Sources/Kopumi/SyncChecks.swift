@@ -232,7 +232,7 @@ private func checkSyncVectors() throws {
 
 @MainActor
 private func withStores(_ body: (Store, Store) throws -> Void) throws {
-  let dir = NSTemporaryDirectory() + "kopumi-sync-\(UUID())"
+  let dir = checkTemp + "kopumi-sync-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   try body(
@@ -295,7 +295,7 @@ private func checkHlc() throws {
   precondition(h.next(300) == 201 + Hlc.maxAhead, "stamps go on from the cap")
   precondition(clockSkewNote(3 * 3_600_000 + 60_000).contains("about 3 h ahead"), "skew note")
 
-  let path = NSTemporaryDirectory() + "kopumi-hlc-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-hlc-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }
@@ -439,7 +439,7 @@ private func checkPackVectors() throws {
 @MainActor
 func checkSyncRelay(_ relay: URL) async throws {
   let account = SyncAccount.create(relay: relay)
-  let dir = NSTemporaryDirectory() + "kopumi-relay-\(UUID())"
+  let dir = checkTemp + "kopumi-relay-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   let a = Sync(store: try Store(path: dir + "/a.sqlite", deviceId: "dev-a"), account: account)
