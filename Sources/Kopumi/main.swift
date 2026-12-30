@@ -31,6 +31,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkClearCommitOnQuit()
       try await checkCaptureOffMain()
       try await checkImagePipeline()
+      try await checkPreviewAppears()
       try await checkCaptureQueue()
       try await checkLinkCaptureFlow()
       try await checkEchoWatcher()

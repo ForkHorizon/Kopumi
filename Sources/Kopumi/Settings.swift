@@ -276,10 +276,11 @@ struct SettingsView: View {
           Button("Add App…") { addApp(to: &ignoredApps) }
         }
         note("Password managers are always ignored.")
-        Toggle("Hide Kopumi from screen sharing", isOn: $hideFromShare)
+        Toggle("Hide Kopumi from screenshots and screen sharing", isOn: $hideFromShare)
         note(
-          "Keeps the panel and notices out of screen shares and recordings. Some screen recorders "
-            + "(ScreenCaptureKit) may still capture it; secrets stay masked regardless.")
+          "Keeps the panel and notices out of screenshots, screen shares and recordings. Turn it off "
+            + "to take a screenshot of Kopumi. Some screen recorders (ScreenCaptureKit) may still "
+            + "capture it; secrets stay masked regardless.")
         note(
           "⌘U in the panel marks a clip as a secret or not. Marking deletes it on your other "
             + "devices, but can't recall a copy they already pulled.")
