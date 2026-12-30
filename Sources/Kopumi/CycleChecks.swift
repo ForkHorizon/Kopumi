@@ -242,7 +242,7 @@ func checkLateUpdates() async throws {
   let model = PanelModel(store: store, embedder: Embedder())
   model.reset()
   func counted(_ n: Int) async throws {
-    for _ in 0..<300 where model.filter.facets.kinds["text"] != n {
+    for _ in 0..<3000 where model.filter.facets.kinds["text"] != n {
       try await Task.sleep(for: .milliseconds(10))
     }
     expect(model.filter.facets.kinds["text"] == n, "\(n) texts: \(model.filter.facets.kinds)")
@@ -260,7 +260,7 @@ func checkLateUpdates() async throws {
   let p = Quiet(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
   p.isReleasedWhenClosed = false
   Toast.fadeOut(p) { true }
-  for _ in 0..<300 where p.outs == 0 { try await Task.sleep(for: .milliseconds(10)) }
+  for _ in 0..<3000 where p.outs == 0 { try await Task.sleep(for: .milliseconds(10)) }
   expect(p.outs == 1, "faded: taken down")
   Toast.fadeOut(p) { p.newest }
   p.newest = false

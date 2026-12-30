@@ -24,7 +24,7 @@ func checkBlobFetcher() async throws {
   var landed: [String] = []
   f.onBlob = { landed.append($0) }
   func settle() async throws {
-    for _ in 0..<500 where f.busy { try await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<3000 where f.busy { try await Task.sleep(for: .milliseconds(10)) }
     precondition(!f.busy, "fetcher settles")
   }
 

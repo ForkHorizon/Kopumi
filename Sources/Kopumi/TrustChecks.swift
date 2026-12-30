@@ -369,7 +369,8 @@ func checkActionCancel() async throws {
       try await Task.sleep(for: .milliseconds(50))
       return "second result"
     })
-  try await Task.sleep(for: .milliseconds(500))
+  for _ in 0..<3000 where model.result == nil { try await Task.sleep(for: .milliseconds(10)) }
+  try await Task.sleep(for: .milliseconds(500))  // the first one's would come now
   precondition(
     model.result == "second result" && model.running == nil,
     "only the newest action lands: \(model.result ?? "nil")")

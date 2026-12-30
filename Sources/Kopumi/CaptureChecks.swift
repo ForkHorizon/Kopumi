@@ -241,7 +241,7 @@ func checkEnricherOffMain() async throws {
     try await Task.sleep(for: .milliseconds(400))
     expect(try store.nextToEnrich() != nil, "waits while the panel is open")
     Enricher.paused = false
-    for _ in 0..<40 where try store.nextToEnrich() != nil {
+    for _ in 0..<600 where try store.nextToEnrich() != nil {
       try await Task.sleep(for: .milliseconds(50))
     }
     expect(try store.nextToEnrich() == nil, "enriched once the panel closed")

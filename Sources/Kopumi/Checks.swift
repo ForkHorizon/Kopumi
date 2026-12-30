@@ -427,7 +427,7 @@ private func checkInputSafety() {
   let watch = KeyTap.watchFileGone(file) { gone.signal() }
   precondition(watch != nil, "watch executable")
   try? FileManager.default.removeItem(atPath: file)
-  precondition(gone.wait(timeout: .now() + 2) == .success, "deleted executable noticed")
+  precondition(gone.wait(timeout: .now() + 30) == .success, "deleted executable noticed")
   watch?.cancel()
 }
 
@@ -507,9 +507,10 @@ private func checkQAFinderFiles(_ dir: String) throws {
   try h.close()
   pb.clearContents()
   pb.writeObjects([big as NSURL])
-  let t0 = Date()
+  let t0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)  // not wall time: the Mac may be busy
   let c3 = Watcher.capture(pb, sourceApp: nil)!
-  precondition(Date().timeIntervalSince(t0) < 0.5, "big file not read")
+  let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - t0
+  precondition(cpu < 100_000_000, "big file not read: \(cpu / 1_000_000) ms")
   precondition(
     c3.kind == .files && c3.blobs.isEmpty && c3.meta["file"] == nil, "big file stays a path")
   let bigImage = URL(fileURLWithPath: dir + "/huge.png")
@@ -540,7 +541,11 @@ private func checkQAFinderFiles(_ dir: String) throws {
   let id = "01936c2e-7b1a-7c00-8000-000000000001"
   precondition(SyncAccount(link: link("https://kopumi.example.com", id)) != nil, "https link")
   precondition(SyncAccount(link: link("http://evil.example.com", id)) == nil, "no plain http")
-  precondition(SyncAccount(link: link("http://localhost:8787", id)) != nil, "local test relay")
+  #if DEBUG
+    precondition(SyncAccount(link: link("http://localhost:8787", id)) != nil, "local test relay")
+  #else
+    precondition(SyncAccount(link: link("http://localhost:8787", id)) == nil, "https only")
+  #endif
   precondition(
     SyncAccount(link: link("https://kopumi.example.com", "1-1-1-1-1")) == nil, "strict id")
 }

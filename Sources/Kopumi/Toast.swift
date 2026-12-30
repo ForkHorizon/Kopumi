@@ -122,11 +122,13 @@ enum Toast {
   }
 
   /// Fades `p` out and takes it down, unless something newer is on it by then (`mine` false).
+  /// By a timer, not the animation's end: with the display off macOS never ends an animation.
   static func fadeOut(_ p: NSPanel, mine: @escaping @MainActor () -> Bool) {
     NSAnimationContext.runAnimationGroup {
       $0.duration = 0.3
       p.animator().alphaValue = 0
-    } completionHandler: {
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
       MainActor.assumeIsolated { if mine() { p.orderOut(nil) } }
     }
   }

@@ -215,14 +215,17 @@ func checkLiveRelay(_ a: Sync, _ b: Sync) async throws {
   let missed = try a.store.upsert(textClip("copied while B was asleep"))
   await a.syncNow()
   b.start()  // the socket: the relay's on-connect {"seq"} is a catch-up, not live (wake, launch)
-  try await Task.sleep(for: .seconds(2))
+  for _ in 0..<300 where !runs.contains(where: { $0.ids == [missed] }) {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try await Task.sleep(for: .seconds(2))  // a live run would come now
   precondition(
     runs.contains { $0.ids == [missed] } && !runs.contains { $0.live } && b.liveRuns == 0,
     "a reconnect catch-up isn't live: \(runs)")
   runs = []
   let hinted = try a.store.upsert(textClip("copied just now"))
   await a.syncNow()
-  for _ in 0..<50 where !runs.contains(where: { $0.ids.contains(hinted) }) {
+  for _ in 0..<300 where !runs.contains(where: { $0.ids.contains(hinted) }) {
     try await Task.sleep(for: .milliseconds(100))
   }
   precondition(

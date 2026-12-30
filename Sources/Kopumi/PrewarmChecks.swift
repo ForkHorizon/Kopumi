@@ -82,13 +82,17 @@ private func prewarmScenario(_ path: String) async throws {
 
   let controller = PanelController(store: store, embedder: Embedder())
   let me = getpid()
-  await controller.prewarm(pid: me)?.value
+  // again if another check's background write landed meanwhile: that rightly makes it stale
+  for _ in 0..<5 {
+    await controller.prewarm(pid: me)?.value
+    if controller.prewarmed?.storeVersion == Store.version.load(ordering: .acquiring) { break }
+  }
   let p = need(controller.prewarmed, "prewarm finished")
   precondition(p.clips.map(\.text) == ["newest", nil, "old"], "the empty-query list")
   precondition(p.thumbs[imageId] != nil, "the top image's thumbnail is ready")
 
   store.forbidMain = true  // any query on the main store now traps
-  _ = controller.prepare()
+  _ = controller.prepare(now: p.at)  // a busy Mac may need over the second it stays fresh
   // T19: the ↩ label at the first frame comes from the prewarmed row (rich text), no read
   precondition(controller.model.pastePlans?.main.label == "formatted", "label from the prewarm")
   store.forbidMain = false

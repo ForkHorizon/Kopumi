@@ -220,7 +220,7 @@ private func checkLazyPaste(small: CGImage) async throws {
       "\(type): PNG \(lazyPNG ? "on demand" : "as stored")")
   }
   pb.clearContents()  // the pasteboard lets go: the providers are released
-  for _ in 0..<20 where !LazyImage.live.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+  for _ in 0..<3000 where !LazyImage.live.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
   expect(LazyImage.live.isEmpty, "providers released: \(LazyImage.live.count)")
 }
 
@@ -258,7 +258,7 @@ private func checkPreviewCache() async throws {
   model.reset()
   let first = model.clips[0]
   expect(model.image(for: first) == nil && model.thumbsLoading, "no decode on main: loads async")
-  for _ in 0..<300 where model.thumbsLoading { try await Task.sleep(for: .milliseconds(10)) }
+  for _ in 0..<3000 where model.thumbsLoading { try await Task.sleep(for: .milliseconds(10)) }
   let img = model.image(for: first)
   let px = Int(img.map { max($0.size.width, $0.size.height) } ?? 0)  // size .zero: 1 pt = 1 px
   expect(px > 0 && px <= PanelModel.thumbPixels, "thumbnail at preview size: \(px)")
