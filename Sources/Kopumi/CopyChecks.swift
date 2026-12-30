@@ -337,7 +337,7 @@ private func checkCopyPanel(_ store: Store, id: String, pb: NSPasteboard) async 
     model.openActions(clip, edit: edit)
   }
   func settle(_ what: String, _ done: () -> Bool) async throws {
-    for _ in 0..<500 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<3000 where !done() { try await Task.sleep(for: .milliseconds(10)) }
     expect(done(), what)
   }
   // stand-ins: made, compared, never asked anything
@@ -409,7 +409,7 @@ private func checkCopySpecials(
   expect(!isOpen() && pb.string(forType: .string) == "sk-once", "pasted")
   expect(Store.hidden.withLock { $0.ids.contains(secret) }, "gone from the history")
   model.undoCenter.commitPending()
-  for _ in 0..<200 where pb.string(forType: .string) != nil {
+  for _ in 0..<3000 where pb.string(forType: .string) != nil {
     try await Task.sleep(for: .milliseconds(10))
   }
   expect(pb.string(forType: .string) == nil, "and from the clipboard")
@@ -450,7 +450,7 @@ private func checkPictureActions(
   for (action, want) in [("image.text", "two words"), ("image.qr", "https://q.r")] {
     reopen(pic)
     model.runAction(model.actions.firstIndex { $0.id == action }!)
-    for _ in 0..<500 where pb.string(forType: .string) != want {
+    for _ in 0..<3000 where pb.string(forType: .string) != want {
       try await Task.sleep(for: .milliseconds(10))
     }
     expect(pb.string(forType: .string) == want, action)

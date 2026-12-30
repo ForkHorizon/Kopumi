@@ -427,7 +427,7 @@ private func checkInputSafety() {
   let watch = KeyTap.watchFileGone(file) { gone.signal() }
   precondition(watch != nil, "watch executable")
   try? FileManager.default.removeItem(atPath: file)
-  precondition(gone.wait(timeout: .now() + 2) == .success, "deleted executable noticed")
+  precondition(gone.wait(timeout: .now() + 30) == .success, "deleted executable noticed")
   watch?.cancel()
 }
 

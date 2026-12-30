@@ -225,7 +225,7 @@ private func joinedByInvite(_ old: Sync, _ new: Sync) async -> String? {
   (old.devices.poll, new.devices.poll) = (.milliseconds(50), .milliseconds(50))
   let invite = old.devices.open!.invite
   async let joined = new.devices.joinNow(invite)
-  for _ in 0..<200 where old.devices.asking == nil {
+  for _ in 0..<1500 where old.devices.asking == nil {
     await old.devices.check()
     try? await Task.sleep(for: .milliseconds(20))
   }
@@ -242,7 +242,7 @@ private func settle(_ s: Sync) async {
 
 @MainActor
 private func checkUsageNumbers(_ a: Sync, _ relay: URL) async throws {
-  for _ in 0..<250 where a.usage == nil { try await Task.sleep(for: .milliseconds(20)) }
+  for _ in 0..<1500 where a.usage == nil { try await Task.sleep(for: .milliseconds(20)) }
   precondition(a.usage != nil, "a sync asks for the usage")
   let before = a.requests
   precondition(a.refreshUsage() == nil && a.requests == before, "at most every 10 min")

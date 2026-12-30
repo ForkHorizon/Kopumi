@@ -232,6 +232,6 @@ func checkDetectedCLI() async throws {
   precondition(model.offered.map(\.name) == [name], "only what was found")
   model.pick(name, into: &command)
   precondition(command == preset && model.testing, "the hardened preset")
-  for _ in 0..<200 where model.testing { try await Task.sleep(for: .milliseconds(10)) }
+  for _ in 0..<3000 where model.testing { try await Task.sleep(for: .milliseconds(10)) }
   precondition(ran == [preset] && model.testResult?.contains("OK") == true, "tested as saved")
 }

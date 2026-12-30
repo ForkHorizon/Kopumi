@@ -213,7 +213,7 @@ func checkUnpairedRelay(_ b: Sync, _ account: SyncAccount) async throws {
   try await Task.sleep(for: .seconds(3))
   precondition(b.requests == sent, "no request while blocked: \(b.requests - sent)")
   precondition(b.kick(.user) && !b.blocked, "Sync Now clears the block")
-  try await Task.sleep(for: .seconds(1))
+  for _ in 0..<600 where b.state != .unpaired { try await Task.sleep(for: .milliseconds(50)) }
   precondition(b.state == .unpaired && b.requests > sent, "retried once, blocked again")
   let afterRetry = b.requests
   try await Task.sleep(for: .seconds(3))
@@ -221,6 +221,8 @@ func checkUnpairedRelay(_ b: Sync, _ account: SyncAccount) async throws {
   // a restart (a new Sync on the same store) retries once too
   let restarted = Sync(store: b.store, account: account)
   precondition(restarted.state == .syncing && restarted.kick(), "a restart retries")
-  try await Task.sleep(for: .seconds(1))
+  for _ in 0..<600 where restarted.state != .unpaired {
+    try await Task.sleep(for: .milliseconds(50))
+  }
   precondition(restarted.state == .unpaired, "and blocks again: \(restarted.state)")
 }

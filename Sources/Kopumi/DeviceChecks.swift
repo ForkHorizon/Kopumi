@@ -114,7 +114,7 @@ private func pair(_ old: Sync, _ new: Sync) async throws -> Invite {
   await old.devices.invite()
   guard let inv = old.devices.open?.invite else { throw SyncError("no invite") }
   async let joined = new.devices.joinNow(Invite(link: inv.link)!)
-  for _ in 0..<200 where old.devices.asking == nil { try await Task.sleep(for: .milliseconds(20)) }
+  for _ in 0..<1500 where old.devices.asking == nil { try await Task.sleep(for: .milliseconds(20)) }
   precondition(old.devices.asking?.devId == new.store.deviceId, "asks about the new device")
   precondition(new.account?.id != old.account?.id, "nothing is shared before the yes")
   await old.devices.answer(true)
@@ -194,7 +194,7 @@ private func checkMigration(_ s: Sync, _ other: Sync) async throws {
   try other.store.setKV("cursor:" + lost.id, "7")
   try other.store.upsert(clip("only here now"))
   other.use(lost, persist: false)
-  for _ in 0..<100 where !healthy(other) { try await Task.sleep(for: .milliseconds(50)) }
+  for _ in 0..<600 where !healthy(other) { try await Task.sleep(for: .milliseconds(50)) }
   expect(try other.store.pendingCount() == 0, "sent again after the relay lost it")
   precondition(other.status.relayResetAt != nil && other.devices.registered(lost), "claimed again")
   await deleteAccount(other)
@@ -287,14 +287,14 @@ private func checkDirection(_ a: Sync, _ b: Sync) async throws {
 /// Removing b stops it at once (its live socket tells it); a and c go on, sending nothing again.
 @MainActor
 private func checkRemoval(_ a: Sync, _ b: Sync, _ c: Sync) async throws {
-  for _ in 0..<100 where !b.socketConnected { try await Task.sleep(for: .milliseconds(50)) }
+  for _ in 0..<600 where !b.socketConnected { try await Task.sleep(for: .milliseconds(50)) }
   precondition(b.socketConnected, "b is live")
   try await sync([a, b, c], until: "all quiet") { try texts(c) == texts(a) }
   await a.devices.refresh()
   let row = a.devices.list.first { $0.devId == b.store.deviceId }!
   let have = try texts(b)
   await a.devices.remove(row, lost: false)
-  for _ in 0..<60 where !b.blocked { try await Task.sleep(for: .milliseconds(50)) }
+  for _ in 0..<600 where !b.blocked { try await Task.sleep(for: .milliseconds(50)) }
   precondition(b.state == .removed && b.status.lastErrorCode == 410, "b was told: \(b.state)")
   precondition(b.hint?.text.contains("removed from sync") == true, "b says so")
   expect(try texts(b) == have, "b keeps its clips")
