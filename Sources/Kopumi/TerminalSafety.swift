@@ -160,7 +160,7 @@ func riskPreview(_ text: String, _ risk: TerminalRisk) -> some View {
   VStack(alignment: .leading, spacing: 10) {
     Label(risk.reason, systemImage: "exclamationmark.triangle.fill")
       .font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
-      .padding(.horizontal, 8).padding(.vertical, 3).background(Theme.warn, in: .capsule)
+      .padding(.horizontal, 8).padding(.vertical, 3).background(Theme.amber, in: .capsule)
       .help("Copied from the web, just now, or elsewhere. ⌥↩ pastes it commented out to read.")
     ScrollView {
       Text(riskText(terminalSafe(String(text.prefix(20_000))).text, line: risk.line))
@@ -179,7 +179,7 @@ func riskText(_ text: String, line: Int) -> AttributedString {
     let lo = AttributedString.Index(lines[line].startIndex, within: a),
     let hi = AttributedString.Index(lines[line].endIndex, within: a)
   else { return a }
-  a[lo..<hi].backgroundColor = Theme.warn.opacity(0.35)
+  a[lo..<hi].backgroundColor = Theme.amber.opacity(0.35)
   a[lo..<hi].inlinePresentationIntent = .stronglyEmphasized
   return a
 }

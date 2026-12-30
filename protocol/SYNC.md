@@ -1,6 +1,6 @@
 # Kopumi sync protocol v2
 
-> **Canonical copy:** `KopumiMacOs/protocol/`. Edit it only there, then run `KopumiMacOs/scripts/sync-protocol.sh`: it rewrites `PROTOCOL.sha256` and copies the folder byte for byte to `KopumiAndroind/protocol/` and `KopumiWeb/protocol/`. Each repo's CI runs `node protocol/check-hash.mjs` and fails if its copy differs.
+> **Canonical copy:** `KopumiMacOs/protocol/`. Edit it only there, then run `KopumiMacOs/scripts/sync-protocol.sh`: it rewrites `PROTOCOL.sha256` and copies the folder byte for byte to `KopumiAndroind/protocol/` and `KopumiWeb/protocol/`. Each repo's CI runs `node protocol/check-hash.mjs`, which fails if its copy was edited; next to a checkout of KopumiMacOs it also fails if the copy is out of date.
 
 Every device (Mac, Android) talks only to the **relay**: an HTTPS + WebSocket mailbox that stores encrypted records. Devices never need to reach each other (**LAN** is a shortcut for pictures, and the only way for files over 8 MB), so any mix of networks works (Wi-Fi, mobile data, different NATs), and a device that was offline catches up when it comes back.
 
@@ -166,7 +166,7 @@ iOS closes a background app's socket, so a clip sent to an iPhone on purpose goe
 - Apple sees: which phone, when, the relay's topic, the sender's devId, the record's id and seq, and the padded size. Never a clip or a key.
 
 ## HTTP API
-All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authToken`, see **Devices**); only an invite's `join` needs none. The first **write** (POST records, PUT blob, PUT limits, POST devices) to an unknown `accountId` claims it (stores the token's hash); reads of an unknown account change nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h, unless a device registered.
+All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authToken`, see **Devices**); only an invite's `join` needs none. The first **write** (POST records, PUT limits, POST devices) to an unknown `accountId` claims it (stores the token's hash); a PUT blob or a read of an unknown account changes nothing (GET records → empty, others → `404`). Later requests with a different token get `401`. An account claimed but never written to is released after 24 h, unless a device registered.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
@@ -186,7 +186,7 @@ All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authTok
 | POST | `/v1/a/<accountId>/notify` | `{"to","seq","id","data"?}` | `{"state":"delivered"\|"queued"\|"token-dead","reason"?}`; `404` no such device or record; `429` over 6 a minute |
 | POST | `/v1/a/<accountId>/invites` | `{"id":<inviteId>}` | `{"ttl":ms}`; `429` when 5 are open |
 | GET, DELETE | `/v1/a/<accountId>/invites/<inviteId>` | — | `{"joined":false}`, or `true` with the join's fields; `204` |
-| POST | `/v1/a/<accountId>/invites/<inviteId>/join` | see **Invites**, no token | `200`; `404` no such invite, `409` used, `429` over 20 joins a minute per account |
+| POST | `/v1/a/<accountId>/invites/<inviteId>/join` | see **Invites**, no token | `200`; `404` no such invite, `409` used, `429` over 20 wrong invite ids a minute per account, or 20 joins a minute of one open invite |
 | POST | `/v1/a/<accountId>/invites/<inviteId>/accept` | `{"wrapped","ep"}` | `200`; `409` nobody joined, or an old epoch |
 | GET | `/v1/a/<accountId>/invites/<inviteId>/key` | the joiner's token | `200 {"wrapped"}`, `202` waiting, `404` declined, expired or used |
 | GET | `/v1/a/<accountId>/epochs?since=E` | — | `{"ep":N,"keys":[{"ep","pub","wrapped"}]}`: this device's |
@@ -195,7 +195,7 @@ All requests carry `Authorization: Bearer <deviceToken>` (or the shared `authTok
 
 HEAD works like GET. Errors: `400` malformed (a bad record in a batch: `{"error","id"}` names it, so a client can skip just that one), `401`/`410` auth (`410` says `removed` or `unpaired`), `403` relay full, `413` too big or account full, `429` too many uploads at once (retry later).
 
-Limits: `data` ≤ 400 000 chars of standard base64; a body ≤ 10 MB; per account 50 MB of records and 150 MB of blobs (separate, so pictures never block text). When blobs are full the oldest are dropped; they also expire after 7 days. A replacement that is smaller (a tombstone) is always accepted, so a full account can free space. A device may lower the record budget (`PUT limits`, capped at the relay's; the last one set wins). When it is full, `reject` answers `413`; `dropOldest` deletes the account's least recently written records (and their blobs) to make room, never ones in the same batch, and trims at once when the budget is lowered. Devices that already pulled a dropped record keep it; a device paired later never sees it. Every accepted write gets a new `seq`, so `since=` returns each id at most once, at its latest version. `since`/`limit` must be integers (else `400`); a `since` past the account's `seq` gets `{"records":[],"seq":<account seq>}`.
+Limits: `data` is 1 to 400 000 chars of standard base64, and a record counts as at least 256 bytes of the budget; a body ≤ 10 MB; per account 50 MB of records and 150 MB of blobs (separate, so pictures never block text). When blobs are full the oldest are dropped; they also expire after 7 days. A replacement that is smaller (a tombstone) is always accepted, so a full account can free space. A device may lower the record budget (`PUT limits`, capped at the relay's; the last one set wins). When it is full, `reject` answers `413`; `dropOldest` deletes the account's least recently written records (and their blobs) to make room, never ones in the same batch, and trims at once when the budget is lowered. Devices that already pulled a dropped record keep it; a device paired later never sees it. Every accepted write gets a new `seq`, so `since=` returns each id at most once, at its latest version. `since`/`limit` must be integers (else `400`); a `since` past the account's `seq` gets `{"records":[],"seq":<account seq>}`.
 
 Clients: a record whose sealed `data` is over the limit stays on its device (never retried); batches stay under the body limit. A pull reply whose `seq` is **below** the requested `since` means the relay lost data: reset the cursor to 0, pull everything, and push everything again (pictures too).
 

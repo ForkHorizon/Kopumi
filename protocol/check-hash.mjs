@@ -1,9 +1,11 @@
 // protocol/ is canonical in the Mac repo (KopumiMacOs) and copied byte for byte into KopumiAndroind
 // and KopumiWeb by scripts/sync-protocol.sh. PROTOCOL.sha256 is sha256 over the sorted file list
-// and contents. `node protocol/check-hash.mjs` fails if this copy differs; `--write` updates it.
+// and contents. `node protocol/check-hash.mjs` fails if this copy was edited; `--write` updates it.
+// An old copy still matches its own hash, so with KopumiMacOs checked out next to this repo (as on
+// the developer's Mac) it also compares with the original. CI has one repo only and can't.
 // Node, no deps, so it runs in every repo's CI.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,4 +24,15 @@ else if (readFileSync(file, "utf8") !== hash) {
   console.error(`protocol/ differs from its PROTOCOL.sha256 (${files.length} files hashed to ${hash.trim()}).\n` +
     "Edit protocol/ only in KopumiMacOs, then run KopumiMacOs/scripts/sync-protocol.sh.");
   process.exit(1);
-} else console.log("protocol hash ok:", hash.trim());
+} else {
+  const other = (repo) => join(root, "../..", repo, "protocol/PROTOCOL.sha256");
+  const differs = (repo) => existsSync(other(repo)) && readFileSync(other(repo), "utf8") !== hash;
+  if (differs("KopumiMacOs")) {
+    console.error("protocol/ is not the same as in ../KopumiMacOs: one of them is out of date.\n" +
+      "Run KopumiMacOs/scripts/sync-protocol.sh (KopumiMacOs has to be on the right branch).");
+    process.exit(1);
+  }
+  for (const repo of ["KopumiAndroind", "KopumiWeb"].filter(differs)) // on the Mac: only a warning
+    console.warn(`warning: ../${repo}/protocol is not the same; run scripts/sync-protocol.sh`);
+  console.log("protocol hash ok:", hash.trim());
+}

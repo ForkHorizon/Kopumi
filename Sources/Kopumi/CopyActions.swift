@@ -201,6 +201,11 @@ extension PanelController {
 extension PanelModel {
   /// After `reset()`. A copy that isn't in the list (it was just deleted) leaves the plain panel.
   func openActions(_ id: String, edit: EditTarget?) {
+    // 50 pins fill the list (`Store.recent`): the copy goes on top of it
+    if !clips.contains(where: { $0.id == id }), let c = try? store.clip(id: id) {
+      clips.insert(c, at: 0)
+      relatedStart = relatedStart.map { $0 + 1 }
+    }
     guard let i = clips.firstIndex(where: { $0.id == id }) else { return }
     selection = i
     justCopied = JustCopied(id: id, edit: edit)

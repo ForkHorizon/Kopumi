@@ -105,15 +105,15 @@ extension UndoCenter {
   /// window un-hides it (Store.upsert), and the commit then leaves it alone.
   func delete(id: String, store: Store) {
     commitPending()  // its commit must not see this hide
-    // A re-copy racing the commit bumps lastUsedAt past this: the tombstone then skips it.
+    // A re-copy here racing the commit bumps lastUsedAt past this: the tombstone then skips it.
     guard let used = (try? store.clip(id: id))?.lastUsedAt else { return }
     Store.updateHidden { $0.ids.insert(id) }
+    PasteQueue.shared.drop([id])  // T30
     push(
       label: "Deleted",
       commit: {
         if Store.hidden.withLock({ $0.ids.contains(id) }) {
-          try? store.tombstone(
-            where: "id=? AND deleted=0 AND lastUsedAt<=?", [id, used], now: nowMs())
+          Self.write("delete the clip") { try store.commitDelete(id: id, usedUpTo: used) }
           _ = Sync.shared?.kick()
         }
         Store.updateHidden { $0.ids.remove(id) }
@@ -145,13 +145,17 @@ extension UndoCenter {
         if let capturer, let self, !self.urgent {
           self.inFlight = { try? store.clearHistory(upToRowid: top, usedUpTo: used) }
           Task {
-            await capturer.clearHistory(upToRowid: top, usedUpTo: used)
+            do { try await capturer.clearHistory(upToRowid: top, usedUpTo: used) } catch {
+              Self.failed("clear the history", error)
+            }
             self.inFlight = nil
             done()
             _ = Sync.shared?.kick()
           }
         } else {
-          try? store.clearHistory(upToRowid: top, usedUpTo: used)
+          Self.write("clear the history") {
+            try store.clearHistory(upToRowid: top, usedUpTo: used)
+          }
           done()
           _ = Sync.shared?.kick()
         }
@@ -162,16 +166,16 @@ extension UndoCenter {
 
 extension UndoCenter {
   /// T18: an AI result pasted by `paste`. Undo puts the previous clipboard back; the text in the
-  /// app is the app's own ⌘Z. No undo when the clipboard was too big to keep.
+  /// app is the app's own ⌘Z. No undo when the clipboard was too big to keep, or unreadable.
   func pastedAI(_ paste: () -> Void) {
     let pb = Paster.pasteboard
-    let before = pb.snapshotItems()
+    let before = ChordPaste.Held.ifAllowed(pb)
     paste()
     let written = pb.changeCount
     guard let before else { return }
     push(
       label: "Pasted the AI result", subtitle: "Undo restores the clipboard", commit: {},
-      revert: { if pb.changeCount == written { pb.restore(before) } })
+      revert: { if pb.changeCount == written { before.putBack(pb) } })
   }
 }
 
@@ -208,17 +212,19 @@ extension NSPasteboard {
     return out
   }
 
-  /// Puts `items` back and marks the write as Kopumi's own (never re-captured). `echo`: false only
-  /// skips the echo ring (T31: the user's own copy, so a real re-copy of it soon after counts).
-  @MainActor func restore(_ items: PasteboardItems, echo: Bool = true) {
-    clearContents()
+  /// Puts `items` back and marks the write as Kopumi's own (never re-captured), on this Mac only:
+  /// the user's other devices got the copy when it was made. Not in the echo ring: it's the user's
+  /// own copy, so a real re-copy of it soon after counts. Use `ChordPaste.Held`, which also carries
+  /// the forget guard and the pending cleaned link.
+  @MainActor func restore(_ items: PasteboardItems) {
+    prepareForNewContents(with: .currentHostOnly)
     writeObjects(
       items.map { types in
         let item = NSPasteboardItem()
         for (t, d) in types { item.setData(d, forType: t) }
         return item
       })
-    if echo { Paster.remember(self, id: nil) } else { Paster.lastWrite = changeCount }
+    Paster.lastWrite = changeCount
   }
 }
 

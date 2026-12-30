@@ -426,7 +426,7 @@ private func checkAgentTools(_ agent: TestAgent, _ store: Store, _ ids: [String:
   precondition(text == whole, "get_clip in parts: \(text.count) of \(whole.count)")
 
   let board = Paster.pasteboard  // where every Kopumi write goes; not the user's while checking
-  Paster.pasteboard = NSPasteboard(name: .init("kopumi-check-agents"))
+  Paster.pasteboard = NSPasteboard(name: .init("kopumi-check-agents-\(UUID())"))
   defer { Paster.pasteboard = board }
   let (count, last) = (Paster.pasteboard.changeCount, Paster.lastWrite)
   let added = try await agent.call(

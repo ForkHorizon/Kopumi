@@ -94,6 +94,13 @@ private func checkCycleEdges() {
   for (e, ms) in open + [(down, 500)] { _ = m.handle(e, at: ms * 1_000_000) }
   m.reset(lostEvents: true)
   precondition(m.handle(.vUp) == (false, .none), "tap was off: V-up state forgotten")
+  // the panel closes (Esc, a click) while the opening V is still down: no repeat pastes natively
+  m = HoldMachine()
+  for (e, ms) in open.dropLast() { _ = m.handle(e, at: ms * 1_000_000) }
+  m.reset()
+  precondition(m.handle(rep) == (true, .none) && m.handle(rep) == (true, .none), "held V repeats")
+  precondition(m.handle(.vUp) == (true, .none), "and its key-up")
+  precondition(m.handle(down) == (true, .startTimer), "the next ⌘V works")
 }
 
 /// T15: stepping clamps at the ends, a late semantic merge never moves rows while armed, and the
@@ -153,4 +160,141 @@ func checkCycleModel() throws {
   model.step(1)
   model.query = "x"  // typing: a new list, no arm left over
   expect(!model.armed && model.armedId == nil, "a new query disarms")
+  try checkOpenPanel(store)
+  try checkStoredWhileOpen(store)
+}
+
+/// The panel "open" (never shown, no ⌘V posted, a private pasteboard): ⌘ up pastes the clip stepped
+/// to, and ⌘1–9 work by the digit row where it types no digits.
+@MainActor
+private func checkOpenPanel(_ store: Store) throws {
+  let (pb, board) = (NSPasteboard(name: .init("kopumi-check-commit-\(UUID())")), Paster.pasteboard)
+  Paster.pasteboard = pb
+  defer {
+    Paster.pasteboard = board
+    pb.releaseGlobally()
+  }
+  let controller = PanelController(store: store, embedder: Embedder())
+  let model = controller.model
+  var open = true
+  (model.postPaste, model.isOpen, model.close) = (false, { open }, { open = false })
+  model.reset()
+  model.step(1)
+  model.commit(forcePlain: false)
+  expect(pb.string(forType: .string) == "b" && !open, "⌘ up pastes the clip stepped to")
+  open = true
+  model.reset()
+  let third = model.clips[2].text
+  expect(controller.handleKey(20, .command, "\"") && !open, "AZERTY: ⌘\" is ⌘3")
+  expect(pb.string(forType: .string) == third, "the third clip")
+  open = true
+  expect(!controller.handleKey(20, [], "\""), "without ⌘ it is typed")
+  expect(!controller.handleKey(0, .command, "a") && open, "a letter is no digit")
+}
+
+/// P-11: a copy stored while the panel is open joins the list; the search and the highlight stay.
+@MainActor
+private func checkStoredWhileOpen(_ store: Store) throws {
+  func add(_ t: String, _ now: Int64) throws {
+    try store.upsert(NewClip(kind: .text, text: t, contentHash: "open" + t), now: now)
+  }
+  try add("plan one", 2_000)
+  try add("plan two", 2_001)
+  try add("sketch", 2_002)
+  let model = PanelModel(store: store, embedder: Embedder())
+  @MainActor func stored() {
+    model.pendingChanged(1)
+    model.pendingChanged(-1)
+  }
+  model.reset()
+  model.query = "plan"
+  model.mergeIn(try store.search(SearchQuery("sketch"), limit: 1))
+  model.selection = 1
+  try add("plan three", 2_003)
+  stored()
+  let texts = model.clips.compactMap(\.text)
+  expect(Set(texts.prefix(3)) == ["plan one", "plan two", "plan three"], "it joins: \(texts)")
+  expect(texts.last == "sketch" && model.relatedStart == 3, "related rows stay below")
+  expect(model.selected?.text == "plan one", "the highlight stays: \(model.selected?.text ?? "")")
+  model.query = ""
+  try add("fresh", 2_004)
+  stored()
+  expect(model.selected?.text == "fresh", "nothing chosen yet: the new copy on top")
+  model.selection = 2
+  let chosen = model.selected?.id
+  model.step(0)
+  try add("fresher", 2_005)
+  stored()
+  model.disarm()
+  expect(model.clips[0].text == "fresher" && model.selected?.id == chosen, "also after a disarm")
+}
+
+/// What lands a moment later: the filter counts after a change (P-18), and a toast's fade that must
+/// not take the next toast down (P-4; the panel here is never shown).
+@MainActor
+func checkLateUpdates() async throws {
+  let path = NSTemporaryDirectory() + "kopumi-late-\(UUID()).sqlite"
+  defer {
+    for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
+  }
+  let store = try Store(path: path, deviceId: "mac")
+  try store.upsert(textClip("one"))
+  let model = PanelModel(store: store, embedder: Embedder())
+  model.reset()
+  func counted(_ n: Int) async throws {
+    for _ in 0..<300 where model.filter.facets.kinds["text"] != n {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    expect(model.filter.facets.kinds["text"] == n, "\(n) texts: \(model.filter.facets.kinds)")
+  }
+  try await counted(1)
+  try store.upsert(textClip("two"))
+  model.refresh()
+  try await counted(2)
+
+  final class Quiet: NSPanel {
+    var outs = 0
+    var newest = true
+    override func orderOut(_ sender: Any?) { outs += 1 }
+  }
+  let p = Quiet(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+  p.isReleasedWhenClosed = false
+  Toast.fadeOut(p) { true }
+  for _ in 0..<300 where p.outs == 0 { try await Task.sleep(for: .milliseconds(10)) }
+  expect(p.outs == 1, "faded: taken down")
+  Toast.fadeOut(p) { p.newest }
+  p.newest = false
+  Toast.opaque(p)
+  try await Task.sleep(for: .milliseconds(600))
+  expect(p.outs == 1 && p.alphaValue == 1, "a newer toast stays up: \(p.alphaValue)")
+}
+
+/// A row from another device names it once the registry is read.
+@MainActor
+func checkDeviceNames() throws {
+  let shared = Sync.shared
+  defer { Sync.shared = shared }
+  try withTempStore { s in
+    let sync = Sync(store: s, account: nil)
+    Sync.shared = sync
+    expect(deviceLabel("phone") == "another device", "not read yet")
+    sync.devices.force([
+      RelayDevice(devId: "phone", name: "Pixel 9", platform: "Android"),
+      RelayDevice(devId: "nameless", name: "", platform: "iOS"),
+      RelayDevice(devId: "old", name: "x", platform: "", legacy: true),
+    ])
+    expect(
+      deviceLabel("phone") == "Pixel 9" && knownDevice("phone")?.symbol == "smartphone", "name")
+    for id in ["nameless", "old", "gone", nil] {
+      expect(deviceLabel(id) == "another device", "\(id ?? "-")")
+    }
+    var r = SyncRecord(
+      id: uuidv7(), deviceId: "mac2", at: nowMs(), text: "hi", contentHash: "text:hi")
+    r.lastUsedBy = "phone"
+    _ = try s.applyRemote(r)
+    let c = try s.clip(id: r.id)!
+    expect(c.lastUsedBy == "phone" && c.deviceId == "mac2", "who used it last, who made it")
+    let badge = remoteBadge(c, now: c.lastUsedAt + 5_000, device: deviceLabel(c.lastUsedBy))
+    expect(badge == "New from Pixel 9 · 5 s", badge ?? "no badge")
+  }
 }

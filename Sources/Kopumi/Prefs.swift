@@ -175,8 +175,13 @@ struct DoubleTap {
   var window: TimeInterval = 0.4
   private var last: TimeInterval?
 
-  /// True on the second press of a pair; the pair is then consumed.
-  mutating func press(at t: TimeInterval) -> Bool {
+  /// True on the second press of a pair; the pair is then consumed. `copy` false: a ⌘X came
+  /// between, so the next ⌘C starts a new pair.
+  mutating func press(at t: TimeInterval, copy: Bool = true) -> Bool {
+    guard copy else {
+      last = nil
+      return false
+    }
     if let last, t - last <= window {
       self.last = nil
       return true

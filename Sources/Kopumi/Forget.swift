@@ -56,6 +56,7 @@ extension UndoCenter {
     guard !ids.isEmpty else { return }
     FixInPlace.last = nil  // T48: may hold the same text
     Store.updateHidden { $0.ids.formUnion(ids) }
+    PasteQueue.shared.drop(ids)  // T30
     let count = NSPasteboard.general.changeCount
     nextExtra = HUDExtra(title: "Also Clear Clipboard") {
       // Not a copy made after the forget.
@@ -66,7 +67,7 @@ extension UndoCenter {
       commit: {
         // ponytail: on the main connection like ⌘⌫; a forget is a few hundred rows at most.
         let left = Store.hidden.withLock { $0.ids.intersection(ids) }
-        try? store.forget(left, copiedUpTo: now)
+        Self.write("forget it") { try store.forget(left, copiedUpTo: now) }
         try? store.shred()  // a missed recovery phrase must not linger in the WAL (capped at 50 ms)
         // ponytail: the whole pasteboard, forgotten clip on it or not; a relaunch then skips a
         // launch capture that `ifNew` would have skipped anyway (anything copied since is stored).
@@ -75,6 +76,19 @@ extension UndoCenter {
         _ = Sync.shared?.kick()  // the 10 s poll would push it anyway; now, not later
       },
       revert: { Store.updateHidden { $0.ids.subtract(ids) } })
+  }
+
+  /// Checks swap it.
+  static var tell: (String) -> Void = { Toast.show(text: $0, seconds: 6) }
+
+  /// A commit's write. One that fails (a full disk) brings its clips back, never without a word.
+  static func write(_ what: String, _ body: () throws -> Void) {
+    do { try body() } catch { failed(what, error) }
+  }
+
+  static func failed(_ what: String, _ error: Error) {
+    print("undo commit:", error)
+    tell("Couldn't \(what): \(dbTrouble(error)). It's back in your history.")
   }
 
   /// "this Mac" when sync is off, or only receives (T39).

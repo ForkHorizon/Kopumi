@@ -4,6 +4,41 @@ import AppKit
 import KopumiCore
 import UniformTypeIdentifiers
 
+/// The last time something was copied or pasted on this Mac (or Kopumi put a remote clip there).
+@MainActor private func lastLocalUse(_ watcher: Watcher) -> Int64 {
+  max(
+    Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs,
+    Paster.lastUseMs)
+}
+
+extension Watcher {
+  /// The clip among `records`, which just came, that goes on the pasteboard, if any. `since`: what its
+  /// 2 minutes count from, if not its last use.
+  func remoteClip(_ records: [SyncRecord], live: Bool) -> (clip: SyncRecord, since: Int64?)? {
+    // A copy made just now counts, though the timer hasn't seen it yet: it would be lost, and replaced.
+    tick()
+    // T38: a clip sent here on purpose goes first, by its own rule.
+    // So does a clip picked here that is about to be pasted.
+    let lastCopy = max(lastChangeMs, Paster.lastUseMs)
+    switch takeExplicit(records, store: store, localCopyAt: lastCopy) {
+    case .apply(let sent)?: return (sent, sent.explicitAt)
+    case .show?: Toast.show(text: "From phone: ⌘V-ready in history")
+    case nil: break
+    }
+    // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
+    // Never over something copied here later (what Kopumi didn't store too: passwords, ignored apps), never
+    // from a wake or periodic catch-up (T11: only `live`), and not at all with "Only show in Kopumi".
+    // (Not the store's newest row: the record just applied may be this Mac's own clip that the phone
+    // copied again, which must win, QA #12.)
+    guard Prefs.remoteReplaces,
+      let pick = remotePick(
+        store.passive(records), me: store.deviceId, after: lastLocalUse(self), now: nowMs(),
+        live: live)
+    else { return nil }
+    return (pick, nil)
+  }
+}
+
 /// The clip sent on purpose among `records`, taken once: the stamp is remembered whether it is applied
 /// or only announced, and `remoteCopied` keeps the passive rule off it.
 // ponytail: one stamp for all senders: after a send from a phone with a fast clock, another phone's sends

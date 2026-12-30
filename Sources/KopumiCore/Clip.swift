@@ -13,6 +13,7 @@ public struct Clip: Sendable {
   public var pinned = false
   /// Last copied or pasted on another device (`lastUsedBy`, T10), for the panel's badge (T11).
   public var lastUsedElsewhere = false
+  public var lastUsedBy: String?
   /// A picture stored lossy to fit (`meta.lossy`, T13): "compressed" in the preview header.
   public var lossy = false
   /// An image from another device whose picture isn't here yet (T14), with the sealed thumbnail

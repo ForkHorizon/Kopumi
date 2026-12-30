@@ -70,7 +70,7 @@ func checkLinkCleaner() throws {
 /// Panel, tap and capture: the cleaned string lands, the original stays one chord away.
 @MainActor
 private func checkLinkPastes() throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-links"))
+  let pb = NSPasteboard(name: .init("kopumi-check-links-\(UUID())"))
   let hud = UserDefaults(suiteName: "kopumi-check-links")!
   hud.removePersistentDomain(forName: "kopumi-check-links")
   let saved = (Paster.pasteboard, Paster.hudDefaults, Paster.onCleanWrite)

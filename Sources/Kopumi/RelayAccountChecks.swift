@@ -236,9 +236,7 @@ private func joinedByInvite(_ old: Sync, _ new: Sync) async -> String? {
 /// `use` starts a run of its own: waits for it, then one more.
 @MainActor
 private func settle(_ s: Sync) async {
-  while s.running { try? await Task.sleep(for: .milliseconds(20)) }
-  await s.syncNow()
-  while s.running { try? await Task.sleep(for: .milliseconds(20)) }
+  await s.runToEnd()
   precondition(healthy(s), "\(s.store.deviceId): \(s.state)")
 }
 

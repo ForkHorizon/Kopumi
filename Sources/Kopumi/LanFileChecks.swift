@@ -95,7 +95,10 @@ func checkLanFiles() async throws {
 }
 
 @MainActor
-private func copied(_ url: URL, in store: Store) throws -> String {
+private func copied(_ url: URL, in store: Store, lan: Bool = true) throws -> String {
+  let was = UserDefaults.standard.object(forKey: Prefs.lanKey)
+  UserDefaults.standard.set(lan, forKey: Prefs.lanKey)
+  defer { UserDefaults.standard.set(was, forKey: Prefs.lanKey) }  // nil removes it
   let snap = PasteSnapshot(
     changeCount: 1, sourceApp: nil, payload: .files([url], single: .init(url)))
   return try store.upsert(Watcher.build(snap)!)
@@ -118,6 +121,13 @@ private func checkWhatIsOffered(_ id: String, _ url: URL, dir: URL, store: Store
   let small = dir.appending(path: "small.pdf")
   try Data([1, 2]).write(to: small)
   expect(await LanFile.find(try copied(small, in: store), in: store) == nil, "the relay has it")
+  // fast transfers off: nothing is offered that nobody could fetch
+  let film = dir.appending(path: "other film.mov")
+  try Data(count: 8_000_001).write(to: film)
+  let off = try copied(film, in: store, lan: false)
+  let said = try store.record(id: off)!.meta ?? ""
+  precondition(!said.contains("lanOnly") && !said.contains("bytes"), said)
+  expect(await LanFile.find(off, in: store) == nil, "and nothing is served")
   let size = { PasteSnapshot.FileInfo(isRegular: $0, size: $1, mtime: 0) }
   precondition(
     LanFile.fits(size(true, 8_000_001)) && LanFile.fits(size(true, LanFile.maxBytes)), "fits")

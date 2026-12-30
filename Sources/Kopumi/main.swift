@@ -13,6 +13,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--mcp") {  // T45: no database,
 if CommandLine.arguments.contains("--check") {
   Task {
     do {
+      try await checkDataKept()  // (DataChecks.swift)
       try runChecks()
       try checkOTP()  // T23
       try await checkSuggestions()  // T24
@@ -149,6 +150,12 @@ if CommandLine.arguments.contains("--check-ai") {  // real on-device models; no 
   dispatchMain()
 }
 
+// A mistyped flag, or one without its value: never the app itself, on the live history.
+if let flag = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("--") }) {
+  FileHandle.standardError.write(Data("Kopumi: unknown or incomplete option \(flag)\n".utf8))
+  exit(2)
+}
+
 let defaults = UserDefaults.standard
 let deviceId =
   defaults.string(forKey: "deviceId")
@@ -171,7 +178,7 @@ do {
   (store, historyRepaired) = try Store.openRepairing(path: path, deviceId: deviceId)
   capturer = Capturer(store: try Store(path: path, deviceId: deviceId))
 } catch {
-  fatalError("Cannot open history database: \(error)")  // not even an empty one (disk, permissions)
+  quitWithoutHistory(error)  // not even an empty one (disk, permissions)
 }
 Capturer.shared = capturer
 CloudAI.migrate()  // T29: the old Claude preset → the hardened one
@@ -316,7 +323,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     if clip.template { return pasteTemplate(clip, store, panelController) }  // T47
     try? store.touch(id: id)
     if clip.kind == .otp { try? store.expireSoon(id: id) }  // T23: a pasted code goes within 60 s
-    Paster.paste(clip, blobs: blobs)
+    Paster.paste(clip, blobs: blobs, target: menuTarget())
   }
 
   /// Hidden at once, committed after 10 s unless undone (T18); confirmed first when it would
@@ -429,36 +436,10 @@ sync.lan = LanPeer(sync: sync)  // T49
 sync.onChange = refreshStatusIcon
 /// A fresh remote picture picked before it downloaded (T14): applied when BlobFetcher brings it.
 var pendingImageApply: PendingImageApply?
-/// The last time something was copied or pasted on this Mac (or Kopumi put a remote clip there).
-@MainActor func lastLocalUse() -> Int64 {
-  max(
-    Int64(UserDefaults.standard.integer(forKey: "remoteCopied")), watcher.lastChangeMs,
-    Paster.lastUseMs)
-}
 sync.onApplied = { records, live in
   enricher.kick()
-  // T38: a clip sent here on purpose goes first, by its own rule (RemoteApply.swift).
-  // A copy made just now counts, and so does a clip picked here that is about to be pasted.
-  if records.contains(where: { $0.explicitAt != nil }) { watcher.tick() }
-  let lastCopy = max(watcher.lastChangeMs, Paster.lastUseMs)
-  switch takeExplicit(records, store: store, localCopyAt: lastCopy) {
-  case .apply(let sent)?: return place(sent, since: sent.explicitAt)
-  case .show?: Toast.show(text: "From phone: ⌘V-ready in history")
-  case nil: break
-  }
-  // A clip just copied on the phone goes on the pasteboard, so Cmd+V pastes it (not the Mac's older copy).
-  // Never over something copied here later (what Kopumi didn't store too: passwords, ignored apps), never
-  // from a wake or periodic catch-up (T11: only `live`), and not at all with "Only show in Kopumi".
-  // (Not the store's newest row: the record just applied may be this Mac's own clip that the phone
-  // copied again, which must win, QA #12.)
-  guard Prefs.remoteReplaces,
-    let pick = remotePick(
-      store.passive(records), me: store.deviceId, after: lastLocalUse(), now: nowMs(), live: live)
-  else { return }
-  place(pick)
-}
-/// On the pasteboard now, or when its picture lands (`since`: what its 2 minutes count from).
-@MainActor func place(_ pick: SyncRecord, since: Int64? = nil) {
+  guard let (pick, since) = watcher.remoteClip(records, live: live) else { return }
+  // On the pasteboard now, or when its picture lands (`since`: what its 2 minutes count from).
   pendingImageApply = nil  // a newer pick replaces one still downloading
   if applyToPasteboard(pick, store: store) { return blinkStatusIcon() }
   pendingImageApply = PendingImageApply(

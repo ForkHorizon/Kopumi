@@ -6,7 +6,7 @@ import Foundation
 public func capturedText(_ text: String, sourceApp: String? = nil, rich: [Blob] = []) -> NewClip {
   // T23: before the secret and type checks (`123-456` isn't a phone number). The code alone is
   // stored, never the message around it; no rich text, no title (nothing of it is indexed).
-  if let code = otpCode(text, sourceApp: sourceApp) {
+  if Store.otpDetect, let code = otpCode(text, sourceApp: sourceApp) {
     return NewClip(
       kind: .otp, text: code, sourceApp: sourceApp,
       contentHash: contentHash(prefix: "text", data: Data(code.utf8)), sensitive: true)
@@ -18,7 +18,7 @@ public func capturedText(_ text: String, sourceApp: String? = nil, rich: [Blob] 
     kind: c.kind, text: text, sourceApp: sourceApp, meta: c.meta,
     contentHash: contentHash(prefix: "text", data: Data(text.utf8)), sensitive: secret,
     blobs: secret ? [] : rich,
-    title: secret ? secretTitle(kind: kind, app: appDisplayName(sourceApp)) : nil)
+    title: secret ? secretTitle(kind: kind, app: sourceApp.flatMap(AppNames.name)) : nil)
 }
 
 extension Store {

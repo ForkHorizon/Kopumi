@@ -226,6 +226,17 @@ func checkGlobalUndoChord() {
   precondition(!hit(7), "another key passes")
   precondition(!hit(rep: true), "autorepeat passes")
   precondition(hit(f: [.maskCommand, .maskAlternate, .maskAlphaShift]), "caps lock ignored")
+  // held: one undo, and the app sees neither the repeats nor the key-up (events never posted)
+  func key(_ down: Bool, rep: Int64 = 0, pending: Bool = false) -> (swallow: Bool, run: Bool) {
+    let e = CGEvent(keyboardEventSource: nil, virtualKey: 6, keyDown: down)!
+    e.flags = cmdOpt
+    e.setIntegerValueField(.keyboardEventAutorepeat, value: rep)
+    return KeyTap.undoKey(down ? .keyDown : .keyUp, e, pending: pending, zKey: 6)
+  }
+  precondition(key(true, pending: true) == (true, true), "the press undoes")
+  precondition(key(true, rep: 1) == (true, false) && key(true, rep: 1) == (true, false), "repeats")
+  precondition(key(false) == (true, false), "its key-up")
+  precondition(key(true) == (false, false) && key(false) == (false, false), "then it's the app's")
 }
 
 /// T18: a delete inside its undo window never reaches the relay; undone, B never sees it; once the

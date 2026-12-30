@@ -212,7 +212,7 @@ func checkLanTransfer(_ a: Sync, _ b: Sync) async throws {
     let pic = imageClip(
       encoded(testImage(width, 800, noise: true), .png), uti: "public.png", sourceApp: "x")!
     let id = try a.store.upsert(pic)
-    await a.syncNow()
+    await a.runToEnd()
     let real = b.fetcher.fetch  // B hears of the picture but doesn't get it yet
     b.fetcher.fetch = { _, _ in throw BlobError.notFound }
     await b.syncNow()
@@ -266,10 +266,10 @@ func checkLanTransfer(_ a: Sync, _ b: Sync) async throws {
   precondition(b.lastTransfer == .relay, "never the impostor's")
   lan.fixedPeers = real
 
+  let request = LanWire.request(first.id, key: account.lanKey, device: "dev-b", now: nowMs())!
+  try await checkLanMidnight(server, peer, request)
+
   // The peer left: it still arrives.
-  let old = server.listener
-  server.update(now: nowMs() + 86_400_000)
-  precondition(server.listener !== old && server.listener != nil, "a new day, a new name")
   server.enabled = { false }
   server.update()
   precondition(!server.running, "switched off: no listener")
@@ -280,6 +280,21 @@ func checkLanTransfer(_ a: Sync, _ b: Sync) async throws {
   print("lan transfer passed")
 }
 
+/// A new day gives the server a new name; a connection that is open gets its picture all the same.
+@MainActor
+private func checkLanMidnight(_ server: LanPeer, _ peer: NWEndpoint, _ request: Data) async throws {
+  let old = server.listener
+  let c = NWConnection(to: peer, using: LanPeer.parameters())
+  defer { c.cancel() }
+  c.start(queue: .main)
+  for _ in 0..<500 where server.opened == 0 { try await Task.sleep(for: .milliseconds(10)) }
+  server.update(now: nowMs() + 86_400_000)
+  try await c.sendAll(request)
+  let answer = try await c.receiveSome().0
+  precondition(answer.starts(with: Data("HTTP/1.1 200".utf8)), "not cut off by the new name")
+  precondition(server.listener !== old && server.listener != nil, "a new day, a new name")
+}
+
 /// A picture that came over Wi-Fi: its next push uploads it only when the relay has no copy.
 @MainActor
 private func checkLanReupload(_ b: Sync, _ id: String) async throws {
@@ -287,7 +302,7 @@ private func checkLanReupload(_ b: Sync, _ id: String) async throws {
   // B changes it: only now does B look whether the relay has it, and uploads it, since it doesn't.
   let before = try await b.onRelay(id, account)
   try b.store.setPinned(id: id, true)
-  await b.syncNow()
+  await b.runToEnd()
   let after = try await b.onRelay(id, account)
   precondition(!before && after, "uploaded when missing: \(before) \(after)")
   // The relay has it: noted, without another upload.
@@ -297,7 +312,7 @@ private func checkLanReupload(_ b: Sync, _ id: String) async throws {
   }
   let sealed = try await stored()
   try b.store.setPinned(id: id, false)
-  await b.syncNow()
+  await b.runToEnd()
   let noted = try b.store.kv(b.blobKey(account, id))
   let now = try await stored()
   precondition(noted != "0" && now == sealed, "not uploaded twice: \(noted ?? "nil")")
@@ -363,7 +378,7 @@ func shareOffRelay(_ s: Sync, width: Int) async throws {
   let pic = imageClip(
     encoded(testImage(width, 800, noise: true), .png), uti: "public.png", sourceApp: "x")!
   let id = try s.store.upsert(pic)
-  await s.syncNow()
+  await s.runToEnd()
   try await dropFromRelay(id, s)
 }
 

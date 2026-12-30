@@ -62,6 +62,14 @@ struct QueueState<Item> {
     return j
   }
 
+  /// Items `gone` says are out, pasted or not. One pasted already: ⌘Z has nothing to step back to.
+  mutating func drop(where gone: (Item) -> Bool) {
+    let pasted = items[..<cursor].filter(gone).count
+    items.removeAll(where: gone)
+    cursor -= pasted
+    if pasted > 0 { lastPop = nil }
+  }
+
   mutating func touch(now: TimeInterval) { lastActivity = now }
 
   /// How long a pop must still wait to stay `popGap` after the last one.
@@ -164,8 +172,11 @@ final class PasteQueue: ObservableObject {
   /// The menu-bar badge: items left, nil when no queue runs.
   var onBadge: (String?) -> Void = { _ in }
 
-  /// Every item and type on the pasteboard when the queue started (nil: too big to keep).
-  private var saved: PasteboardItems?
+  /// The clipboard to put back: as it was when the queue started, or the user's newer copy (nil:
+  /// too big to keep, unreadable, or a password manager's).
+  private var saved: ChordPaste.Held?
+  /// The changeCount `saved` was taken at (also when it's nil).
+  private var savedAt = 0
   /// The changeCount of the queue's own last write, and when it was made.
   private var wrote: Int?
   private var wroteAt: TimeInterval = 0
@@ -221,16 +232,28 @@ final class PasteQueue: ObservableObject {
     if !running {
       pendingRestore?()  // a restore still waiting goes first: that's the clipboard to keep
       ChordPaste.flushRestore()  // T31: likewise a chord's
-      let pb = Paster.pasteboard
-      // a password manager's secret is never put back (its own auto-clear would be undone)
-      let concealed = !Watcher.skipTypes.isDisjoint(with: pb.types ?? [])
-      saved = concealed ? nil : pb.snapshotItems()
+      keep()
       wrote = nil
     }
     state = QueueState(now: now())
     selected = 0
     running = true
     self.collecting = collecting
+  }
+
+  private func keep() {
+    let pb = Paster.pasteboard
+    savedAt = pb.changeCount
+    // a password manager's secret is never put back (its own auto-clear would be undone)
+    let concealed = !Watcher.skipTypes.isDisjoint(with: pb.types ?? [])
+    saved = concealed ? nil : ChordPaste.Held.ifAllowed(pb)
+  }
+
+  /// Before the queue writes: a copy the user made since is what comes back at the end. Not while
+  /// collecting: there each copy is an item.
+  private func keepNewer() {
+    let count = Paster.pasteboard.changeCount
+    if !collecting, count != wrote, count != savedAt { keep() }
   }
 
   private func add(_ c: Clip, _ b: [Blob]) {
@@ -267,6 +290,7 @@ final class PasteQueue: ObservableObject {
   @discardableResult
   func pasteNext() -> Bool {
     guard running, let item = state.next(now: now()) else { return false }
+    keepNewer()
     Paster.paste(
       item.clip, blobs: item.blobs,
       target: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, post: false)
@@ -285,7 +309,9 @@ final class PasteQueue: ObservableObject {
     var all = Clip(
       id: "queue", kind: .text, text: text, sensitive: rest.contains(where: \.sensitive))
     all.template = rest.contains(where: \.template)  // T47: a filled one stays on this Mac
+    keepNewer()
     Paster.paste(all, blobs: [], target: target, post: post)
+    for c in rest where c.kind == .otp { Paster.onCodePaste(c.id) }  // T23
     noteWrite()
     end(.pasteAll)
   }
@@ -308,6 +334,15 @@ final class PasteQueue: ObservableObject {
     selected = state.move(max(selected, state.cursor), by: delta)
     state.touch(now: now())
     changed(hud: false)
+  }
+
+  /// Clips the user forgot or deleted leave the queue too. An undo brings them back to history only.
+  func drop(_ ids: Set<String>) {
+    guard running, state.items.contains(where: { ids.contains($0.clip.id) }) else { return }
+    state.drop { ids.contains($0.clip.id) }
+    selected = min(selected, max(0, state.items.count - 1))
+    if state.isExhausted, !collecting { finishSoon() }
+    changed(hud: true)
   }
 
   private func noteWrite() {
@@ -359,7 +394,7 @@ final class PasteQueue: ObservableObject {
     pendingRestore = { [weak self] in
       self?.pendingRestore = nil
       guard Self.shouldRestore(current: pb.changeCount, lastWrite: wrote) else { return }
-      pb.restore(items)  // marked as Kopumi's own: never captured
+      items.putBack(pb)  // marked as Kopumi's own: never captured
     }
     let wait = restoreNow ? 0 : max(0, 0.6 - (now() - wroteAt))
     if wait <= 0 { return pendingRestore?() ?? () }

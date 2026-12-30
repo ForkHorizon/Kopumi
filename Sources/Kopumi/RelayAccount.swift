@@ -58,7 +58,6 @@ extension Sync {
     guard let old = account, !moving else { return }
     await wipe(old)
     guard account?.device == old.device else { return }  // turned off or moved meanwhile
-    try? store.markAllDirty()
     create(relay: old.relay)
   }
 
@@ -90,7 +89,6 @@ extension Sync {
       await wipe(new, token: new.device.token)
       return "Sync changed on this Mac meanwhile. Nothing was moved."
     }
-    blobRetryAt = [:]  // a picture the old relay didn't take now goes to the new one
     let left = last.relay.host() ?? last.relay.absoluteString
     try? store.setKV(Self.moveKey, left)  // Kopumi may quit before the end: [unfinishedMove]
     use(new, persist: self === Sync.shared)
@@ -184,16 +182,16 @@ extension Sync {
       await runToEnd()
       guard account?.device == a.device, !blocked else { return false }
       // Only receive, chosen meanwhile, is healthy too, with everything still waiting.
-      if case .healthy = state, (try? store.pendingCount()) == 0 { return blobRetryAt.isEmpty }
+      if case .healthy = state, (try? store.pendingCount()) == 0 { return true }
     }
     return false
   }
 
-  /// A run in flight ends, and one more goes from start to end.
-  private func runToEnd() async {
+  /// A run in flight ends, and one more goes from start to end, with the pictures it sends.
+  func runToEnd() async {
     while running { try? await Task.sleep(for: .milliseconds(50)) }
     await syncNow()
-    while running { try? await Task.sleep(for: .milliseconds(50)) }
+    while running || uploads != nil { try? await Task.sleep(for: .milliseconds(50)) }
   }
 }
 

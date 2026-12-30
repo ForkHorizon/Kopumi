@@ -15,13 +15,16 @@ struct ActionList: View {
         rows
         ScrollViewReader { proxy in
           ScrollView { rows }
-            .onChange(of: model.actionSelection) {
-              if model.actions.indices.contains(model.actionSelection) {
-                proxy.scrollTo(model.actions[model.actionSelection].id)
-              }
-            }
+            .onAppear { follow(proxy) }  // the first selection may be below the edge
+            .onChange(of: model.actionSelection) { follow(proxy) }
         }
       }
+    }
+  }
+
+  private func follow(_ proxy: ScrollViewProxy) {
+    if model.actions.indices.contains(model.actionSelection) {
+      proxy.scrollTo(model.actions[model.actionSelection].id)
     }
   }
 

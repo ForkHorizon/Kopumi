@@ -130,13 +130,30 @@ final class SettingsModel: ObservableObject {
     openAtLogin = SMAppService.mainApp.status == .enabled
   }
 
+  /// The presets whose CLI is on this Mac.
+  var offered: [(name: String, command: String)] {
+    CloudAI.presets.filter { detected.contains($0.name) }
+  }
+
+  /// T29: one click on a detected CLI picks its hardened preset and tests that very command.
+  func pick(_ name: String, into command: inout String) {
+    guard let p = offered.first(where: { $0.name == name }) else { return }
+    command = p.command
+    test(p.command)
+  }
+
+  /// Checks swap it: no CLI is started.
+  var run: (String) async throws -> String = {
+    try await CloudAI.run("Reply with only the word OK.", command: $0)
+  }
+
   func test(_ command: String) {
     testing = true
     testResult = nil
     Task {
       let start = ContinuousClock.now
       do {
-        let reply = try await CloudAI.run("Reply with only the word OK.", command: command)
+        let reply = try await run(command)
         let seconds = (ContinuousClock.now - start).components.seconds
         if let exe = CloudAI.executable(command) { CloudAI.found[exe] = true }  // it answered
         testResult = "Replied “\(reply.prefix(60))” in \(seconds) s."
@@ -155,6 +172,7 @@ struct SettingsView: View {
   @AppStorage(Prefs.holdDelayKey) private var holdDelay = 300
   @AppStorage(Prefs.secretMinutesKey) private var secretMinutes = 10
   @AppStorage(Prefs.otpMinutesKey) private var otpMinutes = 5
+  @AppStorage(Store.otpDetectKey) private var otpDetect = true
   @AppStorage(Prefs.hideFromShareKey) private var hideFromShare = true
   @AppStorage(Prefs.terminalCleanKey) private var terminalClean = true
   @AppStorage(Prefs.terminalRiskBadgeKey) private var terminalRiskBadge = true
@@ -178,6 +196,7 @@ struct SettingsView: View {
   @AppStorage(Prefs.chordSmartKey) private var chordSmart = 0
   @AppStorage(Prefs.fixSkipAppsKey) private var fixSkipApps = ""
   @StateObject private var model = SettingsModel()
+  @StateObject private var names = TrustCues()  // app names, looked up off the main thread
 
   private var apps: [String] { lines(ignoredApps) }
 
@@ -225,7 +244,7 @@ struct SettingsView: View {
           "The shortcut starts a queue: copy a few things, then each ⌘V pastes the next one. "
             + "The app still gets the shortcut (⇧⌘C is Chrome's inspect tool).")
         ForEach(lines(passthroughApps), id: \.self) { id in
-          LabeledContent(appDisplayName(id) ?? id) {
+          LabeledContent(names.name(id) ?? id) {
             Button("Remove") { removeApp(id, from: &passthroughApps) }
           }
         }
@@ -243,11 +262,13 @@ struct SettingsView: View {
         Picker("Delete secrets after", selection: $secretMinutes) {
           ForEach([1, 5, 10, 30, 60], id: \.self) { Text("\($0) min") }
         }
+        Toggle("Recognise one-time codes", isOn: $otpDetect)
         Picker("Delete one-time codes after", selection: $otpMinutes) {
           ForEach([3, 5, 10], id: \.self) { Text("\($0) min") }
         }
+        .disabled(!otpDetect)
         ForEach(apps, id: \.self) { id in
-          LabeledContent(appDisplayName(id) ?? id) {
+          LabeledContent(names.name(id) ?? id) {
             Button("Remove") { removeApp(id, from: &ignoredApps) }
           }
         }
@@ -322,7 +343,7 @@ struct SettingsView: View {
         "⌘V is never touched: it pastes and repeats exactly like macOS. Hold ⌥⌘V to open "
           + "Kopumi; a quick ⌥⌘V still does the app's own ⌥⌘V (in Finder: Move Item Here).")
       ForEach(lines(nativeApps), id: \.self) { id in
-        LabeledContent(appDisplayName(id) ?? id) {
+        LabeledContent(names.name(id) ?? id) {
           Button("Remove") { removeApp(id, from: &nativeApps) }
         }
       }
@@ -341,7 +362,7 @@ struct SettingsView: View {
       ChordRow(
         title: "Fix the selected text", chord: $chordFix, label: $fixLabel, taken: chordSmart)
       ForEach(lines(fixSkipApps), id: \.self) { id in
-        LabeledContent(appDisplayName(id) ?? id) {
+        LabeledContent(names.name(id) ?? id) {
           Button("Remove") { removeApp(id, from: &fixSkipApps) }
         }
       }
@@ -385,14 +406,11 @@ struct SettingsView: View {
       if let testResult = model.testResult { note(testResult) }
       if cloudCommand.trimmingCharacters(in: .whitespaces).isEmpty {
         note("Cloud AI is off until you choose a CLI.")
-        if !model.detected.isEmpty {  // T29: one click picks the hardened preset and tests it
+        if !model.detected.isEmpty {
           HStack {
             note("Detected: \(model.detected.joined(separator: ", ")). Use one?")
-            ForEach(CloudAI.presets.filter { model.detected.contains($0.name) }, id: \.name) { p in
-              Button(p.name) {
-                cloudCommand = p.command
-                model.test(p.command)
-              }
+            ForEach(model.offered, id: \.name) { p in
+              Button(p.name) { model.pick(p.name, into: &cloudCommand) }
             }
           }
         }

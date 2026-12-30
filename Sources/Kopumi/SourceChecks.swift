@@ -394,7 +394,7 @@ private func checkSourceSync() throws {
 @MainActor
 private func checkPasteWithSource() throws {
   let saved = Paster.pasteboard
-  let pb = NSPasteboard(name: .init("kopumi-check-source-paste"))
+  let pb = NSPasteboard(name: .init("kopumi-check-source-paste-\(UUID())"))
   Paster.pasteboard = pb
   defer {
     Paster.pasteboard = saved
@@ -446,7 +446,7 @@ private func checkPasteWithSource() throws {
 /// a hung app doesn't hold the copy back.
 @MainActor
 func checkSourceCapture() async throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-source"))
+  let pb = NSPasteboard(name: .init("kopumi-check-source-\(UUID())"))
   defer { pb.releaseGlobally() }
   let paused = Prefs.pausedUntil
   defer { Prefs.pausedUntil = paused }

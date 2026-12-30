@@ -10,7 +10,7 @@ public func uptimeMs() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1
 extension Store {
   // MARK: - Deletion (here, with the shredding it ends in)
 
-  /// Hard-deletes expired secrets (they never sync) and tombstones clips beyond `maxItems`.
+  /// Hard-deletes expired secrets (`dropExpiredSecrets`) and tombstones clips beyond `maxItems`.
   /// Retention is per device, so these tombstones stay local (a phone keeping 500 clips must not
   /// delete a Mac's 5000).
   /// `maxAgeDays` (T27, Forget.swift): age retention too, local in the same way.
@@ -25,8 +25,13 @@ extension Store {
 
   /// Hard-deletes expired secrets (on every capture, so a re-copy starts fresh) and shreds them:
   /// secure_delete zeroes freed pages, the FTS trigger drops the index row, a checkpoint the WAL.
+  /// Not the tombstone of another device's clip that still has to go out (`pendingSync`).
   public func dropExpiredSecrets(now: Int64 = nowMs()) throws {
-    try run("DELETE FROM clips WHERE sensitive=1 AND expiresAt < ?", [now])
+    try run(
+      """
+      DELETE FROM clips WHERE sensitive=1 AND expiresAt < ?
+        AND NOT (deleted=1 AND dirty=1 AND deviceId<>?)
+      """, [now, deviceId])
     guard sqlite3_changes(db) > 0 else { return }
     try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
     try run("DELETE FROM embeddings WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")

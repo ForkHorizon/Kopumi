@@ -322,7 +322,7 @@ func checkForgetRelay(_ a: Sync, _ b: Sync) async throws {
     NewClip(
       kind: .image, text: nil, contentHash: Watcher.hash("image", png),
       blobs: [("public.png", png)]))
-  await a.syncNow()
+  await a.runToEnd()
   func blobStatus() async throws -> Int {
     let (_, resp) = try await URLSession.shared.data(
       for: a.request(account, "/blobs/\(img)", method: "GET"))

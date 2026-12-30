@@ -1,6 +1,7 @@
 // The floating Cmd+V panel window: show/hide, key handling, caret placement.
 import AppKit
 import KopumiCore
+import SQLite3
 import SwiftUI
 import Synchronization
 
@@ -113,6 +114,14 @@ final class PanelController {
         let editor = self?.panel.firstResponder as? NSTextView
       else { return }
       editor.insertText(text, replacementRange: editor.selectedRange())
+    }
+    ChordPaste.storedAsCode = { text in  // T31: what history made of the live clipboard
+      let hash = Watcher.hash("text", Data(text.utf8))
+      var code = false
+      try? store.run("SELECT kind='code' FROM clips WHERE contentHash=? AND deleted=0", [hash]) {
+        code = sqlite3_column_int($0, 0) == 1
+      }
+      return code
     }
     model.close = { [weak self] in self?.hide() }
     model.isOpen = { [weak self] in self?.monitor != nil }
@@ -317,7 +326,11 @@ final class PanelController {
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed
         return k.copy ? model.copySub(k.n) : model.pasteSub(k.n)
       }
-      guard flags.contains(.command), let n = Int(chars), (1...9).contains(n) else { return false }
+      // the digit typed, else the key in the digit row (AZERTY: ⌘& is ⌘1, P-5)
+      guard flags.contains(.command),
+        let n = Int(chars) ?? PanelModel.digitRow.firstIndex(of: code).map({ $0 + 1 }),
+        (1...9).contains(n)
+      else { return false }
       model.paste(n - 1, forcePlain: flags.contains(.option), quick: true)  // ⌥⌘N: original (T21)
     }
     return true

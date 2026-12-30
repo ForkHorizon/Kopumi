@@ -159,7 +159,7 @@ private func checkPasteAndActions() {
 
 @MainActor
 private func checkCapture() {
-  let pb = NSPasteboard(name: .init("kopumi-check"))
+  let pb = NSPasteboard(name: .init("kopumi-check-\(UUID())"))
   defer { pb.releaseGlobally() }
   pb.clearContents()
   pb.setString("https://example.com", forType: .string)
@@ -332,6 +332,9 @@ private func checkPrefsAndAppend() {
   var tap = DoubleTap()
   let presses = [0, 0.3, 0.5, 1.5, 1.8].map { tap.press(at: $0) }
   precondition(presses == [false, true, false, false, true], "double tap \(presses)")
+  tap = DoubleTap()
+  let cut = [tap.press(at: 0), tap.press(at: 0.1, copy: false), tap.press(at: 0.2)]
+  precondition(cut == [false, false, false] && tap.press(at: 0.3), "⌘C ⌘X ⌘C is no double ⌘C")
 
   func clip(_ text: String?, _ kind: ClipKind = .text, secret: Bool = false) -> Clip {
     var c = Clip(id: text ?? "img", kind: kind, text: text, sensitive: secret)
@@ -354,7 +357,7 @@ private func checkPrefsAndAppend() {
   precondition(!Prefs.isPaused, "resumed")
 
   Prefs.ignoredApps = ["com.example.diary"]
-  let pb = NSPasteboard(name: .init("kopumi-check-prefs"))
+  let pb = NSPasteboard(name: .init("kopumi-check-prefs-\(UUID())"))
   defer { pb.releaseGlobally() }
   pb.clearContents()
   pb.setString("dear diary", forType: .string)
@@ -485,7 +488,7 @@ private func checkQAFixes() throws {
 @MainActor
 private func checkQAFinderFiles(_ dir: String) throws {
   // QA #19 and #18: Finder files. A big file is never read; a changed file is a new clip.
-  let pb = NSPasteboard(name: .init("kopumi-check-qa"))
+  let pb = NSPasteboard(name: .init("kopumi-check-qa-\(UUID())"))
   defer { pb.releaseGlobally() }
   let small = URL(fileURLWithPath: dir + "/report.pdf")
   try Data("%PDF-1 one".utf8).write(to: small)

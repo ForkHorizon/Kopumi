@@ -106,7 +106,7 @@ private struct BenchRun {
   /// ⏎ → synthetic post: what `paste` does on main before the post (blobs read, use stamp,
   /// pasteboard write, echo hash), for the 5K picture and a text clip. The post itself is skipped.
   mutating func timeEnter(_ store: Store) {
-    let pb = NSPasteboard(name: .init("com.daliys.kopumi.bench"))
+    let pb = NSPasteboard(name: .init("com.daliys.kopumi.bench-\(UUID())"))
     Paster.pasteboard = pb  // never the user's clipboard
     defer {
       Paster.pasteboard = .general

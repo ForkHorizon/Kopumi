@@ -101,15 +101,22 @@ final class Watcher {
     // Recovery: the copy's source as the blocked tick saw it (an ignored app stays unread).
     let source = blockedSource ?? .app(nil)
     blockedSource = nil
-    // T27: a forgotten clip still on the pasteboard isn't brought back by a relaunch.
-    guard access.state == .ok, !Prefs.isPaused, case .app(let app) = source,
-      pasteboard.changeCount != Prefs.forgottenChangeCount,
-      !Self.isIgnored(app), case .snap(let s) = read(pasteboard, app)
-    else { return }
+    // T27: a forgotten or skipped copy still on the pasteboard isn't brought back by a relaunch.
+    guard access.state == .ok, lastCount != Prefs.forgottenChangeCount else { return }
+    guard !Prefs.isPaused, case .app(let app) = source, !Self.isIgnored(app) else {
+      return skipped()
+    }
+    guard case .snap(let s) = read(pasteboard, app) else { return }
     enqueue {
       if await self.capturer.ingest(s, ifNew: true) != nil { self.onChange() }
     }
   }
+
+  /// The copy on the pasteboard isn't wanted (paused, an ignored app or maybe one, Ignore Next Copy):
+  /// a relaunch, which can't know that, mustn't store it.
+  /// ponytail: the count restarts with the pasteboard server (a reboot, a new login). One that then
+  /// happens to be the same only costs that launch its capture; any later copy is stored.
+  private func skipped() { Prefs.forgottenChangeCount = lastCount }
 
   func start() {
     captureCurrent()
@@ -264,10 +271,12 @@ final class Watcher {
       // Not allowed to read: no types, no contents; only a content-free ghost row.
       guard access.state == .ok else {
         // T27: an armed Ignore Next Copy skips the ghost too (and is used up by it).
-        if !Prefs.isPaused, pb.changeCount != Paster.lastWrite, !Self.isIgnored(app),
-          !Prefs.takeIgnoreNext()
-        {
-          access.ghost(pb, app: app)
+        if pb.changeCount != Paster.lastWrite {
+          if Prefs.isPaused || Self.isIgnored(app) || Prefs.takeIgnoreNext() {
+            skipped()  // nor stored once access is back
+          } else {
+            access.ghost(pb, app: app)
+          }
         }
         if let span { Self.signposter.endInterval("copy", span.state, "not read") }
         return
@@ -290,6 +299,7 @@ final class Watcher {
       ingest(snap, source: read, span: span?.state)
     case .skipped(let why):
       access.record(.skipped(why))
+      if why == .paused || why == .ignoredApp || why == .dropped { skipped() }
       if let span { Self.signposter.endInterval("copy", span.state, "not stored") }
     case .failed:
       Self.log.notice("copy unreadable: every read came back empty")
@@ -557,7 +567,7 @@ final class Watcher {
         ]
         // The same path with new contents is a new clip, so the phone gets the new file (QA #18).
         stamp = single!.stamp
-      } else if urls.count == 1, let single, LanFile.fits(single) {
+      } else if Prefs.lan, urls.count == 1, let single, LanFile.fits(single) {
         // T49: too big for the relay. The phone hears of it and gets the bytes on this Wi-Fi, from
         // where the file is. No "file" key: apps that don't know `lanOnly` go on showing a path.
         meta["bytes"] = "\(size)"

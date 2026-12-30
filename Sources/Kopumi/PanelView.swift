@@ -10,10 +10,11 @@ enum Theme {
   static let ink = dynamic(NSColor(white: 0.07, alpha: 1), NSColor(white: 0.94, alpha: 1))
   static let muted = dynamic(NSColor(white: 0.46, alpha: 1), NSColor(white: 0.58, alpha: 1))
   static let hairline = dynamic(NSColor(white: 0, alpha: 0.13), NSColor(white: 1, alpha: 0.14))
-  /// T20: amber, the one colour outside the monochrome palette (risk badge, T29 custom-CLI warning).
-  static let warn = dynamic(
-    NSColor(srgbRed: 0.96, green: 0.65, blue: 0.14, alpha: 1),
-    NSColor(srgbRed: 0.98, green: 0.72, blue: 0.25, alpha: 1))
+  /// T20: amber, the one colour outside the monochrome palette (risk badge, T29 custom-CLI warning):
+  /// `amber` behind black text or on a selected row, `warn` as text on the surface (≥ 4.5:1).
+  static let amber = dynamic(NSColor(srgbRed: 0.96, green: 0.65, blue: 0.14, alpha: 1), darkAmber)
+  static let warn = dynamic(NSColor(srgbRed: 0.58, green: 0.34, blue: 0, alpha: 1), darkAmber)
+  private static let darkAmber = NSColor(srgbRed: 0.98, green: 0.72, blue: 0.25, alpha: 1)
   /// T28's diff (always with strikethrough / underline too): darker in light mode for contrast.
   static let removed = dynamic(.systemRed.blended(withFraction: 0.25, of: .black)!, .systemRed)
   static let added = dynamic(.systemGreen.blended(withFraction: 0.4, of: .black)!, .systemGreen)
@@ -355,12 +356,9 @@ func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some V
   }
 }
 
-/// Who a device id is. ponytail: names arrive with the device registry (T39); until then one label.
-func deviceLabel(_: String?) -> String { "another device" }
-
 /// T11: "New from another device · Screenshot · 12 s" on a clip last used elsewhere in the last 10 min
 /// (whether it replaced the clipboard or only landed in history). Nil otherwise.
-func remoteBadge(_ clip: Clip, now: Int64) -> String? {
+func remoteBadge(_ clip: Clip, now: Int64, device: String = "another device") -> String? {
   let age = now - clip.lastUsedAt
   guard clip.lastUsedElsewhere, age < 10 * 60_000 else { return nil }
   let secs = max(0, age / 1000)
@@ -369,7 +367,7 @@ func remoteBadge(_ clip: Clip, now: Int64) -> String? {
   let what =
     clip.kind == .image && appearedSources.contains(src)
     ? (src == "Saved image" ? "Saved image · " : "Screenshot · ") : ""
-  return "New from \(deviceLabel(nil)) · \(what)\(ago)"
+  return "New from \(device) · \(what)\(ago)"
 }
 
 /// A colour clip's swatch colour (hex only, like the preview's).
@@ -443,7 +441,8 @@ private struct Row: View {
           }
           if risky {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
-              .foregroundStyle(Theme.warn).accessibilityLabel("risky command")
+              .foregroundStyle(inverted ? Theme.amber : Theme.warn)
+              .accessibilityLabel("risky command")
           }
           Text(clip.label).lineLimit(1).fontWeight(inverted ? .semibold : .regular)
           if related {
@@ -451,10 +450,11 @@ private struct Row: View {
               .accessibilityLabel("related by meaning")
           }
           if elsewhere {
-            // ponytail: one neutral glyph; phone vs Mac comes with the device registry (T39)
-            Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 9))
+            Image(systemName: knownDevice(clip.deviceId)?.symbol ?? "laptopcomputer.and.iphone")
+              .font(.system(size: 9))
               .foregroundStyle(inverted ? Theme.surface : Theme.muted)
-              .help(elsewhereNote(clip.id)).accessibilityLabel("from another device")
+              .help(elsewhereNote(clip))
+              .accessibilityLabel("from \(deviceLabel(clip.deviceId))")
           }
           if clip.hasQR {  // T34
             Image(systemName: "qrcode").font(.system(size: 10))
@@ -463,7 +463,9 @@ private struct Row: View {
           }
           if let why { whyCaption(why, inverted: inverted) }
         }
-        if let badge = remoteBadge(clip, now: nowMs()) {
+        if let badge = remoteBadge(
+          clip, now: nowMs(), device: deviceLabel(clip.lastUsedBy))
+        {
           Text(badge).font(.system(size: 10)).lineLimit(1)
             .foregroundStyle(inverted ? Theme.surface : Theme.muted)
         }

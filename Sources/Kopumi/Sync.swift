@@ -98,6 +98,7 @@ final class Sync: ObservableObject {
     if persist { SyncKeychain.mac.save(a) }
     account = a
     devices.reset()
+    retryUploads()
     (usage, usageAt) = (nil, nil)
     generation += 1
     socket?.cancel(with: .goingAway, reason: nil)
@@ -108,8 +109,10 @@ final class Sync: ObservableObject {
   }
 
   /// Turn On Sync: a new account, claimed with this device's own token (no shared one, T39).
+  /// It gets the whole history: what an account before it had was marked as sent.
   func create(relay: URL, persist: Bool = true) {
     let a = SyncAccount.create(relay: relay)
+    try? store.markAllDirty()
     devices.mark(a, SyncDevices.created)
     use(a, persist: persist)
   }
@@ -143,6 +146,7 @@ final class Sync: ObservableObject {
     guard account != nil else { return false }
     if copied { self.copied = true }
     if hint { hintAt = nowMs() }
+    if kind == .user { retryUploads() }
     if kind == .user, blocked {
       apply(.user)
       generation += 1  // a fresh socket loop; the old one stopped when the block was set
@@ -163,6 +167,11 @@ final class Sync: ObservableObject {
 
   /// Sync Now came while a run was in flight: if that run fails, it retries once more.
   private var userAgain = false
+
+  /// One more run: right after the one in flight, or now.
+  func runAgain() async {
+    if running { again = true } else { await syncNow() }
+  }
 
   func syncNow() async {
     guard let a = account, !running, !blocked else { return }
@@ -189,16 +198,17 @@ final class Sync: ObservableObject {
         // pull already; the next run then still runs, live, but finds nothing new).
         let live = Self.isLive(hintAt: hint, pullAt: started) || hintAt >= started
         if live { liveRuns += 1 }
-        if direction() != .receive { pushed += try await push(a) }
-        apply(.success)
-        refreshUsage()
-        userAgain = false
         // T14: text never waits for pictures. A fresh picture that isn't here yet is remembered by
         // onApplied and goes on the pasteboard when BlobFetcher brings it (main.swift).
+        // Before the push: these records are never pulled again, whether it works or not.
         if !applied.isEmpty {
           if live { print("sync: live, pull → applied in \(nowMs() - started) ms") }
           onApplied(applied, live)
         }
+        if direction() != .receive { pushed += try await push(a) }
+        apply(.success)
+        refreshUsage()
+        userAgain = false
         if pushed > 0 || !applied.isEmpty {
           print("sync: pulled \(applied.count), pushed \(pushed)")
         }
@@ -284,10 +294,20 @@ final class Sync: ObservableObject {
     if after == 0 { return 0 }
     var a = paired
     var pushed = 0
+    var limit = 200
     while true {
-      let pending = try store.pendingSync(limit: 200)
-      if pending.isEmpty { return pushed }
-      if after != nil, !pushesFirst(pending, me: store.deviceId, now: nowMs()) { return pushed }
+      let rows = try store.pendingSync(limit: limit)
+      if after != nil, !pushesFirst(rows, me: store.deviceId, now: nowMs()) { return pushed }
+      // A record goes when its picture is on the relay, never before it.
+      let pending = Array(rows.filter { !needsUpload($0, paired) }.prefix(200))
+      if pending.isEmpty, rows.count == limit {
+        limit *= 2  // a page of nothing but pictures: look behind them
+        continue
+      }
+      if pending.isEmpty {
+        if !rows.isEmpty { startUploads() }
+        return pushed
+      }
       a = current(a)  // the pull may have brought a new key
       let (batch, envelopes, tooBig) = try SyncWire.pack(
         pending, writer: store.deviceId, epoch: a.epoch
@@ -301,7 +321,7 @@ final class Sync: ObservableObject {
         print("sync: kept \(tooBig.count) clip(s) on this Mac: too big to sync")
       }
       if batch.isEmpty { continue }
-      await uploadBlobs(a, batch)  // pictures first, so they're there when the records arrive
+      for r in batch { await deleteBlob(a, r) }
       var req = request(a, "/records", method: "POST")
       req.httpBody = try JSONSerialization.data(withJSONObject: [
         "records": envelopes, "after": after ?? 0,
@@ -337,75 +357,11 @@ final class Sync: ObservableObject {
     }
   }
 
-  // MARK: images (sealed blobs next to the records, see protocol/SYNC.md)
-
-  /// "This picture is on the relay for this account", with when it went up (the relay keeps 7 days).
-  /// "0": it came over the LAN (T49), so it may or may not be there.
-  func blobKey(_ a: SyncAccount, _ id: String) -> String { "blob:\(a.id):\(id)" }
-  /// Uploads that failed lately, so one bad picture isn't retried on every sync: id → retry after.
-  /// (Downloads: BlobFetcher.retryAt.)
+  /// Pictures going up (SyncUploads.swift). The ones that failed lately: id → retry after, and how
+  /// often. (Downloads: BlobFetcher.retryAt.)
+  var uploads: Task<Void, Never>?
   var blobRetryAt: [String: Int64] = [:]
-  nonisolated static let blobReupload: Int64 = 6 * 86_400_000
-  nonisolated static let blobRetry: Int64 = 10 * 60_000
-  nonisolated static let blobSkip = "skip"
-
-  /// Puts the picture (or single file's contents) of each image/files clip in `batch` on the relay
-  /// if it isn't there (or is about to expire), and removes those of deleted clips. Never throws:
-  /// a picture that fails waits a while, and text sync goes on.
-  private func uploadBlobs(_ a: SyncAccount, _ batch: [SyncRecord]) async {
-    for r in batch where r.kind == "image" || r.kind == "files" {
-      let key = blobKey(a, r.id)
-      let now = nowMs()
-      if (blobRetryAt[r.id] ?? 0) > now { continue }
-      do {
-        let mark = try store.kv(key)
-        if mark == Self.blobSkip { continue }  // the relay refused it as too big: never again
-        let upAt = Int64(mark ?? "") ?? 0
-        if r.deleted {
-          guard mark != nil else { continue }
-          var req = request(a, "/blobs/\(r.id)", method: "DELETE")
-          req.httpBody = nil
-          _ = try await URLSession.shared.data(for: req)
-          try store.setKV(key, nil)
-          continue
-        }
-        guard now - upAt > Self.blobReupload else { continue }
-        // T49: it came over Wi-Fi; its own device has most likely uploaded it already.
-        if mark == "0", try await onRelay(r.id, a) {
-          try store.setKV(key, String(now))
-          continue
-        }
-        let blobs = try store.blobs(id: r.id)
-        let kind = r.kind
-        // Off the main actor: a legacy TIFF or an over-8 MB picture is re-encoded (T13).
-        let payload = await Task.detached(priority: .utility) {
-          kind == "image" ? imagePayload(blobs) : filePayload(blobs)
-        }.value
-        guard let img = payload else {
-          continue
-        }
-        var req = request(a, "/blobs/\(r.id)", method: "PUT")
-        req.setValue("text/plain", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 120
-        req.httpBody = Data(
-          try a.seal(Data((img.mime + "\n").utf8) + img.data, id: "blob:" + r.id).utf8)
-        let (_, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 204 else {
-          throw SyncError(Self.relayError(code) + " to a picture", code: code)
-        }
-        try store.setKV(key, String(now))
-        blobRetryAt[r.id] = nil
-      } catch {
-        print("sync: picture \(r.id) not uploaded: \(error.localizedDescription)")
-        if RelayError((error as? SyncError)?.code, blob: true) == .tooLarge {
-          try? store.setKV(key, Self.blobSkip)  // it stays in history here
-        } else {
-          blobRetryAt[r.id] = now + Self.blobRetry
-        }
-      }
-    }
-  }
+  var blobMisses: [String: Int] = [:]
 
   /// Downloads (T14): 3 at a time, outside `running`, so a slow picture never holds up text.
   lazy var fetcher = BlobFetcher { [weak self] id, progress in
@@ -442,12 +398,6 @@ final class Sync: ObservableObject {
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.timeoutInterval = 30
     return req
-  }
-
-  /// Something here should go out, and may.
-  var hasUnsent: Bool {
-    account != nil && !blocked && direction() != .receive
-      && (try? store.pendingSync(limit: 1).isEmpty) == false
   }
 
   /// The quiet-by-default hint (menu, icon badge, Settings); asks the database only when it matters.
@@ -492,6 +442,7 @@ final class Sync: ObservableObject {
   func reconnect(wake: Bool = false) {
     socket?.cancel()
     devices.oldRelay = false  // it may have been updated
+    retryUploads()
     if wake { apply(.wake) }
     kick(.fresh)
   }

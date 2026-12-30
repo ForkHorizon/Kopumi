@@ -118,7 +118,9 @@ final class AccessGuard: ObservableObject {
           ? "an email address"
           : found.contains(\.phoneNumbers)
             ? "a phone number" : found.contains(\.number) ? "a number" : "something"
-      let label = "Copied \(kind)" + (appDisplayName(app).map { " in \($0)" } ?? "")
+      // LaunchServices is slow the first time: not on the main thread
+      let name = await Task.detached { app.flatMap(AppNames.name) }.value
+      let label = "Copied \(kind)" + (name.map { " in \($0)" } ?? "")
       guard state != .ok else { return }  // access came back meanwhile
       ghosts = GhostClip.pruned(ghosts + [GhostClip(label: label, at: at)], now: Date())
     }

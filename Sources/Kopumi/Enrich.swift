@@ -123,6 +123,12 @@ final class Enricher {
     ocr?.split(whereSeparator: \.isNewline).first.map { "Image — " + $0.prefix(50) }
   }
 
+  /// T08: the text of a picture that shows a secret is never indexed, embedded or made a title that
+  /// syncs. Copying it from the picture still works: it is read again then (PictureText).
+  nonisolated static func openText(_ ocr: String?) -> String? {
+    ocr.flatMap { isSensitive($0) || !secretRanges($0).isEmpty ? nil : $0 }
+  }
+
   private func enrich(_ clip: Clip, image: Data?) async throws {
     guard !clip.sensitive else {
       return try await capturer.saveEnrichment(id: clip.id, title: nil, ocr: nil, embedding: nil)
@@ -134,6 +140,7 @@ final class Enricher {
       // read before (T34's re-scan for codes): keep that text, a failed read must not erase it
       ocr = await capturer.ocrText(clip.id)
       if ocr == nil { ocr = await OCR.text(image) }
+      ocr = Self.openText(ocr)
       payloads = await QR.payloads(image)
       title = Self.title(ocr: ocr)
       // never the payload itself: it may be a password or a login code, and titles sync

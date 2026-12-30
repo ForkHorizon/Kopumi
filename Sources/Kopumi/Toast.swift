@@ -8,6 +8,7 @@ import SwiftUI
 enum Toast {
   private static var panel: NSPanel?
   private static var hide: DispatchWorkItem?
+  private static var gen = 0  // bumped by every toast: an old one's fade never takes a newer down
 
   static func show(_ image: NSImage, text: String? = nil, seconds: Double = 1.5) {
     present(ToastView(image: image, text: text), width: 220, seconds: seconds)
@@ -87,7 +88,7 @@ enum Toast {
     p.contentView = host
     p.setContentSize(host.fittingSize)
     p.setFrameOrigin(hudOrigin(size: p.frame.size, caret: caret, avoid: avoid()))
-    p.alphaValue = 1
+    opaque(p)
     p.orderFrontRegardless()  // never makeKey: the target app keeps focus
     scheduleUndoHide(p, after: seconds, gen: gen)
   }
@@ -113,16 +114,30 @@ enum Toast {
     let work = DispatchWorkItem {
       MainActor.assumeIsolated {
         guard gen == undoGen else { return }
-        NSAnimationContext.runAnimationGroup {
-          $0.duration = 0.3
-          p.animator().alphaValue = 0
-        } completionHandler: {
-          MainActor.assumeIsolated { if gen == undoGen { p.orderOut(nil) } }
-        }
+        fadeOut(p) { gen == undoGen }
       }
     }
     undoHide = work
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+  }
+
+  /// Fades `p` out and takes it down, unless something newer is on it by then (`mine` false).
+  static func fadeOut(_ p: NSPanel, mine: @escaping @MainActor () -> Bool) {
+    NSAnimationContext.runAnimationGroup {
+      $0.duration = 0.3
+      p.animator().alphaValue = 0
+    } completionHandler: {
+      MainActor.assumeIsolated { if mine() { p.orderOut(nil) } }
+    }
+  }
+
+  /// Fully visible again; the animator's own write also ends a fade still running on `p`.
+  static func opaque(_ p: NSPanel) {
+    NSAnimationContext.runAnimationGroup {
+      $0.duration = 0
+      p.animator().alphaValue = 1
+    }
+    p.alphaValue = 1
   }
 
   /// Just below the caret (above it when there's no room); else bottom-centre of the mouse screen.
@@ -180,16 +195,13 @@ enum Toast {
     if let vf = screen?.visibleFrame {
       p.setFrameOrigin(NSPoint(x: vf.maxX - p.frame.width - 16, y: vf.minY + 16))
     }
-    p.alphaValue = 1
+    opaque(p)
     p.orderFrontRegardless()
     hide?.cancel()
+    gen += 1
+    let g = gen
     let work = DispatchWorkItem {
-      NSAnimationContext.runAnimationGroup {
-        $0.duration = 0.3
-        p.animator().alphaValue = 0
-      } completionHandler: {
-        MainActor.assumeIsolated { p.orderOut(nil) }
-      }
+      MainActor.assumeIsolated { fadeOut(p) { g == gen } }
     }
     hide = work
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)

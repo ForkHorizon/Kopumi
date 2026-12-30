@@ -43,6 +43,13 @@ func checkFixGate() {
   guarded("It works. We ship.", "It works, we ship.", "sentences joined")
   guarded("I do not agree with it.", "I do agree with it.", "a lost not")
   guarded("We don't agree with it.", "We do agree with it.", "a lost n't")
+  for (with, without) in [
+    ("Das geht heute nicht mehr gut.", "Das geht heute mehr gut."),
+    ("Je ne suis pas contre cela.", "Je ne suis contre cela."),
+    ("Ellos nunca vienen a casa.", "Ellos vienen a casa."),
+    ("Oni nigdy tego chcą dla nas.", "Oni tego chcą dla nas."),
+    ("Мы не хотим идти домой.", "Мы хотим идти домой."),
+  ] { guarded(with, without, "a lost negation: \(with)") }
   guarded("They will accept the offer.", "They will reject the offer.", "another word")
   guarded("Pay 5 and then 5 more.", "Pay 5 and then more.", "a number said twice")
 

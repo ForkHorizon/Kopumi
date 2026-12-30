@@ -43,7 +43,7 @@ func encoded(_ img: CGImage, _ type: UTType) -> Data {
 
 @MainActor
 func checkImagePipeline() async throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-images"))
+  let pb = NSPasteboard(name: .init("kopumi-check-images-\(UUID())"))
   defer { pb.releaseGlobally() }
   @MainActor func snap(_ data: Data, _ type: NSPasteboard.PasteboardType) -> PasteSnapshot {
     pb.clearContents()
@@ -199,7 +199,7 @@ private func checkImageFiles(_ pb: NSPasteboard) throws {
 /// ⌘V writes the stored type only; TIFF (and PNG) are encoded when an app asks (QA #21).
 @MainActor
 private func checkLazyPaste(small: CGImage) async throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-lazy"))
+  let pb = NSPasteboard(name: .init("kopumi-check-lazy-\(UUID())"))
   defer { pb.releaseGlobally() }
   for (type, lazyPNG) in [(UTType.heic, true), (.jpeg, true), (.png, false)] {
     let data = encoded(small, type)

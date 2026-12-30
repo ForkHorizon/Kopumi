@@ -245,7 +245,7 @@ private func checkMarkdownOffers() {
 /// preview, a site remembers two picks, rich apps paste byte-identical blobs.
 @MainActor
 private func checkMarkdownPanel() throws {
-  let pb = NSPasteboard(name: .init("kopumi-check-markdown"))
+  let pb = NSPasteboard(name: .init("kopumi-check-markdown-\(UUID())"))
   let sites = UserDefaults(suiteName: "kopumi-check-markdown")!
   sites.removePersistentDomain(forName: "kopumi-check-markdown")
   let saved = (Paster.pasteboard, MarkdownSites.defaults, Paster.hudDefaults)

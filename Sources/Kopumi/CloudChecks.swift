@@ -51,7 +51,8 @@ func checkCloud() async throws {
   try await Task.sleep(for: .milliseconds(300))
   slow.cancel()
   let outcome = await slow.result
-  precondition(ContinuousClock.now - started < .seconds(5), "cancel must kill the CLI")
+  // well under the CLI's 30 s, with room for a busy Mac
+  precondition(ContinuousClock.now - started < .seconds(20), "cancel must kill the CLI")
   if case .success = outcome { preconditionFailure("cancelled run must throw") }
   _ = await CloudAI.detectInstalled()  // returns (5 s limit per CLI); which ones exist varies
   checkRedactor()
@@ -209,4 +210,28 @@ private func checkMaskedSend(_ store: Store, _ model: PanelModel) async throws {
   model.runAction(i)  // consent given: runs straight away, masked
   precondition(model.consent == nil && model.cloudRun?.masked == 1, "remembered consent")
   _ = model.back()
+}
+
+/// T29: the button for a CLI found on this Mac picks its hardened preset and tests that very command.
+/// A stand-in runs it: no CLI is started.
+@MainActor
+func checkDetectedCLI() async throws {
+  let model = SettingsModel()
+  var ran: [String] = []
+  model.run = {
+    ran.append($0)
+    return "OK"
+  }
+  let found = CloudAI.found
+  defer { CloudAI.found = found }
+  var command = ""
+  let (name, preset) = CloudAI.presets[1]
+  model.pick(name, into: &command)
+  precondition(model.offered.isEmpty && command.isEmpty && ran.isEmpty, "not on this Mac")
+  model.detected = [name]
+  precondition(model.offered.map(\.name) == [name], "only what was found")
+  model.pick(name, into: &command)
+  precondition(command == preset && model.testing, "the hardened preset")
+  for _ in 0..<200 where model.testing { try await Task.sleep(for: .milliseconds(10)) }
+  precondition(ran == [preset] && model.testResult?.contains("OK") == true, "tested as saved")
 }

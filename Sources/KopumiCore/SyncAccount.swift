@@ -145,14 +145,20 @@ public struct SyncKeychain: Sendable {
   }
 
   private func write(_ item: String, _ value: Data?) {
-    SecItemDelete(query(item) as CFDictionary)
-    guard let value else { return }
-    var q = query(item)
-    q[kSecValueData as String] = value
-    if accessGroup != nil {
-      q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    guard let value else {
+      SecItemDelete(query(item) as CFDictionary)
+      return
     }
-    SecItemAdd(q as CFDictionary, nil)
+    // In place: a write that fails leaves the old value, not nothing.
+    var new: [String: Any] = [kSecValueData as String: value]
+    if accessGroup != nil {
+      new[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    }
+    var status = SecItemUpdate(query(item) as CFDictionary, new as CFDictionary)
+    if status == errSecItemNotFound {
+      status = SecItemAdd(query(item).merging(new) { $1 } as CFDictionary, nil)
+    }
+    if status != errSecSuccess { print("keychain: \(item) not saved, status \(status)") }
   }
 
   public func load() -> SyncAccount? {

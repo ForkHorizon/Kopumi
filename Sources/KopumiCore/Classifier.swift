@@ -112,17 +112,21 @@ private func looksLikeCode(_ s: String, sourceApp: String?) -> Bool {
 // protocol/vectors/classify.json.
 
 /// Known token formats. Group 1, when present, is the prefix a masked label may show.
-/// The patterns below are constants that `--check` runs, so a typo crashes there, not later.
+/// `\b` works as on Android (not by Unicode's word rules). The patterns below are constants that
+/// `--check` runs, so a typo crashes there, not later.
 public func re(_ pattern: String) -> Regex<AnyRegexOutput> {
-  do { return try Regex(pattern) } catch { preconditionFailure("bad regex \(pattern): \(error)") }
+  do { return try Regex(pattern).wordBoundaryKind(.simple) } catch {
+    preconditionFailure("bad regex \(pattern): \(error)")
+  }
 }
 
 // Regex is an immutable value that just lacks a Sendable conformance.
 nonisolated(unsafe) private let secretPatterns: [(Regex<AnyRegexOutput>, String)] = [
-  ("(sk-)[A-Za-z0-9_\\-]{20,}", "API key"),
+  ("\\b(sk-)(?=[A-Za-z_\\-]{0,200}[0-9])[A-Za-z0-9_\\-]{20,}", "API key"),
   ("(gh[pousr]_)[A-Za-z0-9]{30,}", "GitHub token"),
   ("(github_pat_)[A-Za-z0-9_]{20,}", "GitHub token"),
   ("(AKIA)[0-9A-Z]{16}", "AWS key"),
+  ("\\b(ASIA)[0-9A-Z]{16}\\b", "AWS key"),
   ("(xox[abeprs]-)[A-Za-z0-9\\-]{10,}", "Slack token"),
   ("(xapp-)[0-9A-Za-z\\-]{20,}", "Slack token"),
   ("((?:sk|rk)_(?:live|test)_)[A-Za-z0-9]{16,}", "Stripe key"),
@@ -135,16 +139,25 @@ nonisolated(unsafe) private let secretPatterns: [(Regex<AnyRegexOutput>, String)
   ("(dop_v1_)[a-f0-9]{64}", "DigitalOcean token"),
   ("(shpat_)[a-fA-F0-9]{32}", "Shopify token"),
   ("(eyJ)[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}", "JWT"),
-  ("-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key"),
-  ("[a-z][a-z0-9+.\\-]*://[^/\\s:@]+:[^/\\s@]+@", "password"),  // user:password@ in a URL
+  ("(whsec_)[A-Za-z0-9+/=]{20,}", "webhook secret"),
+  ("\\b(ya29\\.)[A-Za-z0-9_\\-]{20,}", "Google token"),
+  ("(GOCSPX-)[A-Za-z0-9_\\-]{20,}", "Google client secret"),
+  ("(AGE-SECRET-KEY-)1[0-9A-Z]{50,}", "age key"),
+  ("https://hooks\\.slack\\.com/services/[A-Za-z0-9/]{20,}", "Slack webhook"),
+  ("otpauth(?:-migration)?://", "authenticator link"),
+  ("PuTTY-User-Key-File-[0-9]", "private key"),
+  ("-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----", "private key"),
+  // user:password@ in a URL. The scheme is bounded: a long unbroken text would be scanned over and
+  // over (48 KB of hex took 9.5 s).
+  ("(?:\\b|_)[a-z][a-z0-9+.\\-]{0,20}://[^/\\s:@]*:[^/\\s@]+@", "password"),
   ("kopumi://(?:pair|join)\\?", "pairing link"),  // carries the sync key, or an invite to it
 ].map { (re($0.0), $0.1) }
 
 /// A random-looking value counts only in context: after a key-like name, a Bearer / Authorization
-/// header, or as a `.env` value.
+/// header, or as a `.env` value. The name is bounded: 48 KB of `token-token-…` took half a minute.
 nonisolated(unsafe) private let secretContexts: [(Regex<AnyRegexOutput>, String)] = [
   (
-    "(?i)(?:api[_\\-]?key|secret|token|passw(?:or)?d|auth(?!or))[A-Za-z0-9_\\-]*[\"']?[ \\t]*[=:][ \\t]*[\"']?"
+    "(?i)(?:(?:api|private)[_\\-]?key|secret|token|passw(?:or)?d|auth(?!or))[A-Za-z0-9_\\-]{0,64}[\"']?[ \\t]*[=:][ \\t]*[\"']?"
       + "([A-Za-z0-9+/=_.~\\-]{20,})", "API key"
   ),
   (
@@ -192,7 +205,7 @@ private func isHashOrUUID(_ s: String) -> Bool {
 /// (`com.app.Main`, a host, a version). After a plain `.env` name, not a hash or UUID either
 /// (`GIT_COMMIT=<sha>`); after `api_key=` or `Bearer` those are common key formats.
 private func secretLikeValue(_ v: String, hashOK: Bool) -> Bool {
-  guard let c = v.first, !"/~.".contains(c), v.wholeMatch(of: dotted) == nil,
+  guard let c = v.first, !"/~.".contains(c), !v.hasPrefix("--"), v.wholeMatch(of: dotted) == nil,
     hashOK || !isHashOrUUID(v)
   else { return false }
   return entropy(v) >= minEntropy
@@ -223,15 +236,15 @@ public func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
       return SecretMatch(kind: name.contains("passw") ? "password" : kind, prefix: nil, value: v)
     }
   }
-  if let v = s.firstMatch(of: envLine)?.output[1].substring.map(String.init) {
-    if envPassword(v) {
-      return SecretMatch(kind: "password", prefix: nil, value: v)
-    }
-  } else if passwordLike(s) {
+  let named = envPasswords(s) + (s.utf16.count <= namedPasswordLimit ? namedPasswords(s) : [])
+  if let r = named.first {
+    return SecretMatch(kind: "password", prefix: nil, value: String(s[r]))
+  }
+  if s.firstMatch(of: envLine) == nil, passwordLike(s) {
     return SecretMatch(kind: "password", prefix: nil, value: s)
   }
   for m in s.matches(of: /\b(?:\d[ \-]?){12,18}\d\b/)
-  where luhn(String(m.output.filter(\.isNumber))) {
+  where cardDigits(String(m.output.filter(\.isNumber))) {
     return SecretMatch(kind: "card", prefix: nil, value: String(m.output))
   }
   if let app = sourceApp, passwordManagers.contains(app), s.count >= 20,
@@ -246,15 +259,18 @@ public func secretMatch(_ raw: String, sourceApp: String?) -> SecretMatch? {
 // and a whole pairing link (detection needs less).
 nonisolated(unsafe) private let maskOnly: [(Regex<AnyRegexOutput>, String)] = [
   (
-    "-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\\s\\S]*)",
+    "-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+      + "(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)",
     "private key"
   ),
+  ("PuTTY-User-Key-File-[0-9][\\s\\S]*", "private key"),
+  ("otpauth(?:-migration)?://\\S*", "authenticator link"),
   ("kopumi://(?:pair|join)\\?\\S*", "pairing link"),
 ].map { (re($0.0), $0.1) }
 nonisolated(unsafe) private let cardNumber = re("\\b(?:\\d[ \\-]?){12,18}\\d\\b")
 
 /// T29: every secret in a longer text, sorted and merged where they overlap: token formats, keyed
-/// values (`api_key=…`, Bearer, `.env`) and Luhn-valid card numbers. Masked before a cloud CLI.
+/// values (`api_key=…`, Bearer, `.env`, `password: …`) and card numbers. Masked before a cloud CLI.
 public func secretRanges(_ s: String) -> [Range<String.Index>] { secretSpans(s).map(\.range) }
 
 /// `secretRanges` with what each one is (the first pattern that found it).
@@ -271,8 +287,9 @@ private func secretSpans(_ s: String) -> [(range: Range<String.Index>, kind: Str
     }
   }
   found += s.matches(of: cardNumber).map(\.range).filter {
-    luhn(String(s[$0].filter(\.isNumber)))
+    cardDigits(String(s[$0].filter(\.isNumber)))
   }.map { ($0, "card") }
+  found += (envPasswords(s) + namedPasswords(s)).map { ($0, "password") }
   var merged: [(range: Range<String.Index>, kind: String)] = []
   let sorted = found.enumerated().sorted {
     ($0.element.range.lowerBound, $0.offset) < ($1.element.range.lowerBound, $1.offset)
@@ -289,6 +306,36 @@ private func secretSpans(_ s: String) -> [(range: Range<String.Index>, kind: Str
 
 nonisolated(unsafe) private let envLines = re(
   "(?m)^[ \\t]*(?:export[ \\t]+)?[A-Z][A-Z0-9_]*=[\"']?([^\\s\"']+)[\"']?[ \\t]*$")
+/// `password: hunter2`, `"pwd": "x9"`: the name says what it is, so the value needs less.
+nonisolated(unsafe) private let namedPassword = re(
+  "(?:(?i)passw(?:or)?d|passwort|pwd|contraseña|[Hh]asło|[Пп]ароль|SECRET)[\"']?[ \\t]*[=:][ \\t]*[\"']?"
+    + "([^\\s\"'<>{}&]{4,64})")
+/// A longer text that mentions a password isn't a secret as a whole; the value is still masked.
+private let namedPasswordLimit = 300
+
+/// The values of `NAME=value` lines that look like passwords.
+private func envPasswords(_ s: String) -> [Range<String.Index>] {
+  s.matches(of: envLines).compactMap { m in
+    m.output[1].range.flatMap { envPassword(String(s[$0])) ? $0 : nil }
+  }
+}
+
+/// The values after a password's name, without the sentence's own punctuation. They need a digit
+/// (`password: String`, `password: required`) and are no path, variable, dotted name or call.
+private func namedPasswords(_ s: String) -> [Range<String.Index>] {
+  s.matches(of: namedPassword).compactMap { m in
+    guard var r = m.output[1].range else { return nil }
+    while let last = s[r].last, ",;.)".contains(last) {
+      r = r.lowerBound..<s.index(before: r.upperBound)
+    }
+    let v = s[r]
+    guard v.count >= 4, let c = v.first, !"/~.$%([".contains(c), v.contains(where: isDigit),
+      !v.contains("("), !v.contains("://"), v.wholeMatch(of: dotted) == nil
+    else { return nil }
+    return r
+  }
+}
+private func isDigit(_ c: Character) -> Bool { ("0"..."9").contains(c) }
 
 /// T45: text for an AI agent, each secret in it as `[redacted:api-key]`. The same rules as
 /// `isSensitive`: what comes back never counts as a secret itself.
@@ -302,12 +349,7 @@ public func redactSecrets(_ s: String) -> String {
     }
     return out + s[at...]
   }
-  let out = replaced(s, secretSpans(s))
-  // `NAME=value` passwords, on any line (secretMatch looks only at a one-line clip)
-  let env = out.matches(of: envLines).compactMap { m in
-    m.output[1].range.flatMap { r in envPassword(String(out[r])) ? (r, "password") : nil }
-  }
-  let clean = replaced(out, env)
+  let clean = replaced(s, secretSpans(s))
   return secretMatch(clean, sourceApp: nil).map { redactedTag($0.kind, $0.value) } ?? clean
 }
 
@@ -353,6 +395,23 @@ func secretTitle(kind: String?, app: String?) -> String {
   (["secret", kind] + [app.map { "from " + $0 }]).compactMap { $0 }.joined(separator: " ")
 }
 
+/// Luhn-valid, with an issuer's first digits and length: barcodes, IMEIs and drawing data often pass
+/// Luhn alone.
+func cardDigits(_ d: String) -> Bool {
+  let two = Int(d.prefix(2)) ?? 0
+  let four = Int(d.prefix(4)) ?? 0
+  let issued =
+    switch d.count {
+    case 14: two == 36 || two == 38 || (300...305).contains(four / 10)
+    case 15: two == 34 || two == 37
+    case 16...19:
+      d.first == "4" || (51...55).contains(two) || (2200...2720).contains(four) || two == 35
+        || two == 50 || (56...69).contains(two)
+    default: false
+    }
+  return issued && luhn(d)
+}
+
 func luhn(_ digits: String) -> Bool {
   guard digits.count >= 13 else { return false }
   var sum = 0
@@ -367,19 +426,55 @@ func luhn(_ digits: String) -> Bool {
   return sum % 10 == 0
 }
 
+private func icu(_ p: String) -> NSRegularExpression {
+  do { return try NSRegularExpression(pattern: p) } catch {
+    preconditionFailure("bad regex \(p): \(error)")
+  }
+}
+private let mailLike = icu(#"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$"#)
+/// Swift's `$0`, a shell's `$NAME`, optional chaining and operators: signs that say "code", not "password".
+private let codeSigns = icu(
+  #"(?<![A-Za-z0-9])\$(?=[0-9{(]|[A-Z_]{2})|[!?](?=[.)\],;:])|&&|!=|\?\?"#)
+/// A part of an identifier or number: `getUserByID`, `base64Encoded`, `F5`, `0xFF`, `12px`, `2nd`.
+/// Possessive (`++`): each run of letters is read one way only, or 60 letters take minutes.
+private let codeWordPart = icu(
+  #"^(?:(?:(?:[A-Z][a-z]++|[a-z]{2,}+|[a-z](?=[A-Z][a-z])|[A-Z]{2,}+(?![a-z])"#
+    + #"|[A-Z]+(?=[A-Z][a-z]))(?:[0-9]{1,4}(?=[A-Z]|$))?)+|[A-Za-z]?[0-9]*|0x[0-9A-Fa-f]+"#
+    + #"|[0-9]+(?:st|nd|rd|th|px|pt|ms|em|rem|[KMG]B))$"#)
+
+/// Random characters hardly ever hold one (`Wx7(kPq2Lm`).
+private let realWord = icu("[A-Za-z][a-z]{3}")
+private let plusYear = icu(#"[A-Za-z]\+(?:19|20)[0-9]{2}$"#)
+
+private func has(_ re: NSRegularExpression, _ s: String) -> Bool {
+  re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
+}
+
+/// Code, a path or key names (`getUserByID(42)`, `C:\Users\Bob1`, `Ctrl+Shift+F5`): ordinary words
+/// joined by code's punctuation only. A `! # $ % ^ & ~ ? *` of its own still means a password, and
+/// so does a year at the end (`Winter+2024`).
+private func ordinaryCode(_ t: String) -> Bool {
+  let range = NSRange(location: 0, length: (t as NSString).length)
+  let rest = codeSigns.stringByReplacingMatches(in: t, range: range, withTemplate: "")
+  return !rest.contains { "!#$%^&~?*".contains($0) } && !has(plusYear, t)
+    && has(realWord, t)
+    && t.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.allSatisfy {
+      has(codeWordPart, String($0))
+    }
+}
+
 /// One token that looks like a password: 8–64 characters, no spaces, with lower and upper case, a
-/// digit and a symbol (`_ - .` don't count: they're in ordinary identifiers and versions).
+/// digit and a symbol (`_ - .` don't count: they're in ordinary identifiers and versions), and
+/// neither an email address nor ordinary code.
 /// Same rule as Android's Classifier.kt (shared vectors in protocol/vectors/classify.json).
 func passwordLike(_ s: String) -> Bool {
   let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard (8...64).contains(t.count), !t.contains(where: \.isWhitespace), !t.contains("://") else {
-    return false
-  }
-  let ascii = t.unicodeScalars.allSatisfy { $0.isASCII }
-  guard ascii else { return false }
+  guard (8...64).contains(t.count), !t.contains(where: \.isWhitespace), !t.contains("://"),
+    t.unicodeScalars.allSatisfy(\.isASCII)
+  else { return false }
   let lower = t.contains(where: \.isLowercase)
   let upper = t.contains(where: \.isUppercase)
   let digit = t.contains(where: \.isNumber)
   let symbol = t.contains { !$0.isLetter && !$0.isNumber && !"_-.".contains($0) }
-  return lower && upper && digit && symbol && !t.contains("@")
+  return lower && upper && digit && symbol && !has(mailLike, t) && !ordinaryCode(t)
 }

@@ -149,8 +149,19 @@ extension PanelModel {
     return n
   }
 
-  /// A clip first stored on another device (names come with the device registry, T39).
+  /// A clip first stored on another device.
   func fromElsewhere(_ clip: Clip) -> Bool { clip.deviceId.map { $0 != store.deviceId } ?? false }
+}
+
+/// A device of this account by id, once the registry has been read (T39) and if it has a name.
+@MainActor func knownDevice(_ id: String?) -> RelayDevice? {
+  Sync.shared?.devices.list.first { $0.devId == id && !$0.legacy && !$0.name.isEmpty }
+}
+
+/// "Pixel 9", or "another device".
+@MainActor func deviceLabel(_ id: String?) -> String {
+  knownDevice(id).map { $0.name.count > 40 ? $0.name.prefix(39) + "…" : $0.name }
+    ?? "another device"
 }
 
 /// T19: while ⌘ or ⌥ is held alone, only its chords (nil: the full bar, also when ⌥ has none).

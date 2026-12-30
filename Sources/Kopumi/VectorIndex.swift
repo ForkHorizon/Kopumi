@@ -33,10 +33,9 @@ actor VectorIndex {
     for m in models.keys { await embedder.warm(modelID: m) }
   }
 
-  /// Ids of the clips nearest to `text` across all models, best first.
-  func search(_ text: String, embedder: Embedder, limit: Int, minScore: Float = 0.3) async
-    -> [String]
-  {
+  /// Ids of the clips nearest to `text` across all models, best first (scores of two models only
+  /// compare as standard scores).
+  func search(_ text: String, embedder: Embedder, limit: Int) async -> [String] {
     reloadIfStale()
     let text = Self.normalized(text)  // what's embedded is what's keyed
     var scored: [(id: String, score: Float)] = []
@@ -47,20 +46,30 @@ actor VectorIndex {
         qv = await embedder.embed(text, modelID: m)
         if let qv { queries.set(key, qv) }
       }
-      if let qv { scored += topK(query: qv, model: m, k: limit, minScore: minScore) }
+      if let qv { scored += topK(query: qv, model: m, k: limit, minScore: nil) }
     }
     return scored.sorted { $0.score > $1.score }.prefix(limit).map(\.id)
   }
 
   /// The `k` best rows of `model` for a query vector (L2-normalised, so cosine = dot product).
-  func topK(query: [Float], model: String, k: Int, minScore: Float) -> [(id: String, score: Float)]
-  {
+  func topK(query: [Float], model: String, k: Int, minScore: Float?) -> [(
+    id: String, score: Float
+  )] {
     reloadIfStale()
     guard let m = models[model] else { return [] }
     return Self.topK(m, query: query, k: k, minScore: minScore)
   }
 
-  static func topK(_ m: Matrix, query: [Float], k: Int, minScore: Float) -> [(
+  /// Standard deviations above the query's mean score that count as related. No fixed cosine does:
+  /// Apple's vectors all point much the same way, and each query and model has its own level.
+  /// Measured on 460 English and 100 Russian query–sentence pairs: unrelated ones score 0.65 and
+  /// 0.86 (medians), related ones 0.71 and 0.90, so the old 0.3 kept everything. This keeps 81 % and
+  /// 100 % of the related ones and drops 70 % and 74 % of the others.
+  /// ponytail: in a long history the 10 best always pass; a better model would be the upgrade.
+  static let related: Float = 0.5
+
+  /// `minScore` nil: only what stands out for this query (`related`), scored in deviations.
+  static func topK(_ m: Matrix, query: [Float], k: Int, minScore: Float?) -> [(
     id: String, score: Float
   )] {
     guard m.dim > 0, query.count == m.dim, !m.ids.isEmpty else { return [] }
@@ -68,7 +77,17 @@ actor VectorIndex {
     // (n × dim) · (dim × 1) = n scores
     vDSP_mmul(
       m.values, 1, query, 1, &scores, 1, vDSP_Length(m.ids.count), 1, vDSP_Length(m.dim))
-    return zip(m.ids, scores).filter { $0.1 >= minScore }.sorted { $0.1 > $1.1 }.prefix(k)
+    var cut = minScore ?? Self.related
+    if minScore == nil {
+      var (mean, deviation): (Float, Float) = (0, 0)
+      vDSP_normalize(scores, 1, nil, 1, &mean, &deviation, vDSP_Length(scores.count))
+      if deviation > 1e-4 {
+        scores = scores.map { ($0 - mean) / deviation }
+      } else {
+        cut = -.infinity  // one clip, or all alike: nothing to compare with
+      }
+    }
+    return zip(m.ids, scores).filter { $0.1 >= cut }.sorted { $0.1 > $1.1 }.prefix(k)
       .map { ($0.0, $0.1) }
   }
 
@@ -145,6 +164,29 @@ extension PanelModel {
     return Array(
       ((try? store.clips(ids: ids)) ?? [])
         .filter { !$0.sensitive && q.matches($0, startOfToday: today) }.prefix(limit))
+  }
+
+  /// How many meaning hits to read before `liveMeaning` applies the filters: with one on, the best
+  /// 30 may all fall to it. ponytail: 300 rows on main; filter in the index if a rare app's clips
+  /// still go missing.
+  nonisolated static func meaningLimit(_ q: SearchQuery) -> Int {
+    var words = SearchQuery("")
+    words.text = q.text
+    return q == words ? 30 : 300
+  }
+
+  /// A copy stored while the panel is open (P-11): it joins the list, the highlight stays on its
+  /// clip and the related rows stay. Only an untouched list (no search, the top row) moves on to it.
+  func refreshInPlace() {
+    let keep = selection == 0 && typedQuery == SearchQuery("") ? nil : selected?.id
+    let related = relatedStart.map { clips[$0...].map(\.id) }
+    let (q, keyword) = keywordHits(nil)
+    clips = arrange(keyword, q, suggested: nil)
+    if let related {
+      (clips, relatedStart) = Self.mergeStable(
+        keyword: clips, meaning: Self.liveMeaning(ids: related, store: store, q))
+    }
+    selection = keep.flatMap { id in clips.firstIndex { $0.id == id } } ?? 0
   }
 
   /// Debounce before a meaning search (ms): none once a word is finished, else ~120 ms.

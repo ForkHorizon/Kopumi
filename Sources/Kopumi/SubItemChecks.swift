@@ -99,7 +99,7 @@ private func checkChipsPanel(_ message: String) throws {
         && part?.kind == .text && part?.sensitive == false, "⌥1: the link alone, the source's id")
     precondition(model.subClip(3) == nil)
     // ⌥1 (post: false: never a key event from checks): just the value, plain; nothing stored
-    let pb = NSPasteboard(name: .init("kopumi-check-t22"))
+    let pb = NSPasteboard(name: .init("kopumi-check-t22-\(UUID())"))
     let saved = Paster.pasteboard
     Paster.pasteboard = pb
     defer {

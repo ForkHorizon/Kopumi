@@ -223,6 +223,7 @@ extension Sync {
 }
 
 /// The tooltip of a row that came from another device; its picture's way too, if it came in this run.
-@MainActor func elsewhereNote(_ id: String) -> String {
-  "From another device" + (Sync.shared?.blobSources[id].map { ", picture \($0.rawValue)" } ?? "")
+@MainActor func elsewhereNote(_ clip: Clip) -> String {
+  "From \(deviceLabel(clip.deviceId))"
+    + (Sync.shared?.blobSources[clip.id].map { ", picture \($0.rawValue)" } ?? "")
 }

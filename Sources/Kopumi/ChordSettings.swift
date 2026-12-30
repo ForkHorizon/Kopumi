@@ -14,8 +14,9 @@ struct ChordSection: View {
       Toggle("⌥⇧⌘V pastes plain text in every app", isOn: $plain)
       ChordRow(title: "Smart paste", chord: $smart, label: $label, taken: fix)
       Text(
-        "Smart paste removes link trackers and outer spaces; in a terminal it also minifies JSON. "
-          + "Try ⌃⌥⌘V. Both paste the clipboard as it is now, then put it back: nothing is saved."
+        "Smart paste removes link trackers and outer spaces, turns formatted text into Markdown in "
+          + "code editors, and minifies JSON in a terminal. Try ⌃⌥⌘V. Both paste the clipboard as "
+          + "it is now, then put it back: nothing is saved."
       )
       .font(.caption).foregroundStyle(.secondary)
     }
