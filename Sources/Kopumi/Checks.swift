@@ -540,7 +540,11 @@ private func checkQAFinderFiles(_ dir: String) throws {
   let id = "01936c2e-7b1a-7c00-8000-000000000001"
   precondition(SyncAccount(link: link("https://kopumi.example.com", id)) != nil, "https link")
   precondition(SyncAccount(link: link("http://evil.example.com", id)) == nil, "no plain http")
-  precondition(SyncAccount(link: link("http://localhost:8787", id)) != nil, "local test relay")
+  #if DEBUG
+    precondition(SyncAccount(link: link("http://localhost:8787", id)) != nil, "local test relay")
+  #else
+    precondition(SyncAccount(link: link("http://localhost:8787", id)) == nil, "https only")
+  #endif
   precondition(
     SyncAccount(link: link("https://kopumi.example.com", "1-1-1-1-1")) == nil, "strict id")
 }
