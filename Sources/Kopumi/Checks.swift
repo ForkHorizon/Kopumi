@@ -507,9 +507,10 @@ private func checkQAFinderFiles(_ dir: String) throws {
   try h.close()
   pb.clearContents()
   pb.writeObjects([big as NSURL])
-  let t0 = Date()
+  let t0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)  // not wall time: the Mac may be busy
   let c3 = Watcher.capture(pb, sourceApp: nil)!
-  precondition(Date().timeIntervalSince(t0) < 0.5, "big file not read")
+  let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - t0
+  precondition(cpu < 100_000_000, "big file not read: \(cpu / 1_000_000) ms")
   precondition(
     c3.kind == .files && c3.blobs.isEmpty && c3.meta["file"] == nil, "big file stays a path")
   let bigImage = URL(fileURLWithPath: dir + "/huge.png")
