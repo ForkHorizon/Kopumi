@@ -494,7 +494,7 @@ private struct Row: View {
 
 private struct Preview: View {
   let clip: Clip
-  let model: PanelModel
+  @ObservedObject var model: PanelModel  // redraws when a picture is decoded: `clip` stays the same
 
   var body: some View {
     section(meta) {

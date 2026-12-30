@@ -3,6 +3,7 @@
 import AppKit
 import ImageIO
 import KopumiCore
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// A w×h RGBA picture: a smooth gradient (PNG shrinks it a lot), or random noise (it can't).
@@ -283,4 +284,48 @@ private func checkBackfill() throws {
   let again = imageClip(
     encoded(testImage(50, 40), .png), uti: UTType.png.identifier, sourceApp: nil)!
   expect(try store.upsert(again) == id, "same pixels copied again: the old row")
+}
+
+/// A picture that wasn't loaded before the panel opened (one from a phone): the open preview shows it
+/// once it is decoded, not only after another clip was selected.
+@MainActor
+func checkPreviewAppears() async throws {
+  let store = try Store(path: ":memory:", deviceId: "check")
+  let red = CGContext(
+    data: nil, width: 1084, height: 2412, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  red.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+  red.fill(CGRect(x: 0, y: 0, width: 1084, height: 2412))
+  try store.upsert(imageClip(encoded(red.makeImage()!, .png), uti: "public.png", sourceApp: nil)!)
+  let model = PanelModel(store: store, embedder: Embedder())
+  model.reset()
+  let view = NSHostingView(rootView: panel(model))
+  view.frame = NSRect(x: 0, y: 0, width: 720, height: 400)
+  let window = NSWindow(
+    contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.contentView = view
+  func redPixels() -> Int {
+    view.layoutSubtreeIfNeeded()
+    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    view.cacheDisplay(in: view.bounds, to: rep)
+    var n = 0
+    for x in stride(from: 0, to: rep.pixelsWide, by: 8) {
+      for y in stride(from: 0, to: rep.pixelsHigh, by: 8) {
+        if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent > 0.8,
+          c.greenComponent < 0.35, c.blueComponent < 0.35
+        {
+          n += 1
+        }
+      }
+    }
+    return n
+  }
+  expect(redPixels() == 0, "nothing decoded yet")
+  for _ in 0..<500 where model.thumbsLoading || model.thumbsLoaded == 0 {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  for _ in 0..<1500 where redPixels() < 50 { try await Task.sleep(for: .milliseconds(20)) }
+  expect(redPixels() >= 50, "the open preview shows a picture once it is decoded")
 }
