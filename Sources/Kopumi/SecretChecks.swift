@@ -6,7 +6,7 @@ import SQLite3
 @MainActor
 func checkSecretHandling() throws {
   checkSecretLabels()
-  let path = NSTemporaryDirectory() + "kopumi-t08-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-t08-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }

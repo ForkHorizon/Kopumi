@@ -8,7 +8,7 @@ import KopumiCore
 @MainActor
 func runBench(runs: Int = 9) async throws -> Bool {
   _ = NSApplication.shared
-  let path = NSTemporaryDirectory() + "kopumi-bench-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-bench-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }

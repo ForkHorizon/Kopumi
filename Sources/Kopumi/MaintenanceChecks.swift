@@ -6,7 +6,7 @@ import SQLite3
 
 @MainActor
 func checkMaintenance() throws {
-  let dir = NSTemporaryDirectory() + "kopumi-t09-\(UUID())"
+  let dir = checkTemp + "kopumi-t09-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   try checkConversion(dir + "/convert.sqlite")

@@ -258,7 +258,7 @@ private final class TestAgent {
 
 @MainActor
 func checkAgentServer() async throws {
-  let socket = NSTemporaryDirectory() + "kopumi-\(getpid()).sock"
+  let socket = checkTemp + "kopumi-\(getpid()).sock"
   let suite = "kopumi-check-agents-\(UUID())"
   let defaults = UserDefaults(suiteName: suite)!
   defer { defaults.removePersistentDomain(forName: suite) }

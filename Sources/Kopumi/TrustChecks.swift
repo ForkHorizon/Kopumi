@@ -220,7 +220,7 @@ private func checkBorrowedClipboard() {
 /// after a relaunch (no reindex at launch since T02: the triggers alone keep the index honest).
 @MainActor
 func checkSecretFlagAndFTS() throws {
-  let path = NSTemporaryDirectory() + "kopumi-secret-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-secret-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let secret = "token sk-ant-api03-abcdefghijklmnopqrstuvwxyz"
   let token = "abcdefghijklmnopqrstuvwxyz"
@@ -310,7 +310,7 @@ func checkPairingLinkSecret() throws {
     Watcher.capture(pb, sourceApp: "com.daliys.kopumi") == nil, "Copy Link skips history")
 
   // A v2 database (before T00) holding a link: the migration deletes it and syncs the deletion.
-  let path = NSTemporaryDirectory() + "kopumi-link-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-link-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   var store: Store? = try Store(path: path, deviceId: "mac")
   let id = try store!.upsert(
@@ -354,7 +354,7 @@ func checkPairingLinkSecret() throws {
 /// T00 H5: a second action cancels the first, and the first's result never shows.
 @MainActor
 func checkActionCancel() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-action-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-action-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let model = PanelModel(store: try Store(path: path, deviceId: "mac"), embedder: Embedder())
   model.start(

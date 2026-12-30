@@ -39,7 +39,7 @@ private struct Pulled: Decodable {
 
 @MainActor
 func checkUsageAndMoveRelay(_ relay: URL) async throws {
-  let dir = NSTemporaryDirectory() + "kopumi-move-\(UUID())"
+  let dir = checkTemp + "kopumi-move-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   func device(_ name: String) throws -> Sync {

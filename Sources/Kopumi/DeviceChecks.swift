@@ -126,7 +126,7 @@ private func pair(_ old: Sync, _ new: Sync) async throws -> Invite {
 /// T39 against a real relay, on throwaway accounts.
 @MainActor
 func checkDevicesRelay(_ relay: URL) async throws {
-  let dir = NSTemporaryDirectory() + "kopumi-devices-\(UUID())"
+  let dir = checkTemp + "kopumi-devices-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   func device(_ id: String, _ account: SyncAccount? = nil) throws -> Sync {
@@ -354,7 +354,7 @@ private func checkEpochs(_ a: Sync, _ c: Sync, _ d: Sync, _ e: Sync) async throw
 /// (≤ 3 min) and waits for its "from android"; an iPhone gets what is typed here (PhoneChecks.swift). `Kopumi --check-sync-pair <relay URL>`
 @MainActor
 func checkSyncPair(_ relay: URL) async throws {
-  let path = NSTemporaryDirectory() + "kopumi-pair-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-pair-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let mac = Sync(store: try Store(path: path, deviceId: "dev-mac"), account: nil)
   mac.create(relay: relay, persist: false)

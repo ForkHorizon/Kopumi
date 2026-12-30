@@ -21,7 +21,7 @@ func checkOTP() throws {
   pb.setString("2024", forType: .string)
   expect(Watcher.capture(pb, sourceApp: nil)?.kind == .text, "a year stays text")
 
-  let path = NSTemporaryDirectory() + "kopumi-otp-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-otp-\(UUID()).sqlite"
   defer { for x in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + x) } }
   let s = try Store(path: path, deviceId: "mac")
   func count(_ sql: String, _ args: [Any?] = []) throws -> Int {

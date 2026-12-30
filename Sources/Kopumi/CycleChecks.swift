@@ -107,7 +107,7 @@ private func checkCycleEdges() {
 /// commit is by id. No paste is posted: the model is never "open" here.
 @MainActor
 func checkCycleModel() throws {
-  let path = NSTemporaryDirectory() + "kopumi-cycle-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-cycle-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let store = try Store(path: path, deviceId: "mac")
   for (i, t) in ["c", "b", "a"].enumerated() {  // newest first: a, b, c
@@ -233,7 +233,7 @@ private func checkStoredWhileOpen(_ store: Store) throws {
 /// not take the next toast down (P-4; the panel here is never shown).
 @MainActor
 func checkLateUpdates() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-late-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-late-\(UUID()).sqlite"
   defer {
     for ext in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + ext) }
   }

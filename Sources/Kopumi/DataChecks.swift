@@ -24,7 +24,7 @@ func checkDataKept() async throws {
 }
 
 private func tempFolder() throws -> String {
-  let dir = NSTemporaryDirectory() + "kopumi-data-\(UUID())"
+  let dir = checkTemp + "kopumi-data-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   return dir
 }

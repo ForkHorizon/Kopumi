@@ -127,7 +127,7 @@ private func checkLearn(_ model: PanelModel, _ s: Store, ids: (ssh: String, late
 
 /// The hold's off-main read (T16) brings the suggestions with it.
 private func checkPrewarmSuggestion() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-check-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-check-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let s = try Store(path: path, deviceId: "check")
   let ssh = try s.upsert(textClip("ssh prod"))

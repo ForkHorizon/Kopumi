@@ -161,7 +161,7 @@ private func checkDemoKeys() {
 /// sync, the index or the clipboard, whatever is called on a demo clip.
 @MainActor
 private func checkPracticeDemo() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-practice-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-practice-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let store = try Store(path: path, deviceId: "practice")
   let real = try store.upsert(textClip("color theory notes"))

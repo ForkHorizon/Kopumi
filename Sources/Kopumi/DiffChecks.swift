@@ -84,7 +84,7 @@ func checkDiff() {
 /// The panel side: only the newest action's result gets a diff, ⇥ cycles, ⇧↩ pastes the clip.
 @MainActor
 func checkDiffModel() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-diff-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-diff-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let store = try Store(path: path, deviceId: "mac")
   let original = "Pay $120 by May 3, said Anna"

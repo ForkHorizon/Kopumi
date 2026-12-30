@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Two connections to one throwaway database: the main thread's and the Capturer's.
 @MainActor
 func withTempStores(_ body: @MainActor (Store, Capturer) async throws -> Void) async throws {
-  let path = NSTemporaryDirectory() + "kopumi-check-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-check-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let main = try Store(path: path, deviceId: "check")
   let write = try Store(path: path, deviceId: "check")
@@ -115,7 +115,7 @@ private func pngMeta(_ png: Data) -> [String: String] {
 @MainActor
 private func checkCaptureParityFiles(_ pb: NSPasteboard, png: Data) throws {
   // One small file: its bytes and stamp, read in build (off main), not in snapshot.
-  let dir = NSTemporaryDirectory() + "kopumi-parity-\(UUID())"
+  let dir = checkTemp + "kopumi-parity-\(UUID())"
   try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(atPath: dir) }
   let file = URL(fileURLWithPath: dir + "/notes.txt")
@@ -252,7 +252,7 @@ func checkEnricherOffMain() async throws {
 /// 5 000 clips (both connections opened + the first menu read) is printed.
 @MainActor
 func checkLaunchTime() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-launch-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-launch-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   let seed = try Store(path: path, deviceId: "mac")
   try seed.run(
@@ -334,7 +334,7 @@ func checkLaunchTime() async throws {
 
 /// Two connections to one file, both busy at once: no SQLITE_BUSY (WAL + busy_timeout).
 func checkTwoConnections() async throws {
-  let path = NSTemporaryDirectory() + "kopumi-two-\(UUID()).sqlite"
+  let path = checkTemp + "kopumi-two-\(UUID()).sqlite"
   defer { try? FileManager.default.removeItem(atPath: path) }
   _ = try Store(path: path, deviceId: "mac")  // schema
   let writer = Task.detached {
