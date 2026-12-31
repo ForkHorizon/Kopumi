@@ -224,7 +224,7 @@ final class ReadinessModel: ObservableObject {
       let bundled = Bundle.main.bundleURL.pathExtension == "app"
       let url = bundled ? Bundle.main.bundleURL : Bundle.main.executableURL
       NSWorkspace.shared.activateFileViewerSelecting([url ?? Bundle.main.bundleURL])
-    case .relaunch: relaunch()
+    case .relaunch: Autostart.relaunch()
     case .restartHook: KeyTap.restart()
     case .showHolder(let pid, _): NSRunningApplication(processIdentifier: pid)?.activate()
     case .recheckHook: HookMonitor.shared?.tick()
@@ -246,15 +246,5 @@ final class ReadinessModel: ObservableObject {
     {
       NSWorkspace.shared.open(url)
     }
-  }
-
-  /// Only offered from a bundle: `open` can't start a bare `swift run` binary as an app.
-  private func relaunch() {
-    let open = Process()
-    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    open.arguments = ["-n", Bundle.main.bundleURL.path]
-    guard (try? open.run()) != nil else { return }
-    open.waitUntilExit()  // it only hands the launch over
-    if open.terminationStatus == 0 { NSApp.terminate(nil) }
   }
 }

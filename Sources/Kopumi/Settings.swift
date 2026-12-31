@@ -1,7 +1,6 @@
 // Settings window, and the small window helper Kopumi's windows share.
 import AppKit
 import KopumiCore
-import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -51,6 +50,7 @@ enum Windows {
     }
     NSApp.activate()
     window.makeKeyAndOrderFront(nil)
+    window.orderFrontRegardless()  // launchd started this copy: macOS may not activate it
     ReadinessModel.shared.poll()  // T35: live rows while a window shows them
   }
 
@@ -110,24 +110,16 @@ enum Windows {
 /// a macro on this SDK and the Command Line Tools don't ship its plugin.
 @MainActor
 final class SettingsModel: ObservableObject {
-  @Published var openAtLogin = SMAppService.mainApp.status == .enabled
-  @Published var loginNote: String?
+  @Published var openAtLogin = Autostart.isOn
+  @Published var loginNote = Autostart.problem
   @Published var testing = false
   @Published var testResult: String?
   @Published var detected: [String] = []  // T29: preset CLIs found on this Mac
 
+  /// Restarts Kopumi, which then shows Settings again.
   func setLogin(_ on: Bool) {
-    do {
-      if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-      loginNote = nil
-    } catch {
-      loginNote = error.localizedDescription
-    }
-    if SMAppService.mainApp.status == .requiresApproval {
-      loginNote = "Approve Kopumi in System Settings → General → Login Items."
-      SMAppService.openSystemSettingsLoginItems()
-    }
-    openAtLogin = SMAppService.mainApp.status == .enabled
+    Autostart.turn(on, reopenSettings: true)
+    loginNote = Autostart.problem  // still here: it didn't work
   }
 
   /// The presets whose CLI is on this Mac.
