@@ -1,6 +1,5 @@
 // "Open at login": macOS (launchd) runs Kopumi, so it starts at login and again after a crash.
 import AppKit
-import KopumiCore
 import ServiceManagement
 
 /// The launch agent inside the app bundle (written by run.sh). launchd only restarts a process that
