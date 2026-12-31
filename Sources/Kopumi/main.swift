@@ -14,6 +14,7 @@ if CommandLine.arguments.contains("--check") {
   Task {
     do {
       try checkTempFolder()  // (CheckTemp.swift)
+      try checkAutostart()
       try await checkDataKept()  // (DataChecks.swift)
       try runChecks()
       try checkOTP()  // T23
@@ -153,7 +154,9 @@ if CommandLine.arguments.contains("--check-ai") {  // real on-device models; no 
 }
 
 // A mistyped flag, or one without its value: never the app itself, on the live history.
-if let flag = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("--") }) {
+if let flag = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("--") }),
+  Autostart.change(CommandLine.arguments) == nil
+{
   FileHandle.standardError.write(Data("Kopumi: unknown or incomplete option \(flag)\n".utf8))
   exit(2)
 }
@@ -176,6 +179,7 @@ let capturer: Capturer
 let historyRepaired: Bool
 do {
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  if Autostart.handOver(lock: dir.appendingPathComponent("running.lock").path) { exit(0) }
   let path = dir.appendingPathComponent("kopumi.sqlite").path
   (store, historyRepaired) = try Store.openRepairing(path: path, deviceId: deviceId)
   capturer = Capturer(store: try Store(path: path, deviceId: deviceId))
@@ -562,6 +566,10 @@ print(
   "launch: status item at \(statusItemMs) ms, KeyTap.start() returned at \(msSinceProcessStart()) ms"
 )
 if !tapStarted || !defaults.bool(forKey: Prefs.onboardedKey) { showReadiness() }
+if defaults.bool(forKey: Autostart.reopenKey) || Autostart.failure != nil {
+  defaults.removeObject(forKey: Autostart.reopenKey)
+  menuController.openSettings()
+}
 if !tapStarted {
   Task {
     while !KeyTap.start() { try? await Task.sleep(for: .milliseconds(500)) }

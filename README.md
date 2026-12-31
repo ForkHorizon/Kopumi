@@ -13,6 +13,8 @@ A smart clipboard manager for macOS 26+ (Apple Silicon). It lives in the menu ba
 
 Needs only the Xcode Command Line Tools. `run.sh` signs with your "Apple Development" certificate if you have one, so macOS keeps the Accessibility permission across rebuilds; otherwise it signs ad-hoc and may ask again.
 
+**Open at login** (Settings ▸ General, or the first-run window) registers the launch agent that `run.sh` puts in the bundle: macOS starts Kopumi at login and again after a crash. Quit and Force Quit stay quit. Switching it restarts Kopumi. A copy started from a terminal is never handed to macOS.
+
 ### Capture latency and energy
 
 Capture is event-driven: a ⌘C/⌘X seen by the key tap ticks at +40/+150/+400 ms and names the source app at the key press. Other copies (menu, drag, scripts) rely on one timer, 250 ms for 3 s after a copy or an app switch and 1 s otherwise, paused while the screens or the system sleep. Signposts (subsystem `com.daliys.kopumi`, category `capture`):

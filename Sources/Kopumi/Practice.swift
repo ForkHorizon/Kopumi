@@ -26,6 +26,7 @@ final class Practice: ObservableObject {
   /// ⌘V is down and undecided: the ring fills over the hold delay.
   @Published private(set) var holding = false
   @Published var text = ""  // the practice field
+  @Published var openAtLogin = Autostart.isOn  // applied when the window closes: it restarts Kopumi
 
   /// The next step to do; nil when all are done.
   var next: Step? { Step.allCases.first { !done.contains($0) } }
@@ -90,13 +91,20 @@ final class Practice: ObservableObject {
     }
   }
 
-  func reset() { (done, holding, text) = ([], false, "") }
+  func reset() { (done, holding, text, openAtLogin) = ([], false, "", Autostart.isOn) }
 
   /// What step 1 pasted is the user's own, maybe a password: it goes when the window closes.
   func reset(whenClosed window: NSWindow) {
     NotificationCenter.default.addObserver(
       forName: NSWindow.willCloseNotification, object: window, queue: .main
-    ) { _ in MainActor.assumeIsolated { Practice.shared.reset() } }
+    ) { _ in
+      MainActor.assumeIsolated {
+        let on = Practice.shared.openAtLogin
+        Practice.shared.reset()
+        guard on != Practice.shared.openAtLogin else { return }
+        DispatchQueue.main.async { Autostart.turn(on, reopenSettings: false) }
+      }
+    }
   }
 }
 

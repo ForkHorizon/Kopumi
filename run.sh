@@ -15,7 +15,7 @@ APP=.build/Kopumi.app
 # loses macOS's trust while its key tap is still installed, and that stalls input system-wide.
 [ -n "$NO_LAUNCH" ] || pkill -x Kopumi || true
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchAgents"
 cp ".build/$CONF/Kopumi" "$APP/Contents/MacOS/"
 # Icon master: `.build/debug/Kopumi --icon icon.png`, then sips + iconutil into Resources/AppIcon.icns
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
@@ -34,6 +34,20 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSUIElement</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kopumi sends pictures and files directly to your other devices on the same Wi-Fi.</string>
   <key>NSBonjourServices</key><array><string>_kopumi._tcp</string></array>
+</dict></plist>
+EOF
+# "Open at login" (Autostart.swift). Crashed, not SuccessfulExit: exit(1) after an error message
+# must not bring the message back.
+AGENT=com.daliys.kopumi.autostart
+cat > "$APP/Contents/Library/LaunchAgents/$AGENT.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$AGENT</string>
+  <key>BundleProgram</key><string>Contents/MacOS/Kopumi</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
+  <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 EOF
 DEV_ID=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)

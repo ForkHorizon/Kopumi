@@ -104,6 +104,7 @@ struct PracticeView: View {
     }
     TextField("Practice here", text: $practice.text)
       .textFieldStyle(.roundedBorder).focused($focused).onAppear { focused = true }
+    Toggle("Open Kopumi at login, and again after a crash", isOn: $practice.openAtLogin)
     HStack {
       Text("Demo clips only. Your history isn't touched.").foregroundStyle(Theme.muted)
       Spacer()
