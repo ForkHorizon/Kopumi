@@ -3,7 +3,7 @@ import AppKit
 import Synchronization
 import os
 
-/// Global keyboard tap. Needs Accessibility permission.
+/// Global keyboard tap. Needs the permission in `ControlAccess`, for all apps.
 ///
 /// The tap is an active filter: macOS holds every keystroke (and the mouse events queued behind
 /// it) until the callback answers. So it runs on its own thread, never the main thread: if the
@@ -106,7 +106,7 @@ enum KeyTap {
   private static let log = Logger(subsystem: "com.daliys.kopumi", category: "keytap")
   static let signposter = OSSignposter(subsystem: "com.daliys.kopumi", category: "capture")
 
-  /// Creates the tap and its thread. False without Accessibility access (call again later).
+  /// Creates the tap and its thread. False without full access (call again later).
   /// Safe to call again: an existing tap is re-enabled on its thread, never created twice.
   @MainActor
   static func start() -> Bool {
@@ -149,8 +149,8 @@ enum KeyTap {
   @MainActor static var isEnabled: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
   /// "Restart Keyboard Hook": forget the timeouts and turn the tap back on (or create it).
-  /// Does nothing without Accessibility access: an untrusted tap would only stall input.
-  @MainActor static func restart(trusted: Bool = AXIsProcessTrusted()) {
+  /// Does nothing without full access: an untrusted tap would only stall input.
+  @MainActor static func restart(trusted: Bool = ControlAccess.current == .full) {
     guard trusted else { return }
     onTapThread { fuse = TapFuse() }  // runs before start()'s re-enable: blocks run in order
     gaveUp.store(false, ordering: .relaxed)
@@ -176,7 +176,8 @@ enum KeyTap {
     offTicks = isEnabled ? 0 : offTicks + 1
     guard
       shouldRevive(
-        gaveUp: gaveUp.load(ordering: .relaxed), offTicks: offTicks, trusted: AXIsProcessTrusted())
+        gaveUp: gaveUp.load(ordering: .relaxed), offTicks: offTicks,
+        trusted: ControlAccess.current == .full)
     else { return }
     reenable(countFuse: true)
   }
@@ -265,7 +266,7 @@ enum KeyTap {
       // An untrusted process (permission revoked, bundle replaced) can never answer in time:
       // re-enabling would only stall input again.
       if type == .tapDisabledByTimeout,
-        !AXIsProcessTrusted() || fuse.trip(at: ProcessInfo.processInfo.systemUptime)
+        ControlAccess.current != .full || fuse.trip(at: ProcessInfo.processInfo.systemUptime)
       {
         gaveUp.store(true, ordering: .relaxed)
         if let port { CGEvent.tapEnable(tap: port, enable: false) }

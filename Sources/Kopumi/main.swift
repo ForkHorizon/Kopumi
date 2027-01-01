@@ -305,7 +305,8 @@ final class MenuController: NSObject, NSMenuDelegate {
     (sender.representedObject as? NSRunningApplication)?.activate()
   }
   @objc func restartHook() {
-    guard AXIsProcessTrusted() else { return showReadiness() }  // a restart can't help without it
+    // a restart can't help without it
+    guard ControlAccess.current == .full else { return showReadiness() }
     KeyTap.restart()  // the next tick shows the result
   }
 

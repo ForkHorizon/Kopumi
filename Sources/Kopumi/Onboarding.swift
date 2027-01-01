@@ -79,8 +79,9 @@ struct OnboardingView: View {
   @ViewBuilder private var permissions: some View {
     Text("One permission, then you're set.").font(.system(size: 22, weight: .semibold))
     Text(
-      "Kopumi needs Accessibility access to notice when you hold \(Prefs.trigger) and to paste a "
-        + "clip for you. Nothing you type is recorded."
+      "Kopumi needs \(ControlPage.current.title) to notice when you hold \(Prefs.trigger), to paste "
+        + "for you and to see where a clip was copied from; it never records what you type or "
+        + "your screen."
     )
     .lineSpacing(3)
     ForEach(readiness.rows) { ReadinessRowView(row: $0) }

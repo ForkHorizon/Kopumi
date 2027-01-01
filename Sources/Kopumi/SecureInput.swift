@@ -96,7 +96,7 @@ enum KeyboardHookState: Equatable {
     case .pausedBySecureInput(let h):
       h?.localizedName.map { "Paused: Secure Input held by \($0)" } ?? "Paused: Secure Input is on"
     case .off(timedOut: true): "Off after repeated timeouts"
-    case .off(timedOut: false): "Off: check Accessibility access, then Restart"
+    case .off(timedOut: false): "Off: check \(ControlPage.current.title), then Restart"
     }
   }
 

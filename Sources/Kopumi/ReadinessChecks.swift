@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 func checkReadiness() async throws {
   checkStaleGrant()
+  checkControlAccess()
   checkReadinessRows()
   checkReadinessMemory()
   checkHoldGestures()
@@ -32,6 +33,45 @@ private func checkStaleGrant() {
   precondition(!stale("1|/A", true, asked: 60), "trusted is never stale")
 }
 
+/// The renamed permission: page and steps per macOS version, and "Choose Apps" (27.3) told apart
+/// from full access.
+@MainActor
+private func checkControlAccess() {
+  let pages: [(Int, Int, ControlPage)] = [
+    (26, 0, .accessibility), (26, 9, .accessibility), (27, 0, .deviceControl),
+    (27, 2, .deviceControl), (27, 3, .protectionOverride), (27, 4, .protectionOverride),
+    (28, 0, .protectionOverride),
+  ]
+  for (major, minor, page) in pages {
+    let v = OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 1)
+    precondition(ControlPage.on(v) == page, "macOS \(major).\(minor)")
+    let row = readinessRows(ReadinessInput(control: .none, page: page))[0]
+    precondition(row.state == .fail && row.text.contains("▸ \(page.title)"), "names the page")
+    precondition(
+      row.text.contains("Switch on") == (page != .protectionOverride)
+        && row.text.contains("Click +") == (page == .protectionOverride), "no switch from 27.3")
+  }
+
+  precondition(ControlAccess.derive(trusted: false, allApps: nil) == .none, "26: off")
+  precondition(ControlAccess.derive(trusted: true, allApps: nil) == .full, "26: on")
+  precondition(ControlAccess.derive(trusted: false, allApps: false) == .none, "27.3: not added")
+  precondition(ControlAccess.derive(trusted: true, allApps: false) == .someApps, "Choose Apps")
+  precondition(ControlAccess.derive(trusted: true, allApps: true) == .full, "27.3: override")
+  // macOS has the all-apps question exactly from 27.3: a renamed constant must not pass as "full"
+  precondition(
+    (ControlAccess.allAppsOption != nil) == (ControlPage.current == .protectionOverride),
+    "the all-apps question")
+
+  // The tap may even run: the row still says why ⌘V fails, and a restart isn't offered.
+  for running in [true, false] {
+    let i = ReadinessInput(control: .someApps, page: .protectionOverride, tapRunning: running)
+    let some = readinessRows(i)[0]
+    precondition(some.state == .fail && some.actions == [.openAccessibility], "some apps")
+    precondition(
+      some.text.contains("apps you chose") && some.text.contains("not Choose Apps"), "what to do")
+  }
+}
+
 @MainActor
 private func checkReadinessRows() {
   func row(_ i: ReadinessInput, _ id: ReadinessRow.ID) -> ReadinessRow? {
@@ -42,12 +82,12 @@ private func checkReadinessRows() {
   precondition(healthy.allSatisfy { $0.state == .ok && $0.actions.count == 1 }, "all green")
 
   // Relaunch and Reveal only for a stale grant, Relaunch only from a bundle
-  let denied = row(ReadinessInput(trusted: false), .hook)!
+  let denied = row(ReadinessInput(control: .none), .hook)!
   precondition(denied.state == .fail && denied.actions == [.openAccessibility], "no access")
-  let stale = row(ReadinessInput(trusted: false, stale: true), .hook)!
+  let stale = row(ReadinessInput(control: .none, stale: true), .hook)!
   precondition(stale.text.contains("remove it with −"), "how to clear a stale grant")
   precondition(stale.actions == [.openAccessibility, .revealInFinder, .relaunch], "stale, bundled")
-  let bare = row(ReadinessInput(trusted: false, stale: true, bundled: false), .hook)!
+  let bare = row(ReadinessInput(control: .none, stale: true, bundled: false), .hook)!
   precondition(!bare.actions.contains(.relaunch), "swift run can't relaunch")
 
   for i in [ReadinessInput(tapRunning: false), ReadinessInput(gaveUp: true)] {
@@ -86,7 +126,9 @@ private func checkReadinessMemory() {
   let m = ReadinessModel()
   var changes = 0
   m.onChange = { changes += 1 }
-  _ = m.apply(ReadinessInput(trusted: false), windowOpen: true, d)
+  for c in [ControlAccess.none, .someApps] {
+    _ = m.apply(ReadinessInput(control: c, page: .protectionOverride), windowOpen: true, d)
+  }
   precondition(d.string(forKey: Prefs.lastTrustedBuildKey) == nil && !m.hookReady, "not trusted")
   precondition(!d.bool(forKey: Prefs.onboardedKey), "the practice wasn't shown yet")
   _ = m.apply(ReadinessInput(), windowOpen: false, d)
@@ -94,7 +136,7 @@ private func checkReadinessMemory() {
   precondition(m.hookReady && !d.bool(forKey: Prefs.onboardedKey), "granted, window closed")
   _ = m.apply(ReadinessInput(), windowOpen: true, d)
   precondition(d.bool(forKey: Prefs.onboardedKey), "offered")
-  precondition(changes == 2, "the badge follows changes only: \(changes)")
+  precondition(changes == 3, "the badge follows changes only: \(changes)")
 
   precondition(!m.regained(trusted: true), "trusted at launch: nothing to restart")
   precondition(!m.regained(trusted: false) && !m.regained(trusted: false), "revoked")
@@ -281,7 +323,7 @@ private func printReadiness() {
   print(
     """
     readiness (this process):
-      hook: trusted=\(i.trusted) tapRunning=\(i.tapRunning) gaveUp=\(i.gaveUp) stale=\(i.stale)
+      hook: access=\(i.control) page=\(i.page.title) tapRunning=\(i.tapRunning) gaveUp=\(i.gaveUp) stale=\(i.stale)
       secureInput: \(SecureInput.isOn() ? "on, holder=\(holder ?? "unknown")" : "off")
       clipboard: \(i.access.label)
       sync: \(i.sync.map { $0.status.text(host: $0.host) } ?? "not opened here, see --diagnostics")
@@ -293,12 +335,14 @@ private func printReadiness() {
 @MainActor
 func snapshotReadiness(_ dir: String) throws {
   let (model, practice) = (ReadinessModel.shared, Practice.shared)
-  model.force(readinessRows(ReadinessInput(trusted: false)))
+  model.force(readinessRows(ReadinessInput(control: .none)))
   try render(OnboardingView(), "\(dir)/onboarding-light.png", .aqua)
+  model.force(readinessRows(ReadinessInput(control: .someApps, page: .protectionOverride)))
+  try render(OnboardingView(), "\(dir)/onboarding-some-apps-light.png", .aqua)
   var sync = SyncStatus()
   sync.state = .retrying(next: .now, cause: .network)
   let broken = ReadinessInput(
-    trusted: false, stale: true, access: .denied,
+    control: .none, stale: true, access: .denied,
     hook: .pausedBySecureInput(holder: .current), sync: (sync, "relay.example.com", nil))
   model.force(readinessRows(broken))
   try render(OnboardingView(), "\(dir)/onboarding-stale-dark.png", .darkAqua)
