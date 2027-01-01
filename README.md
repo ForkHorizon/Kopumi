@@ -11,7 +11,9 @@ A smart clipboard manager for macOS 26+ (Apple Silicon). It lives in the menu ba
 .build/debug/Kopumi --snapshot <dir>    # render the panel and windows to PNGs offscreen
 ```
 
-Needs only the Xcode Command Line Tools. `run.sh` signs with your "Apple Development" certificate if you have one, so macOS keeps the Accessibility permission across rebuilds; otherwise it signs ad-hoc and may ask again.
+Needs only the Xcode Command Line Tools. `run.sh` signs with your "Apple Development" certificate if you have one, so macOS keeps Kopumi's permission across rebuilds; otherwise it signs ad-hoc and may ask again.
+
+**The permission** is what `AXIsProcessTrusted()` reports: the ⌘V key tap and pasting need it. macOS calls its page Accessibility (26), Device Control and Data Access (27.0–27.2) and System & App Protection Override (27.3 and later). From 27.3 a new app gets no switch there: click +, pick Kopumi, then Override System Protections. "Choose Apps" isn't enough, although `AXIsProcessTrusted()` is true then too, so Kopumi asks macOS about all apps (`ControlAccess.swift`).
 
 **Open at login** (Settings ▸ General, or the first-run window) registers the launch agent that `run.sh` puts in the bundle: macOS starts Kopumi at login and again after a crash. Quit and Force Quit stay quit. Switching it restarts Kopumi. A copy started from a terminal is never handed to macOS.
 

@@ -36,7 +36,8 @@ struct ReadinessRow: Identifiable, Equatable {
 
 /// What the rows are made from. The defaults are a healthy, unpaired Mac.
 struct ReadinessInput {
-  var trusted = true
+  var control = ControlAccess.full
+  var page = ControlPage.current
   var tapRunning = true
   var gaveUp = false
   var stale = false
@@ -86,14 +87,22 @@ func readinessRows(_ i: ReadinessInput) -> [ReadinessRow] {
 
 private func hookRow(_ i: ReadinessInput) -> ReadinessRow {
   let (state, text, actions): (ReadinessRow.State, String, [ReadinessRow.Action]) =
-    if !i.trusted, i.stale {
+    if i.control == .someApps {
       (
         .fail,
-        "macOS remembers an old copy of Kopumi. Select it, remove it with −, then add Kopumi again.",
+        "Kopumi is allowed only in the apps you chose, so holding \(Prefs.trigger) doesn't "
+          + "work and pastes can fail. Select Kopumi, remove it with −, then add it again. "
+          + i.page.steps, [.openAccessibility]
+      )
+    } else if i.control == .none, i.stale {
+      (
+        .fail,
+        "macOS remembers an old copy of Kopumi. Select it, remove it with −, then add Kopumi again."
+          + (i.page == .protectionOverride ? " " + i.page.steps : ""),
         [.openAccessibility, .revealInFinder] + (i.bundled ? [.relaunch] : [])
       )
-    } else if !i.trusted {
-      (.fail, "Switch on Kopumi in Privacy & Security ▸ Accessibility.", [.openAccessibility])
+    } else if i.control == .none {
+      (.fail, i.page.steps, [.openAccessibility])
     } else if i.gaveUp {
       (.fail, "Off: macOS kept timing out the keyboard hook.", [.restartHook])
     } else if !i.tapRunning {
@@ -106,7 +115,8 @@ private func hookRow(_ i: ReadinessInput) -> ReadinessRow {
 
 /// Whether macOS probably holds an Accessibility grant for another copy of Kopumi: the switch looks
 /// on, but this process isn't trusted. Either a different build was trusted before, or the user went
-/// to System Settings over 20 s ago and still nothing changed.
+/// to System Settings over 20 s ago and still nothing changed (nil `askedAt` from macOS 27.3: no
+/// switch there, and adding Kopumi takes longer than that).
 func staleGrant(
   lastTrusted: String?, current: String, trustedNow: Bool, askedAt: Date?, now: Date
 ) -> Bool {
@@ -140,13 +150,14 @@ final class ReadinessModel: ObservableObject {
 
   /// This process, now. Reads only.
   static func input(askedAt: Date? = nil) -> ReadinessInput {
-    let trusted = AXIsProcessTrusted()
+    let control = ControlAccess.current
     return ReadinessInput(
-      trusted: trusted, tapRunning: KeyTap.running,
+      control: control, tapRunning: KeyTap.running,
       gaveUp: KeyTap.gaveUp.load(ordering: .relaxed),
       stale: staleGrant(
         lastTrusted: UserDefaults.standard.string(forKey: Prefs.lastTrustedBuildKey),
-        current: currentBuild, trustedNow: trusted, askedAt: askedAt, now: Date()),
+        current: currentBuild, trustedNow: control != .none,
+        askedAt: ControlPage.current == .protectionOverride ? nil : askedAt, now: Date()),
       bundled: Bundle.main.bundleURL.pathExtension == "app",
       access: AccessGuard.shared?.state ?? .map(NSPasteboard.general.accessBehavior),
       hook: HookMonitor.shared?.state ?? .active,
@@ -157,7 +168,7 @@ final class ReadinessModel: ObservableObject {
 
   /// Every second while a window shows the rows (`poll`), and with every menu-bar icon refresh.
   @discardableResult
-  func refresh(trusted: Bool = AXIsProcessTrusted(), _ d: UserDefaults = .standard)
+  func refresh(trusted: Bool = ControlAccess.current == .full, _ d: UserDefaults = .standard)
     -> [ReadinessRow]
   {
     if regained(trusted: trusted) { restartHook() }
@@ -175,7 +186,7 @@ final class ReadinessModel: ObservableObject {
   func apply(_ input: ReadinessInput, windowOpen: Bool, _ d: UserDefaults = .standard)
     -> [ReadinessRow]
   {
-    if input.trusted {
+    if input.control == .full {
       askedAt = nil
       if d.string(forKey: Prefs.lastTrustedBuildKey) != currentBuild {
         d.set(currentBuild, forKey: Prefs.lastTrustedBuildKey)
@@ -240,11 +251,6 @@ final class ReadinessModel: ObservableObject {
 
   private func requestAccess() {
     askedAt = askedAt ?? Date()  // a second click doesn't restart the 20 s
-    _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-    if let url = URL(
-      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-    {
-      NSWorkspace.shared.open(url)
-    }
+    ControlAccess.request()
   }
 }
