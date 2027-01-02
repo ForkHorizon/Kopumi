@@ -50,6 +50,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkPrewarm()
       try await checkVectorIndex()
       try await checkUserActionsFlow()  // T44
+      try await checkEditor()  // A3 (EditChecks.swift)
       try await checkAgentServer()  // T45
       try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)

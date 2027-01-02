@@ -5,7 +5,7 @@ import AppKit
 import KopumiCore
 import Synchronization
 
-/// HUD allowlist (keep it strict: a noisy HUD breaks "quiet"). With Undo: delete (⌘⌫), Clear
+/// HUD allowlist (keep it strict: a noisy HUD breaks "quiet"). With Undo: delete (⌘⌫), edit (⌘E), Clear
 /// History, double ⌘C merge, AI result pasted, Forget Last/Recent (T27). Text only: failures (download, secure input,
 /// history repaired, …), and T34's answers to a held ⌘C, "Replaced" and a copied picture text. Never: a plain ⌘V, a paste from history, a copy (an image copy keeps its
 /// thumbnail toast).
@@ -103,14 +103,15 @@ final class UndoCenter {
 extension UndoCenter {
   /// ⌘⌫: hidden now, tombstoned (and synced) on commit. A re-copy of the same content inside the
   /// window un-hides it (Store.upsert), and the commit then leaves it alone.
-  func delete(id: String, store: Store) {
+  /// `label`: an edit's old text goes this way too (A3).
+  func delete(id: String, store: Store, label: String = "Deleted") {
     commitPending()  // its commit must not see this hide
     // A re-copy here racing the commit bumps lastUsedAt past this: the tombstone then skips it.
     guard let used = (try? store.clip(id: id))?.lastUsedAt else { return }
     Store.updateHidden { $0.ids.insert(id) }
     PasteQueue.shared.drop([id])  // T30
     push(
-      label: "Deleted",
+      label: label,
       commit: {
         if Store.hidden.withLock({ $0.ids.contains(id) }) {
           Self.write("delete the clip") { try store.commitDelete(id: id, usedUpTo: used) }

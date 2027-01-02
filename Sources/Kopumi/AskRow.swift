@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Which of the panel's text fields has the keyboard.
 enum PanelField: Hashable {
-  case search, ask, name, rename
+  case search, ask, name, rename, edit
   case input(Int)
 }
 
@@ -13,6 +13,7 @@ extension PanelModel {
   var field: PanelField {
     if let f = pin.form { return .input(f.at) }
     if pin.rename != nil { return .rename }
+    if pin.edit != nil { return .edit }
     return skill.form != nil ? .name : focus == .actions && canAsk ? .ask : .search
   }
 }

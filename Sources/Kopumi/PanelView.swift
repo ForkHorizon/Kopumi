@@ -50,7 +50,8 @@ struct PanelView: View {
           VStack(alignment: .leading, spacing: 0) {
             detail.frame(
               maxWidth: .infinity, minHeight: 80, maxHeight: .infinity, alignment: .topLeading)
-            if model.pin.form == nil, model.canAsk || !model.actions.isEmpty {
+            if model.pin.form == nil, model.pin.edit == nil, model.canAsk || !model.actions.isEmpty
+            {
               Theme.hairline.frame(height: 1).padding(.vertical, 14)
               // ponytail: height from the row count (~27 pt a row + the label); exact enough, and
               // ViewThatFits switches to scrolling whenever the rows don't fit.
@@ -133,6 +134,8 @@ struct PanelView: View {
         [("esc", "Cancel")]
       } else if model.pin.rename != nil {
         [("↩", "Save name"), ("esc", "Cancel")]
+      } else if model.pin.edit != nil {
+        [("⌘↩", "Save"), ("esc", "Cancel")]
       } else if let form = model.pin.form {
         [("↩", model.targetName.map { "Paste to \($0)" } ?? "Paste")]
           + (form.entries.count > 1 ? [("⇥", "Next field")] : [])
@@ -205,7 +208,9 @@ struct PanelView: View {
       + model.phoneHint  // T41
       + [
         (Prefs.nativeMode ? "⌥⌘V" : "⌘V ⇧⌘V", "Step"), ("⇥", "Actions"), ("⌘1–9", "Quick"),
-        ("⌘P", "Pin"), ("⌘R", "Name"), ("⌘I", "Field"), ("⌘U", "Secret"), ("⌘⌫", "Delete"),
+        ("⌘P", "Pin"), ("⌘R", "Name"),
+      ] + model.editHint + [
+        ("⌘I", "Field"), ("⌘U", "Secret"), ("⌘⌫", "Delete"),
         ("⌃P ⌃T", "Pinned, Today"),
         ("esc", "Close"),
       ] + (Prefs.nativeMode ? [("hold ⌥⌘V", "Open")] : [])
@@ -233,6 +238,8 @@ struct PanelView: View {
       section("Save as action") { SaveForm(model: model, field: $field) }  // T44
     } else if let c = model.consent {
       section("Send to \(CloudAI.name)?") { ConsentSheet(model: model, send: c) }
+    } else if let edit = model.pin.edit {
+      section("Edit") { EditView(model: model, edit: edit, field: $field) }  // A3
     } else if let title = model.running {
       section("Working") { RunningLine(title: title, run: model.cloudRun) }
     } else if let result = model.result {

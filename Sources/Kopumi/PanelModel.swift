@@ -314,7 +314,7 @@ final class PanelModel: ObservableObject {
       cancelDownload()
       return true
     }
-    if skill.form != nil || pin.rename != nil || pin.form != nil {
+    if skill.form != nil || pin.isTyping {
       (skill.form, pin) = (nil, PinState())
       return true
     }

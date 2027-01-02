@@ -2123,6 +2123,121 @@
     }
   },
   {
+    "name": "an edit is a new clip that takes over the pin and the name; the old one is deleted after the undo window (A3)",
+    "devices": [
+      "dev-a",
+      "dev-b"
+    ],
+    "steps": [
+      {
+        "op": "upsertLocal",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "text": "1 Main Stret",
+        "now": 10
+      },
+      {
+        "op": "setName",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "name": "addr",
+        "now": 20
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 30,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      },
+      {
+        "op": "upsertLocal",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "text": "1 Main Street",
+        "now": 40
+      },
+      {
+        "op": "setPinned",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "pinned": true,
+        "now": 41
+      },
+      {
+        "op": "setName",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000002",
+        "name": "addr",
+        "now": 42
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 50,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ]
+      },
+      {
+        "op": "delete",
+        "on": "dev-a",
+        "id": "01936c2e-0000-7000-8000-000000000001",
+        "now": 60
+      },
+      {
+        "op": "deliver",
+        "from": "dev-a",
+        "to": "dev-b",
+        "now": 70,
+        "expectApplied": [
+          "01936c2e-0000-7000-8000-000000000001"
+        ]
+      }
+    ],
+    "expect": {
+      "dev-a": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "text": null,
+            "name": null
+          },
+          "01936c2e-0000-7000-8000-000000000002": {
+            "text": "1 Main Street",
+            "name": "addr",
+            "pinned": true
+          }
+        },
+        "pending": []
+      },
+      "dev-b": {
+        "live": [
+          "01936c2e-0000-7000-8000-000000000002"
+        ],
+        "rows": {
+          "01936c2e-0000-7000-8000-000000000001": {
+            "deleted": true,
+            "text": null,
+            "name": null
+          },
+          "01936c2e-0000-7000-8000-000000000002": {
+            "text": "1 Main Street",
+            "name": "addr",
+            "pinned": true
+          }
+        },
+        "pending": []
+      }
+    }
+  },
+  {
     "name": "a +3 h clock: our clock moves at most 10 min ahead, an edit of its clip still wins (T10)",
     "devices": [
       "dev-a"
