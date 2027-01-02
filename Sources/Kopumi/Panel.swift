@@ -294,7 +294,7 @@ final class PanelController {
     {
       return false
     }
-    if let ours = model.editKey(code, flags) ?? model.namingKey(code, flags)
+    if let ours = model.editKey(code, flags) ?? model.namingKey(code)
       ?? model.keepsTyping(code, flags)
     {
       return ours

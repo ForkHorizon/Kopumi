@@ -158,7 +158,7 @@ extension PanelModel {
   }
 
   /// Keys while a search is named: true: done here; false: typed; nil: not naming, or Esc.
-  func namingKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool? {
+  func namingKey(_ code: UInt16) -> Bool? {
     guard pin.naming != nil, code != 53 else { return nil }
     switch code {
     case 36, 76: saveSearch()
