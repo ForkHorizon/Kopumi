@@ -16,6 +16,11 @@ import KopumiCore
     opened = try Store.openRepairing(path: path, deviceId: deviceId)
   }
   opened.store.dropUpgradeCopies(olderThan: Prefs.maxAgeDays)
+  if Store.upgradedUncopied.withLock({ $0 }) {
+    DispatchQueue.main.async {
+      Toast.show(text: "History updated without a copy: a part of it is damaged", seconds: 6)
+    }
+  }
   return opened
 }
 

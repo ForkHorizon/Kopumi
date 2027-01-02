@@ -4,6 +4,7 @@
 // user deletes a clip: what was deleted must not live on in them.
 import Foundation
 import SQLite3
+import Synchronization
 
 /// Why a history wasn't opened. Nothing in it was changed.
 public enum Refused: Sendable {
@@ -30,6 +31,9 @@ extension Store {
     copySuffix + "-full", copySuffix + "-clean", restoringSuffix,
   ]
   private static let restoringSuffix = ".restoring"
+
+  /// The last upgrade ran without a copy: the history is damaged and couldn't be copied whole.
+  public static let upgradedUncopied = Mutex(false)
 
   /// Checks set this: free disk in bytes.
   @TaskLocal public static var freeDisk: Int64?
@@ -90,9 +94,7 @@ extension Store {
     }
     removeParts(of: path)
     dropCopies(of: path, olderThan: 0, now: nowMs())
-    if old, try file.int("SELECT EXISTS(SELECT 1 FROM clips WHERE deleted=0)") == 1 {
-      try file.copyForUpgrade()
-    }
+    if old { try file.copyForUpgrade() }
   }
 
   private func hasTable(_ name: String) throws -> Bool {
@@ -106,19 +108,20 @@ extension Store {
   // MARK: - Making the copy
 
   /// In two steps, so that the file that stays never held a secret: everything, then that without the
-  /// secrets, written anew. It takes the old copy's place only once it is complete.
+  /// secrets, written anew. It takes the old copy's place only once it is complete. A damaged history
+  /// is upgraded without one: the upgrade may not touch that page, and a repair would lose all the rest.
   private func copyForUpgrade() throws {
     let (full, clean) = (path + Self.copySuffix + "-full", path + Self.copySuffix + "-clean")
+    Self.upgradedUncopied.withLock { $0 = false }
     defer { Self.removeParts(of: path) }
-    var wasRead = false
     do {
+      guard try int("SELECT EXISTS(SELECT 1 FROM clips WHERE deleted=0)") == 1 else { return }
       let (size, free) = Self.room(for: path)
       guard free > size * 2 else {
         let need = ByteCountFormatter.string(fromByteCount: size * 2, countStyle: .file)
         throw DBError(message: "It needs \(need) of free disk space.")
       }
       try vacuum(into: full)
-      wasRead = true
       do {
         let copy = try Store(raw: full)
         try copy.removeSecrets()
@@ -127,13 +130,28 @@ extension Store {
       try Self.flush(clean)
       try Self.move(clean, to: path + Self.copySuffix)
     } catch {
-      // Damage in the history itself: for `openRepairing`.
-      if !wasRead, (error as? DBError)?.isCorrupt == true { throw error }
+      if isDamaged(error) {
+        print("upgrade copy: none, the history is damaged:", error)
+        Self.upgradedUncopied.withLock { $0 = true }
+        return
+      }
       throw DBError(
         .noCopy,
         "Kopumi couldn't copy your history before updating it, so it wasn't updated. "
           + error.localizedDescription)
     }
+  }
+
+  /// Whether this file is why copying it failed. The error alone doesn't tell: SQLite says "disk is full"
+  /// for a page number that is far too high.
+  private func isDamaged(_ error: Error) -> Bool {
+    if (error as? DBError)?.isCorrupt == true { return true }
+    var state = ""
+    do { try run("PRAGMA quick_check(1)") { state = self.text($0, 0) ?? "" } } catch {
+      guard let e = error as? DBError else { return false }
+      return e.isCorrupt || e.code & 0xFF == SQLITE_IOERR  // a part of the disk that can't be read
+    }
+    return state != "ok"
   }
 
   private func vacuum(into file: String) throws {
@@ -177,6 +195,7 @@ extension Store {
       // The hash of a text that is no longer a plain clip here may be a secret's by now.
       try exec(
         """
+        DELETE FROM kv WHERE key LIKE '\(Self.prunedKey)%';
         DELETE FROM kv WHERE key LIKE 'via:%' AND substr(key, 5) NOT IN \(live);
         DELETE FROM kv WHERE key LIKE 'notSecret:%' AND NOT EXISTS
           (SELECT 1 FROM clips WHERE deleted=0 AND contentHash=substr(kv.key, 11));
@@ -207,30 +226,59 @@ extension Store {
 
   /// After a deletion the user asked for.
   public func dropUpgradeCopies() {
-    for f in Self.copies(of: path) { Self.remove(f) }
+    let files = Self.copies(of: path)
+    guard !files.isEmpty else { return }
+    for f in files { Self.remove(f) }
+    try? deleteKV(prefix: Self.prunedKey)
   }
 
   /// Those older than 7 days, or than `days` if that is less (0: clips are kept forever).
   public func dropUpgradeCopies(olderThan days: Int, now: Int64 = nowMs()) {
     Self.dropCopies(of: path, olderThan: days, now: now)
+    if Self.copies(of: path).isEmpty { try? deleteKV(prefix: Self.prunedKey) }
   }
 
   /// If one holds this content (or can't be read), or `known`. Not for every deletion that arrives: after
   /// a restore everything is pulled again, deletions from long ago too.
   func dropUpgradeCopies(holding id: String, hash: String, or known: Bool = false) {
-    let files = Self.copies(of: path)
-    let held = files.contains { file in
-      guard !file.hasSuffix("-wal"), !file.hasSuffix("-shm") else { return false }
-      var found = known
+    let pruned = (try? kv(Self.prunedKey + id)) != nil
+    if known || pruned || Self.holds(openCopies(), id, hash) { dropUpgradeCopies() }
+  }
+
+  /// + the id of a pruned clip whose content a copy holds.
+  private static let prunedKey = "upgradeCopy.pruned:"
+
+  /// Before clips are pruned: a copy may hold their content under another id, that of a twin that gave
+  /// way. Their own hash goes now, so this is the last chance to tell for when a deletion of them arrives.
+  func noteCopied(where cond: String, _ args: [Any?]) throws {
+    guard !Self.copies(of: path).isEmpty else { return }
+    var rows: [(id: String, hash: String)] = []
+    try run(
+      "SELECT id, contentHash FROM clips WHERE deleted=0 AND sensitive=0 AND (\(cond))", args
+    ) { rows.append((self.text($0, 0)!, self.text($0, 1)!)) }
+    guard !rows.isEmpty else { return }
+    let files = openCopies()
+    for r in rows where Self.holds(files, r.id, r.hash) { try setKV(Self.prunedKey + r.id, "1") }
+  }
+
+  /// The databases among the copies; nil for one that can't be opened.
+  private func openCopies() -> [Store?] {
+    Self.copies(of: path).filter { !$0.hasSuffix("-wal") && !$0.hasSuffix("-shm") }
+      .map { try? Store(raw: $0, flags: SQLITE_OPEN_READONLY) }
+  }
+
+  private static func holds(_ files: [Store?], _ id: String, _ hash: String) -> Bool {
+    files.contains { file in
+      guard let file else { return true }
+      var found = false
       do {
-        try Store(raw: file, flags: SQLITE_OPEN_READONLY).run(
+        try file.run(
           "SELECT 1 FROM clips WHERE deleted=0 AND (id=? OR contentHash IN (?,?))",
-          [id] + Self.storedHashes(hash)
+          [id] + storedHashes(hash)
         ) { _ in found = true }
       } catch { return true }
       return found
     }
-    if held { dropUpgradeCopies() }
   }
 
   private static func dropCopies(of path: String, olderThan days: Int, now: Int64) {

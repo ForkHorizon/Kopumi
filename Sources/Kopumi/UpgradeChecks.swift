@@ -20,8 +20,10 @@ func checkUpgrades() throws {
   try checkUpgradeCopyMade(dir + "made.sqlite")
   try checkUpgradeCopyNoSecrets(dir)
   try checkUpgradeCopyFails(dir + "fails.sqlite")
+  try checkUpgradeDamaged(dir)
   try checkUpgradeCopyNotForNew(dir + "new.sqlite")
   try checkUpgradeCopyDropped(dir)
+  try checkUpgradeCopyDroppedPruned(dir)
   try checkUpgradeCopyAge(dir)
   try checkNewerRefused(dir)
   try checkUpgradeRestore(dir + "restore.sqlite")
@@ -105,6 +107,7 @@ private func checkUpgradeCopyMade(_ path: String) throws {
   let made = fm.contents(atPath: copyOf(path))
 
   let up = try Store(path: path, deviceId: "mac", migrations: next)
+  expect(!Store.upgradedUncopied.withLock { $0 }, "nothing to tell")
   expect(try up.int("PRAGMA user_version") == thisVersion + 1 && plain(up) == before, "upgraded")
   expect(try beside(path) == [".before-upgrade"], "one copy: \(try beside(path))")
   expect(made != nil, "the second upgrade found the first's copy")
@@ -228,6 +231,43 @@ private func checkUpgradeCopyFails(_ path: String) throws {
   expect(try s.kv("cursor:a") == nil, "pulling everything again")
 }
 
+/// An older file with one damaged page, in the middle of a picture: nothing copies it whole, but all the
+/// clips are there. They stay, and the upgrade runs. SQLite calls the last of these a full disk.
+@MainActor
+private func checkUpgradeDamaged(_ dir: String) throws {
+  var x: UInt64 = 1
+  let data = Data(
+    (0..<400_000).map { _ in
+      x = x &* 6_364_136_223_846_793_005 &+ 1
+      return UInt8(x >> 56)
+    })
+  for (i, pointer) in [[0, 0, 0, 0], [0, 255, 255, 255], [255, 255, 255, 255]].enumerated() {
+    let path = dir + "damaged-\(i).sqlite"
+    let before: [String]
+    do {
+      let s = try Store(path: path, deviceId: "mac")
+      try s.upsert(
+        NewClip(kind: .image, text: nil, contentHash: "image:big", blobs: [("public.png", data)]))
+      for n in 0..<200 { try s.upsert(textClip("words \(n)")) }
+      before = try s.recent(limit: 999).map(\.id)
+    }
+    raw(path, ["ALTER TABLE clips DROP COLUMN sealed; PRAGMA user_version=15"])
+    raw(path, ["PRAGMA wal_checkpoint(TRUNCATE)"])
+    var file = fm.contents(atPath: path)!
+    let page = file.range(of: data.subdata(in: 200_000..<200_032))!.lowerBound / 4096 * 4096
+    file.replaceSubrange(page..<page + 4, with: pointer.map { UInt8($0) })
+    try file.write(to: URL(filePath: path))
+    for open in ["the upgrade", "the next open"] {
+      let (s, repaired) = try Store.openRepairing(path: path, deviceId: "mac")
+      let left = try s.recent(limit: 999).map(\.id)
+      expect(left == before && !repaired, "\(pointer), \(open): \(left.count) clips of 201")
+      expect(try s.int("PRAGMA user_version") == thisVersion, "\(pointer), \(open): upgraded")
+      expect(Store.upgradedUncopied.withLock { $0 }, "\(pointer): the user is told")
+    }
+    expect(try beside(path).isEmpty, "no copy, nothing aside: \(try beside(path))")
+  }
+}
+
 /// Criterion 5: nothing to go back to, no copy.
 @MainActor
 private func checkUpgradeCopyNotForNew(_ path: String) throws {
@@ -253,64 +293,99 @@ private func received(_ id: String, _ text: String) -> SyncRecord {
     id: id, deviceId: "phone", at: nowMs() + 1000, text: text, contentHash: "text:" + text)
 }
 
-/// Criterion 6: gone, with a newer file kept by a restore, after every deletion the user asked for.
+/// What is left of the copies after `body`, with a newer file kept by a restore next to the copy.
+private func after(
+  _ dir: String, _ how: String, goes: Bool, _ body: (Store, [String]) throws -> Void
+) throws {
+  let path = dir + "dropped-\(UUID()).sqlite"
+  let ids = try upgraded(path, ["one", "two", "three"])
+  let newer = ".newer-\(nowMs() / 1000)"
+  try fm.copyItem(atPath: path, toPath: path + newer)
+  fm.createFile(atPath: path + newer + "-wal", contents: nil)
+  let s = try Store(path: path, deviceId: "mac", migrations: next)
+  try body(s, ids)
+  let left = try beside(path).filter { !$0.hasSuffix("-shm") && !$0.hasSuffix("-wal") }
+  expect(left == (goes ? [] : [".before-upgrade", newer]), "after \(how): \(left)")
+  let notes = try s.int("SELECT count(*) FROM kv WHERE key LIKE 'upgradeCopy.%'")
+  expect(!goes || notes == 0, "after \(how): \(notes) notes left")
+}
+
+/// Criterion 6: gone after every deletion the user asked for.
 @MainActor
 private func checkUpgradeCopyDropped(_ dir: String) throws {
-  var n = 0
-  func after(_ how: String, goes: Bool, _ body: (Store, [String]) throws -> Void) throws {
-    n += 1
-    let path = dir + "dropped-\(n).sqlite"
-    let ids = try upgraded(path, ["one", "two", "three"])
-    let newer = ".newer-\(nowMs() / 1000)"
-    try fm.copyItem(atPath: path, toPath: path + newer)
-    fm.createFile(atPath: path + newer + "-wal", contents: nil)
-    let s = try Store(path: path, deviceId: "mac", migrations: next)
-    try body(s, ids)
-    let left = try beside(path).filter { !$0.hasSuffix("-shm") && !$0.hasSuffix("-wal") }
-    expect(left == (goes ? [] : [".before-upgrade", newer]), "after \(how): \(left)")
-  }
-  try after("Clear History", goes: true) { s, _ in try s.clearHistory() }
-  try after("Forget", goes: true) { s, ids in
+  try after(dir, "Clear History", goes: true) { s, _ in try s.clearHistory() }
+  try after(dir, "Forget", goes: true) { s, ids in
     try s.forget([ids[1]], copiedUpTo: nowMs() + 1)
   }
-  try after("deleting a clip", goes: true) { s, ids in try s.delete(id: ids[1]) }
-  try after("⌘⌫", goes: true) { s, ids in
+  try after(dir, "deleting a clip", goes: true) { s, ids in try s.delete(id: ids[1]) }
+  try after(dir, "⌘⌫", goes: true) { s, ids in
     try s.commitDelete(id: ids[1], usedUpTo: nowMs() + 1)
   }
-  try after("Mark as secret", goes: true) { s, ids in _ = try s.setSecret(id: ids[1], true) }
-  try after("a deletion elsewhere", goes: true) { s, ids in try s.applyRemote(deletion(ids[1])) }
-  try after("one of a clip that only the copies still have", goes: true) { s, ids in
+  try after(dir, "Mark as secret", goes: true) { s, ids in _ = try s.setSecret(id: ids[1], true) }
+  try after(dir, "a deletion elsewhere", goes: true) { s, ids in try s.applyRemote(deletion(ids[1]))
+  }
+  try after(dir, "one of a clip that only the copies still have", goes: true) { s, ids in
     try s.prune(maxItems: 1)
     try s.maintain(budgetMs: .max)
     expect(try s.int("SELECT count(*) FROM clips WHERE id='\(ids[0])'") == 0, "purged here")
     try s.applyRemote(deletion(ids[0]))
   }
-  try after("the same text copied as a secret", goes: true) { s, _ in
+  try after(dir, "the same text copied as a secret", goes: true) { s, _ in
     try s.upsert(textClip("two", secret: true))
   }
 
-  try after("a prune by count", goes: false) { s, _ in
+  try after(dir, "a prune by count", goes: false) { s, _ in
     try s.prune(maxItems: 1)
     expect(try s.liveCount() == 1, "pruned")
   }
-  try after("a prune by size", goes: false) { s, _ in
+  try after(dir, "a prune by size", goes: false) { s, _ in
     let out = URL(filePath: dir + "archive")
     expect(try s.enforceSize(maxBytes: 1, onFull: .remove, archiveDir: out) > 0, "pruned")
   }
-  try after("the same content from another device", goes: false) { s, ids in
+  try after(dir, "the same content from another device", goes: false) { s, ids in
     try s.applyRemote(received("0-smaller", "two"))
     expect(try s.clip(id: ids[1]) == nil && s.clip(id: "0-smaller") != nil, "the twin gave way")
     try s.applyRemote(received("zzz-bigger", "one"))
   }
-  try after("a deletion of a clip never seen", goes: false) { s, _ in
+  try after(dir, "a deletion of a clip never seen", goes: false) { s, _ in
     try s.applyRemote(deletion("unknown"))
   }
-  try after("everyday use", goes: false) { s, ids in
+  try after(dir, "everyday use", goes: false) { s, ids in
     try s.upsert(textClip("a new password", secret: true).with(meta: ["host": "a.example"]))
     try s.upsert(textClip("two"))
     try s.touch(id: ids[0])
     try s.maintain(budgetMs: .max, full: true)
     try s.prune(maxItems: 100, now: nowMs() + Store.sensitiveTTL + 1)  // a secret expires
+  }
+}
+
+/// Criterion 6, for clips that were pruned here before they were deleted elsewhere.
+@MainActor
+private func checkUpgradeCopyDroppedPruned(_ dir: String) throws {
+  // The copy has the text under an id that was given up, and the one it has now was pruned here.
+  for purged in [false, true] {
+    try after(dir, "one of a clip that took over one in the copies", goes: true) { s, ids in
+      try s.applyRemote(received("0-smaller", "two"))
+      expect(try s.clip(id: ids[1]) == nil, "the twin gave way")
+      try s.upsert(textClip("newest"), now: nowMs() + 5000)
+      try s.prune(maxItems: 1)
+      if purged { try s.maintain(budgetMs: .max) }
+      expect(try s.liveCount() == 1 && s.clip(id: "0-smaller") == nil, "pruned")
+      try s.applyRemote(deletion("0-smaller"))
+    }
+  }
+  try after(dir, "one of a clip pruned and copied again", goes: true) { s, ids in
+    try s.prune(maxItems: 0)
+    try s.maintain(budgetMs: .max)
+    let again = try s.upsert(textClip("two"))
+    try s.prune(maxItems: 0)
+    try s.maintain(budgetMs: .max)
+    try s.applyRemote(deletion(again))
+  }
+  try after(dir, "a deletion of a pruned clip that no copy has", goes: false) { s, _ in
+    let id = try s.upsert(textClip("made since"))
+    try s.prune(maxItems: 0)
+    try s.applyRemote(deletion(id))
   }
 }
 
@@ -398,6 +473,7 @@ private func checkUpgradeRestore(_ path: String) throws {
     try s.upsert(picture("image:f4"))
     try s.upsert(textClip("a secret of then", secret: true))
     try s.setKV("cursor:a", "7")
+    try s.setKV("upgradeCopy.pruned:x", "1")
   }
   let old: [String]
   do {
@@ -415,6 +491,8 @@ private func checkUpgradeRestore(_ path: String) throws {
   expect(try s.int("PRAGMA user_version") == thisVersion, "the old version")
   expect(try old.count == 2 && plain(s) == old && s.recent(limit: 9).count == 2, "the old clips")
   expect(try s.kv("cursor:a") == nil, "everything is pulled again")
+  try s.applyRemote(deletion("x"))
+  expect(Store.upgradeCopyDate(path: path) != nil, "also old deletions: the copy stays")
   expect(try s.search("before the", limit: 9).count == 1, "searchable")
   let id = try s.upsert(textClip("goes on"))
   let asides = try beside(path).filter { $0.hasPrefix(".newer-") && !$0.contains("-wal") }

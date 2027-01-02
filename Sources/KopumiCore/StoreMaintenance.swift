@@ -53,6 +53,7 @@ extension Store {
   /// synced ones after 90 days.
   /// Stamped like any edit (Store.stamped): `max(next, updatedAt + 1)`.
   public func tombstone(where cond: String, _ args: [Any?], now: Int64, sync: Bool = true) throws {
+    if !sync { try noteCopied(where: cond, args) }  // F4
     try stamped(
       """
       UPDATE clips SET deleted=1, text=NULL, sealed=NULL, title=NULL, meta=NULL, ocr=NULL,
