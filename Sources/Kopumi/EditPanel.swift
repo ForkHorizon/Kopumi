@@ -60,7 +60,8 @@ extension PanelModel {
       let now = try store.clip(id: e.clip.id) ?? e.clip
       let new = try store.edit(now, text: e.text, new: edited)
       pin.edit = nil
-      guard let new else { return }  // it became a secret meanwhile
+      // nothing to do, or it became a secret meanwhile; never delete the clip that was saved
+      guard let new, new != e.clip.id else { return }
       undoCenter.delete(id: e.clip.id, store: store, label: "Edited")
       changeClip(new) {}
     } catch { pin.edit?.note = "Couldn't save: \(error.localizedDescription)" }

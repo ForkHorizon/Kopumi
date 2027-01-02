@@ -12,6 +12,8 @@ func checkEdit() throws {
   try checkEditIntoOtherClip()
   try checkEditIntoSecret()
   try checkEditOfNothing()
+  try checkEditOfSpaceAroundCode()
+  try checkEditIsNoCopy()
   try checkEditInPanel()
   try checkEditRefused()
   try checkEditUndo()
@@ -145,6 +147,47 @@ private func checkEditOfNothing() throws {
       expect(try !x.isEditable && s.edit(x, text: "other") == nil, "not \(kind.rawValue)")
     }
     expect(try s.live().map(\.text) == ["text"] && s.pendingSync(limit: 9).isEmpty, "unchanged")
+  }
+}
+
+/// A code is stored without the space around it: the edited clip itself, which must not be deleted.
+@MainActor
+private func checkEditOfSpaceAroundCode() throws {
+  try withTempStore { s in
+    let id = try s.upsert(copied("482913"), now: 1)
+    try s.setName(id: id, "door", now: 2)
+    let (panel, m) = editPanel(s)
+    for text in ["482913\n", " 482913 "] {
+      expect(m.startEdit(), "opens")
+      m.pin.edit?.text = text
+      expect(panel.handleKey(36, .command, "\r") && m.pin.edit == nil, "⌘↩")
+      expect(m.undoCenter.pending == nil, "nothing to undo")
+      expect(Store.hidden.withLock { $0.ids.isEmpty } && m.clips.map(\.id) == [id], "not hidden")
+      m.undoCenter.commitPending()
+      let c = try s.clip(id: id)
+      expect(c?.text == "482913" && c?.pinned == true && c?.name == "door", "still there, whole")
+      expect(try s.edit(c!, text: text) == nil, "the store says so too")
+    }
+  }
+}
+
+/// An edited clip is used, not copied: `{clipboard}` and Forget Last Copy still mean the real copy.
+@MainActor
+private func checkEditIsNoCopy() throws {
+  try withTempStore { s in
+    let twin = try s.upsert(copied("twin"), now: 10)
+    let old = try s.upsert(copied("old"), now: 20)
+    let last = try s.upsert(copied("last copy"), now: 30)
+    for (text, at) in [("edited", Int64(20)), ("twin", 10)] {
+      let new = try s.edit(s.clip(id: old)!, text: text, now: 40)!
+      expect(try s.clip(id: new)!.copiedAt == at, "\(text): copied when it was")
+      expect(try s.live()[0].id == new, "but just used")
+      expect(try s.lastCopied()?.id == last && s.idsSince(30) == [last], "not the last copy")
+      expect(try templateClipboard(s.live()) == "last copy", "nor {clipboard}")
+      expect((new == twin) == (text == "twin"), "\(text)")
+    }
+    _ = try s.upsert(copied("edited"), now: 50)
+    expect(try s.lastCopied()?.text == "edited", "a real copy of it is one")
   }
 }
 

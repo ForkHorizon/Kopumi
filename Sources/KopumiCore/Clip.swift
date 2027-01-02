@@ -116,6 +116,9 @@ public struct NewClip: Sendable {
   public var pixelKey: String?
   /// Set for secrets only: the searchable stand-in for their text ("secret Stripe key from 1Password").
   public var title: String?
+  /// Set for an edit only (A3): it isn't a copy, so a new row keeps the old clip's time and a row that
+  /// is there already its own.
+  public var copiedAt: Int64?
 }
 
 extension NewClip {

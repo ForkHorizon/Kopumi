@@ -34,7 +34,10 @@ extension Store {
     guard c.isEditable, text != c.text, text.contains(where: { !$0.isWhitespace }) else {
       return nil
     }
-    let edited = new ?? editedText(text, sourceApp: c.sourceApp)
+    var edited = new ?? editedText(text, sourceApp: c.sourceApp)
+    // a code is stored without the space around it: that may be what `c` holds already
+    guard try record(id: c.id)?.contentHash != edited.contentHash else { return nil }
+    edited.copiedAt = c.copiedAt  // used now, but not copied
     let new = try upsert(notSecretApplied(edited), now: now)
     // a secret, also one that was there already, gets no pin and no name
     guard try clips(ids: [new], now: now).first?.sensitive == false else { return new }
