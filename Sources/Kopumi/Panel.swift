@@ -293,7 +293,7 @@ final class PanelController {
     _ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String,
     at time: TimeInterval = ProcessInfo.processInfo.systemUptime
   ) -> Bool {
-    if model.drag.owns(keyAt: time) { return true }  // A7
+    if model.drag.owns(code, at: time) { return true }  // A7
     if model.demo != nil, !PanelModel.demoAllows(code: code, flags: flags, chars: chars) {
       return true  // T35: nothing that works on stored clips
     }

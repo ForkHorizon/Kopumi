@@ -19,6 +19,8 @@ func checkDragFlow() async throws {
   for type in [UTType.png, .jpeg, .heic, .tiff] { try await checkDragPicture(type) }
   try await withDragPanel(checkRowMouse)
   try await withDragPanel(checkRowsThatStay)
+  try await withDragPanel(checkSecretMeanwhile)
+  try await withDragPanel(checkPictureFile)
   try await withDragPanel(checkDragEnd)
   try await withDragPanel(checkPanelDuringDrag)
 }
@@ -306,7 +308,7 @@ private func checkRowMouse(_ p: DragPanel, _ ids: [String: String]) async throws
   p.drag.ended([])
 
   // a click after a drag that never told SwiftUI of a mouse-up
-  for (n, id) in [(1, a), (2, a)] {
+  for (n, id) in [(1, ids["c"]!), (2, a)] {
     for click in 1...n {
       p.send(.leftMouseDown, p.point(id), clicks: click)
       p.send(.leftMouseUp, p.point(id), clicks: click)
@@ -344,6 +346,7 @@ private func checkRowsThatStay(_ p: DragPanel, _ ids: [String: String]) async th
     let at = p.point(id, x: x)
     if reads { await p.drag.pressed(id, at: at)?.value } else { p.send(.leftMouseDown, at) }
     expect(reads || p.drag.press == nil, "\(what): not a press")
+    expect(!reads || p.drag.press?.items.isEmpty == true, "\(what): nothing to drag")
     p.send(.leftMouseDragged, NSPoint(x: at.x + 30, y: at.y))
     expect(p.begun.isEmpty && !p.drag.active, "\(what) stays")
     p.drag.released()
@@ -380,6 +383,49 @@ private func checkRowsThatStay(_ p: DragPanel, _ ids: [String: String]) async th
   try await p.start(ids["picture"]!)
   expect(p.begun[0].first?.item is PicturePromise, "a picture goes as one")
   p.drag.ended([])
+}
+
+/// Criterion 1: a clip that became a secret, or was deleted, while the mouse was down.
+@MainActor
+private func checkSecretMeanwhile(_ p: DragPanel, _ ids: [String: String]) async throws {
+  func stays(_ what: String, _ id: String, _ change: () throws -> Void) async throws {
+    let at = try await p.press(id)
+    try change()
+    for x in [30, 60] as [CGFloat] {
+      p.send(.leftMouseDragged, NSPoint(x: at.x + x, y: at.y))
+      expect(p.begun.isEmpty && !p.drag.active && p.drag.press == nil, "\(what) stays")
+    }
+    p.send(.leftMouseUp, at)
+  }
+  try await stays("a clip flagged as it is", ids["a"]!) {
+    let same = try p.store.upsert(textClip("row a", secret: true))
+    expect(same == ids["a"], "the same row")
+  }
+  try await stays("a clip after ⌘U", ids["b"]!) {
+    expect(try p.store.setSecret(id: ids["b"]!, true) != nil, "⌘U")
+  }
+}
+
+/// Criterion 3: a picture copied in Finder brings its file's URL too, but only while that file is there.
+@MainActor
+private func checkPictureFile(_ p: DragPanel, _: [String: String]) async throws {
+  let file = URL(filePath: checkTemp + "a7 picture.png")
+  let data = encoded(testImage(40, 30), .png)
+  try data.write(to: file)
+  var new = need(imageClip(data, uti: "public.png", sourceApp: nil))
+  new.blobs.append(("public.file-url", Data(file.absoluteString.utf8)))
+  let id = try p.store.upsert(new)
+  for there in [true, false] {
+    if !there { try FileManager.default.removeItem(at: file) }
+    await p.drag.pressed(id, at: .zero)?.value
+    let pb = scratchPasteboard()
+    defer { pb.releaseGlobally() }
+    pb.writeObjects(p.drag.press?.items ?? [])
+    expect(pb.string(forType: .fileURL) == (there ? file.absoluteString : nil), "file: \(there)")
+    expect(pb.data(forType: .png) == data, "the picture, file: \(there)")
+    expect(pb.canReadObject(forClasses: [NSFilePromiseReceiver.self]), "a promise: \(there)")
+  }
+  p.drag.released()
 }
 
 /// Criterion 6.
@@ -426,8 +472,15 @@ private func checkPanelDuringDrag(_ p: DragPanel, _ ids: [String: String]) async
   let esc = ProcessInfo.processInfo.systemUptime
   expect(c.handleKey(125, [], "") && m.selection == at, "keys are the drag's")
   p.drag.ended([])
-  expect(c.handleKey(125, [], "", at: esc) && m.selection == at, "also one that comes late")
-  expect(c.handleKey(125, [], "") && m.selection == at + 1, "then the panel's again")
+  expect(m.startEdit(), "⌘E")
+  expect(c.handleKey(53, [], "", at: esc) && m.pin.edit != nil, "also an Esc that comes late")
+  expect(c.handleKey(53, [], "") && m.pin.edit == nil, "then it's the panel's")
+  expect(c.handleKey(125, [], "", at: esc) && m.selection == at + 1, "no other key")
+  expect(c.handleKey(126, [], "", at: 0) && m.selection == at, "nor one without a time")
+  expect(p.drag.owns(53, at: esc) && !p.drag.owns(53, at: 0), "nor such an Esc")
+  expect(!p.drag.owns(53, at: ProcessInfo.processInfo.systemUptime), "nor the next Esc")
+  m.reset()
+  expect(!p.drag.owns(53, at: esc), "nor any once the panel opens again")
   loseKey()
   expect(p.closed == 2, "and a click outside closes it")
 }

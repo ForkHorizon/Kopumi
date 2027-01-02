@@ -130,6 +130,7 @@ final class PanelModel: ObservableObject {
   /// computed off the main thread: no database read here.
   func reset(prewarmed p: Prewarmed? = nil) {
     disarm()
+    drag.opened()
     hovered = nil
     noPicture = []  // a picture still downloading then may be here at the next open
     cloudThumbs = [:]

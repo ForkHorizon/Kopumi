@@ -25,6 +25,16 @@ final class DragOut: NSObject, NSDraggingSource {
     return clip.kind != .files || text.split(separator: "\n").allSatisfy { fileExists(String($0)) }
   }
 
+  /// Without the file URL of a picture copied in Finder once that file is gone: a drop would take the dead
+  /// URL, not the picture.
+  nonisolated static func withoutDeadFile(_ blobs: [Blob]) -> [Blob] {
+    blobs.filter {
+      $0.uti != UTType.fileURL.identifier
+        || URL(dataRepresentation: $0.data, relativeTo: nil)
+          .map { FileManager.default.fileExists(atPath: $0.path) } == true
+    }
+  }
+
   /// What the drag's pasteboard gets; empty: the picture is gone.
   static func items(for clip: Clip, blobs: [Blob]) -> [NSPasteboardWriting] {
     guard clip.kind == .image else { return Paster.objects(clip, blobs: blobs, style: .asCopied) }
@@ -68,8 +78,10 @@ final class DragOut: NSObject, NSDraggingSource {
         if let capturer = Capturer.shared {
           await capturer.clipAndBlobs(id: id)
         } else { try? store.clipAndBlobs(id: id) }
-      guard let (clip, blobs) = read,
-        await Task.detached(operation: { Self.canDrag(clip) }).value,  // may ask a slow disk
+      guard let (clip, stored) = read,
+        let blobs = await Task.detached(operation: {  // may ask a slow disk
+          Self.canDrag(clip) ? Self.withoutDeadFile(stored) : nil
+        }).value,
         press?.id == id, press?.at == point
       else { return }
       press?.items = Self.items(for: clip, blobs: blobs)
@@ -84,6 +96,11 @@ final class DragOut: NSObject, NSDraggingSource {
       hypot(e.locationInWindow.x - p.at.x, e.locationInWindow.y - p.at.y) >= Self.threshold,
       let view = row.window?.contentView  // not the row: the list may be rebuilt meanwhile
     else { return active }
+    // made a secret (⌘U, another device) or deleted since the press: what was read then stays here
+    guard let now = try? model?.store.clip(id: p.id), !now.sensitive else {
+      press = nil
+      return false
+    }
     let frame = row.convert(row.bounds, to: view)
     let image = Self.picture(of: frame, in: view)
     let items = p.items.enumerated().map { i, item in
@@ -109,13 +126,27 @@ final class DragOut: NSObject, NSDraggingSource {
   }
 
   /// Keys belong to the drag while it runs: its Esc must not close the panel too, also when it arrives
-  /// after the drag's end.
-  func owns(keyAt time: TimeInterval) -> Bool { active || time <= endedAt }
+  /// after the drag's end. A made-up key may have no time (0).
+  func owns(_ key: UInt16, at time: TimeInterval) -> Bool {
+    active || (key == 53 && time > 0 && time <= endedAt)
+  }
+
+  /// The panel opens: the last drag's Esc can't come any more.
+  func opened() { endedAt = 0 }
 
   /// Over: a drop another app took is a use, and closes the panel like a paste.
   func ended(_ operation: NSDragOperation) {
     guard let (id, _, window) = dragged else { return }
     (dragged, endedAt) = (nil, ProcessInfo.processInfo.systemUptime)
+    // The drag took the mouse-up. SwiftUI's tap may still wait for it, and would miss the next click: it
+    // gets one outside every row.
+    if let window,
+      let up = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: NSPoint(x: -1, y: -1), modifierFlags: [], timestamp: endedAt,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+    {
+      window.sendEvent(up)
+    }
     guard !operation.isEmpty else {
       if let window, window.isVisible, !window.isKeyWindow { window.makeKey() }
       return
