@@ -167,19 +167,32 @@ extension Paster {
     }
     if clip.sensitive, let t = clip.text {
       copySecret(pasteText(t, style), to: pb)  // concealed + transient: other managers skip it
-    } else if clip.kind == .files, style == .asCopied, let paths = clip.text {
-      pb.writeObjects(paths.split(separator: "\n").map { NSURL(fileURLWithPath: String($0)) })
     } else {
-      let item = NSPasteboardItem()
-      if style == .asCopied || clip.kind == .image {
-        for b in blobs { item.setData(b.data, forType: .init(b.uti)) }
-        if clip.kind == .image { addImageTypes(item, blobs) }
-      }
-      if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
-      item.setString(bundleId, forType: sourceType)
-      if clip.template { item.setData(Data(), forType: .init("org.nspasteboard.TransientType")) }
-      pb.writeObjects([item])
+      pb.writeObjects(objects(clip, blobs: blobs, style: style))
     }
+  }
+
+  /// A clip that isn't a secret, outside Kopumi: what a paste and a drag (A7) carry.
+  static func objects(_ clip: Clip, blobs: [Blob], style: PasteStyle) -> [NSPasteboardWriting] {
+    if clip.kind == .files, style == .asCopied, let paths = clip.text {
+      return paths.split(separator: "\n").map { NSURL(fileURLWithPath: String($0)) }
+    }
+    return [item(clip, blobs: blobs, style: style, imageTypes: true)]
+  }
+
+  /// `imageTypes` false: without TIFF and PNG on demand (a dragged picture has its own, DragOut.swift).
+  static func item(_ clip: Clip, blobs: [Blob], style: PasteStyle, imageTypes: Bool)
+    -> NSPasteboardItem
+  {
+    let item = NSPasteboardItem()
+    if style == .asCopied || clip.kind == .image {
+      for b in blobs { item.setData(b.data, forType: .init(b.uti)) }
+      if clip.kind == .image, imageTypes { addImageTypes(item, blobs) }
+    }
+    if let t = clip.text { item.setString(pasteText(t, style), forType: .string) }
+    item.setString(bundleId, forType: sourceType)
+    if clip.template { item.setData(Data(), forType: .init("org.nspasteboard.TransientType")) }
+    return item
   }
 
   static let passthroughNote = "Copied — paste inside the VM"
@@ -195,16 +208,16 @@ extension Paster {
 /// is encoded only if an app asks for it, so ⌘V stays instant. Gone if Kopumi quits first.
 @MainActor
 func addImageTypes(_ item: NSPasteboardItem, _ blobs: [Blob]) {
-  let types = Set(blobs.map(\.uti))
-  guard let data = pictureData(blobs) else { return }
-  var lazy: [NSPasteboard.PasteboardType] = []
-  if !types.contains(UTType.tiff.identifier) { lazy.append(.tiff) }
-  if !types.contains(UTType.tiff.identifier), !types.contains(UTType.png.identifier) {
-    lazy.append(.png)
-  }
-  guard !lazy.isEmpty else { return }
+  let lazy = lazyImageTypes(blobs)
+  guard let data = pictureData(blobs), !lazy.isEmpty else { return }
   let provider = LazyImage(data)
   if item.setDataProvider(provider, forTypes: lazy) { LazyImage.live.insert(provider) }
+}
+
+func lazyImageTypes(_ blobs: [Blob]) -> [NSPasteboard.PasteboardType] {
+  let types = Set(blobs.map(\.uti))
+  if types.contains(UTType.tiff.identifier) { return [] }
+  return types.contains(UTType.png.identifier) ? [.tiff] : [.tiff, .png]
 }
 
 /// Encodes a picture on demand for `addImageTypes`; held here until the pasteboard lets go of it.
@@ -221,9 +234,12 @@ final class LazyImage: NSObject, NSPasteboardItemDataProvider {
     _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
     provideDataForType type: NSPasteboard.PasteboardType
   ) {
-    let t: UTType = type == .tiff ? .tiff : .png
-    Self.encodes += 1
-    if let out = ImagePipeline.encode(data, as: t) { item.setData(out, forType: type) }
+    if let out = Self.encode(data, type) { item.setData(out, forType: type) }
+  }
+
+  nonisolated static func encode(_ data: Data, _ type: NSPasteboard.PasteboardType) -> Data? {
+    encodes += 1
+    return ImagePipeline.encode(data, as: type == .tiff ? .tiff : .png)
   }
 
   nonisolated func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {

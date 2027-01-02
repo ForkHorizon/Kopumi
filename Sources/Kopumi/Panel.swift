@@ -139,7 +139,11 @@ final class PanelController {
     NotificationCenter.default.addObserver(
       forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
     ) {
-      [weak self] _ in MainActor.assumeIsolated { self?.hide() }  // click outside → close
+      [weak self] _ in
+      MainActor.assumeIsolated {
+        // click outside → close; not while a row is dragged out: that may make another window key (A7)
+        if self?.model.drag.active == false { self?.model.close() }
+      }
     }
   }
 
@@ -227,12 +231,13 @@ final class PanelController {
       let code = e.keyCode
       let flags = e.modifierFlags
       let chars = e.charactersIgnoringModifiers ?? ""
+      let at = e.timestamp
       let handled = MainActor.assumeIsolated {
         if self?.model.peek == true || flags.contains(.option) {  // ⌥ used for a key: no peek
           self?.model.peek = false
           self?.peekArmed = false
         }
-        return self?.handleKey(code, flags, chars) ?? false
+        return self?.handleKey(code, flags, chars, at: at) ?? false
       }
       return handled ? nil : e
     }
@@ -284,7 +289,11 @@ final class PanelController {
   }
 
   /// Returns true when the key was ours (not typed into the search field).
-  func handleKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String) -> Bool {
+  func handleKey(
+    _ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String,
+    at time: TimeInterval = ProcessInfo.processInfo.systemUptime
+  ) -> Bool {
+    if model.drag.owns(keyAt: time) { return true }  // A7
     if model.demo != nil, !PanelModel.demoAllows(code: code, flags: flags, chars: chars) {
       return true  // T35: nothing that works on stored clips
     }
