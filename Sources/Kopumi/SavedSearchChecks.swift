@@ -112,7 +112,7 @@ private func checkSaveAndOpen(_ s: Store, _ panel: PanelController, _ m: PanelMo
 
 /// Criterion 6, and names.
 @MainActor
-private func checkSavedLimits(_ s: Store, _ panel: PanelController, _ m: PanelModel) throws {
+private func checkSavedLimits(_: Store, _ panel: PanelController, _ m: PanelModel) throws {
   m.query = "cat"
   for blank in ["", "  "] {
     panel.save(blank)
@@ -180,7 +180,7 @@ private func checkSavedKeys(_ s: Store, _ panel: PanelController, _ m: PanelMode
 
 /// Criterion 7: another field has the keyboard.
 @MainActor
-private func checkSavedElsewhere(_ s: Store, _ panel: PanelController, _ m: PanelModel) throws {
+private func checkSavedElsewhere(_: Store, _ panel: PanelController, _ m: PanelModel) throws {
   Prefs.savedSearches = [cats]
   m.reset()
   m.togglePill("today")
@@ -227,7 +227,7 @@ private func checkSavedElsewhere(_ s: Store, _ panel: PanelController, _ m: Pane
 
 /// Criterion 9.
 @MainActor
-private func checkSavedRow(_ s: Store, _ panel: PanelController, _ m: PanelModel) throws {
+private func checkSavedRow(_: Store, _ panel: PanelController, _ m: PanelModel) throws {
   expect(m.savedRow.isEmpty, "none saved: no row")
   Prefs.savedSearches = [links, cats]
   m.reset()
