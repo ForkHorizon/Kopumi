@@ -7,7 +7,7 @@ import AppIntents
 
 struct RecentClipsIntent: AppIntent {
   static let title: LocalizedStringResource = "Get Recent Clips"
-  static let description = IntentDescription(
+  static let description: IntentDescription? = IntentDescription(
     "Gets the text of your latest clips, newest first. Passwords and one-time codes are left out.")
 
   @Parameter(title: "How many", default: 1, inclusiveRange: (1, 50)) var count: Int
@@ -19,7 +19,7 @@ struct RecentClipsIntent: AppIntent {
 
 struct FindClipsIntent: AppIntent {
   static let title: LocalizedStringResource = "Find Clips"
-  static let description = IntentDescription(
+  static let description: IntentDescription? = IntentDescription(
     "Finds clips by their words. Filters such as type:url, app:safari and today work too.")
 
   @Parameter(title: "Search") var query: String
@@ -33,7 +33,7 @@ struct FindClipsIntent: AppIntent {
 
 struct SaveTextIntent: AppIntent {
   static let title: LocalizedStringResource = "Save Text to Kopumi"
-  static let description = IntentDescription(
+  static let description: IntentDescription? = IntentDescription(
     "Saves text to the clipboard history, as if you had copied it. The clipboard doesn't change.")
 
   @Parameter(title: "Text") var text: String
