@@ -179,8 +179,8 @@ extension Store {
   public func has(contentHash: String, pixelKey: String? = nil) throws -> Bool {
     var found = false
     try run(
-      "SELECT 1 FROM clips WHERE (contentHash=? OR pixelKey=?) AND deleted=0\(Self.notHidden) LIMIT 1",
-      [contentHash, pixelKey]
+      "SELECT 1 FROM clips WHERE (contentHash IN (?,?) OR pixelKey=?) AND deleted=0\(Self.notHidden) LIMIT 1",
+      Self.storedHashes(contentHash) + [pixelKey]
     ) { _ in found = true }
     return found
   }

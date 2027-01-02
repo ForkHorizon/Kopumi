@@ -187,6 +187,7 @@ public final class Store: @unchecked Sendable {
     actionUsageMigration,  // v12 (T44, StoreActions.swift)
     agentLogMigration,  // v13 (T45, StoreAgentLog.swift)
     pinNameMigration, templateMigration,  // v14, v15 (T47, PinNames.swift)
+    sealedMigration,  // v16 (F12, StoreSeal.swift)
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -263,6 +264,7 @@ public final class Store: @unchecked Sendable {
     }
     // Not fatal: busy, low disk or an I/O error only postpone it to the next launch.
     do { try enableIncrementalVacuum() } catch { print("auto_vacuum: not now:", error) }
+    settleSecrets(upgraded: (1..<16).contains(version))  // F12
   }
 
   deinit { sqlite3_close_v2(db) }
@@ -280,15 +282,6 @@ public final class Store: @unchecked Sendable {
     try exec("BEGIN; \(Self.reindexSQL) \(Self.trigramOK ? Self.trigramFillSQL : "") COMMIT;")
   }
 
-  /// Live clips a prune could remove (pinned ones never are).
-  public func liveCount() throws -> Int {
-    var n = 0
-    try run("SELECT count(*) FROM clips WHERE deleted=0 AND pinned=0") {
-      n = Int(sqlite3_column_int64($0, 0))
-    }
-    return n
-  }
-
   /// Insert, or bump the existing row if the same content was copied before. Returns the clip id.
   /// `id`: tests (shared sync vectors) and merges (T18); a new clip gets a fresh UUIDv7 otherwise.
   @discardableResult
@@ -298,16 +291,19 @@ public final class Store: @unchecked Sendable {
     var id = id ?? uuidv7(now: now)
     let t = hlc.next(now)
     var c = c
+    var exposed = false
     try run("BEGIN IMMEDIATE")  // see applyRemote
     do {
       // Same pixels as a live clip: bump it through the conflict path, keep its bytes (T13).
       if let twin = try pixelTwin(c) { (c.contentHash, c.blobs) = (twin, []) }
+      let plainHash = c.contentHash
+      let sealed = try sealed(&c)  // F12: a secret's text never reaches the file
       try run(
         """
-        INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, meta,
+        INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, sealed, meta,
                           contentHash, sensitive, expiresAt, derivedFrom, title, lastUsedBy, pixelKey,
                           copiedAt)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(contentHash) DO UPDATE SET
           -- a re-copy is a use here; it only has to beat the old one (a skewed device's version
           -- mustn't push it hours ahead), the row's version grows past any (see Store.stamped)
@@ -329,15 +325,14 @@ public final class Store: @unchecked Sendable {
         RETURNING id
         """,
         [
-          id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
+          id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, sealed, meta, c.contentHash,
           c.sensitive, c.sensitive ? now + (c.kind == .otp ? Self.otpTTL : Self.sensitiveTTL) : nil,
           c.derivedFrom,
           c.sensitive ? c.title : nil, deviceId, c.pixelKey, now,
         ]
       ) { id = self.text($0, 0)! }
       try refreshSearchText(id: id)  // T26
-      // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
-      if c.sensitive { try run("DELETE FROM embeddings WHERE clipId=?", [id]) }
+      if c.sensitive { exposed = try sealSecrets(id: id, hash: plainHash) }  // it was a plain clip
       // Never on a secret row: a re-copy of text marked secret by hand still carries its rich text.
       for b in c.blobs {
         try run(
@@ -353,6 +348,7 @@ public final class Store: @unchecked Sendable {
     }
     try used(t)
     Self.kept(id)  // T18
+    if exposed { shredPlain() }
     return id
   }
 
@@ -519,7 +515,7 @@ public final class Store: @unchecked Sendable {
     + ", clips.expiresAt, coalesce(instr(clips.meta, '\"pasted\":\"1\"'), 0) > 0"
     // T33: 15, T34: 16, T42: 17
     + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END, " + ocrBits
-    + ", clips.copiedAt, clips.name, clips.template"  // T47: 18, 19
+    + ", clips.copiedAt, clips.name, clips.template, clips.sealed"  // T47: 18, 19, F12: 20
 
   /// `cols` 16: bit 0 = a code in the picture, bit 1 = text in it.
   static let ocrBits =
@@ -529,7 +525,8 @@ public final class Store: @unchecked Sendable {
   public func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
     return Clip(
-      id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
+      id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text,
+      text: content(st, text: 2, hash: 0, sealed: 20).text,
       title: text(st, 3), sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
       lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
       lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false, lastUsedBy: text(st, 8),

@@ -389,6 +389,7 @@ private let frozenMigrations = [
   "4bd61c1f494ea49b80cafaf2fbdb0e69e9758c1be70937bacc2d41d1d0607940",  // v13 agent log (T45)
   "f3bfa220656c819abcd4d66aa4a3a54996a4c2dee14e627ff9f94007f2cbb7ec",  // v14 pin names (T47)
   "7dcfd0acc30f8100913c1d20311f9ce5e5394d9bae6da528b676c0fee202d1a2",  // v15 templates (T47)
+  "7999ae5c1988e10500da7dba77e789358b43df64360c167eeb474c4b02fca9f5",  // v16 sealed secrets (F12)
 ]
 
 @MainActor

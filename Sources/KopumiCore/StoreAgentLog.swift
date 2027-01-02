@@ -56,9 +56,10 @@ extension Store {
   /// The clip with this content, also one inside an undo window (`clip(id:)` doesn't find that).
   public func liveId(contentHash: String) throws -> String? {
     var id: String?
-    try run("SELECT id FROM clips WHERE contentHash=? AND deleted=0", [contentHash]) {
-      id = self.text($0, 0)
-    }
+    try run(
+      "SELECT id FROM clips WHERE contentHash IN (?,?) AND deleted=0 ORDER BY sensitive DESC LIMIT 1",
+      Self.storedHashes(contentHash)
+    ) { id = self.text($0, 0) }
     return id
   }
 

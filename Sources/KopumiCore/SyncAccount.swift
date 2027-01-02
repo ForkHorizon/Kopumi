@@ -144,21 +144,40 @@ public struct SyncKeychain: Sendable {
     return (out as? Data, status)
   }
 
+  private func attributes(_ value: Data) -> [String: Any] {
+    var new: [String: Any] = [kSecValueData as String: value]
+    if accessGroup != nil {
+      new[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    }
+    return new
+  }
+
   private func write(_ item: String, _ value: Data?) {
     guard let value else {
       SecItemDelete(query(item) as CFDictionary)
       return
     }
     // In place: a write that fails leaves the old value, not nothing.
-    var new: [String: Any] = [kSecValueData as String: value]
-    if accessGroup != nil {
-      new[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    }
+    let new = attributes(value)
     var status = SecItemUpdate(query(item) as CFDictionary, new as CFDictionary)
     if status == errSecItemNotFound {
       status = SecItemAdd(query(item).merging(new) { $1 } as CFDictionary, nil)
     }
     if status != errSecSuccess { print("keychain: \(item) not saved, status \(status)") }
+  }
+
+  /// F12: the key secrets are sealed with (`Store.secrets`), made if there is none. Only added, never
+  /// replaced: two processes that both make one end with the same. Nil when the Keychain is locked or
+  /// denied, which is not "there is none".
+  public func historyKey() -> SecretBox? {
+    var (key, status) = read("historyKey")
+    if status == errSecItemNotFound {
+      SecItemAdd(
+        query("historyKey").merging(attributes(randomBytes(32))) { $1 } as CFDictionary, nil)
+      (key, status) = read("historyKey")
+    }
+    if status != errSecSuccess { print("keychain: no history key, status \(status)") }
+    return key.flatMap(SecretBox.init)
   }
 
   public func load() -> SyncAccount? {

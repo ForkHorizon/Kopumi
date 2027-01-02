@@ -118,9 +118,10 @@ final class PanelController {
     ChordPaste.storedAsCode = { text in  // T31: what history made of the live clipboard
       let hash = Watcher.hash("text", Data(text.utf8))
       var code = false
-      try? store.run("SELECT kind='code' FROM clips WHERE contentHash=? AND deleted=0", [hash]) {
-        code = sqlite3_column_int($0, 0) == 1
-      }
+      try? store.run(
+        "SELECT kind='code' FROM clips WHERE contentHash IN (?,?) AND deleted=0",
+        Store.storedHashes(hash)
+      ) { code = sqlite3_column_int($0, 0) == 1 }
       return code
     }
     model.close = { [weak self] in self?.hide() }
