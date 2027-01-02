@@ -26,6 +26,7 @@ func checkSealing() async throws {
   try checkSealedOnDisk(dir + "/disk.sqlite")
   try checkSealedConversions(dir + "/converted.sqlite")
   try checkSealedLeftovers(dir + "/leftovers.sqlite")
+  try checkSealedFiles(dir + "/files.sqlite")
   try checkSealMigration(dir + "/old.sqlite")
   try checkSealRoundTrips(dir + "/trips.sqlite")
   try checkSealedRemote(dir + "/remote.sqlite")
@@ -239,6 +240,40 @@ private func checkSealedLeftovers(_ path: String) throws {
   try s.delete(id: allowed)
   try s.maintain(budgetMs: .max, full: true)
   try gone(d, s.upsert(entry(d, secret: true)), "allowed, deleted, copied as concealed")
+}
+
+/// A file whose name looks like a password still opens, like a picture: it keeps its name, its size and
+/// its bytes, whether they come after it was flagged or were here before. Only its text is sealed.
+@MainActor
+private func checkSealedFiles(_ path: String) throws {
+  let s = try Store(path: path, deviceId: "mac")
+  let bytes = Data("%PDF-1.7 the file itself".utf8)
+  func opens(_ id: String, _ name: String, _ how: String) throws {
+    let c = try s.clip(id: id)!
+    expect(c.sensitive && c.text == "/Users/me/Documents/\(name)", "\(how): flagged, text sealed")
+    expect(c.meta == ["file": name, "bytes": "\(bytes.count)"], "\(how): meta kept, \(c.meta)")
+    expect(try s.blobs(id: id).map(\.data) == [bytes], "\(how): its bytes are here")
+  }
+  func file(_ id: String, _ name: String, at: Int64 = nowMs()) -> SyncRecord {
+    var r = remote(id, "/Users/me/Documents/\(name)", at: at)
+    (r.kind, r.meta) = ("files", #"{"bytes":"\#(bytes.count)","file":"\#(name)"}"#)
+    return r
+  }
+  let name = "Invoice#1234.pdf"
+  try s.applyRemote(file("1-file", name))
+  expect(try s.missingBlobs(since: 0, limit: 9, files: true).map(\.id) == ["1-file"], "to download")
+  expect(try s.saveBlob(id: "1-file", uti: "com.adobe.pdf", data: bytes), "taken")
+  try opens("1-file", name, "received")
+  try s.applyRemote(file("1-file", name, at: nowMs() + 1000))
+  try opens("1-file", name, "a newer version")
+  try s.checkpoint()
+  expect(onDisk(path, [Data("Documents/\(name)".utf8)]).isEmpty, "its path isn't readable")
+
+  try s.applyRemote(file("2-file", "plan.pdf"))
+  expect(try s.clip(id: "2-file")?.sensitive == false, "an ordinary name")
+  expect(try s.saveBlob(id: "2-file", uti: "com.adobe.pdf", data: bytes), "taken")
+  try s.applyRemote(file("2-file", "R&D-Plan2026.pdf", at: nowMs() + 1000))
+  try opens("2-file", "R&D-Plan2026.pdf", "flagged later")
 }
 
 /// A file as version 15 left it: plain secrets among clips that were added, grew and were deleted in

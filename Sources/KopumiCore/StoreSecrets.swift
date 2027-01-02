@@ -38,7 +38,7 @@ extension Store {
       try run(
         """
         SELECT contentHash, text, sourceApp, sealed FROM clips
-          WHERE id=? AND deleted=0 AND sensitive=? AND kind NOT IN ('image','files')
+          WHERE id=? AND deleted=0 AND sensitive=? AND \(Self.isText)
         """, [id, !secret]
       ) {
         let c = self.content($0, text: 1, hash: 0, sealed: 3)

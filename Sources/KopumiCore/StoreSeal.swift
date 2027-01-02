@@ -39,8 +39,12 @@ extension Store {
     return (text(st, t), text(st, h) ?? "")
   }
 
-  /// What a secret keeps of its `meta`: how it came and that it was pasted. The rest is made from its
-  /// text (`host`, `iso`, a file's name) or says where it came from. Not for a picture, which has none.
+  /// A picture or a file is its bytes, not its text: one that counts as a secret (a file's name may look
+  /// like a password) keeps them and its `meta`, or it couldn't be opened. Only its text is sealed.
+  static let isText = "kind NOT IN ('image','files')"
+
+  /// What a secret text keeps of its `meta`: how it came and that it was pasted. The rest is made from
+  /// it (`host`, `iso`) or says where it came from.
   static let secretMetaKeys = ["via", "pasted"]
   static let secretMeta = """
     CASE WHEN json_valid(meta) THEN nullif(json_patch('{}', json_object(\(secretMetaKeys
@@ -81,12 +85,12 @@ extension Store {
     var found = try hash.map(forgetHash) ?? false
     let secrets = "FROM clips WHERE sensitive=1 AND deleted=0 AND (?1 IS NULL OR id=?1)"
     try run("DELETE FROM embeddings WHERE clipId IN (SELECT id \(secrets))", [id])
-    try run("DELETE FROM blobs WHERE clipId IN (SELECT id \(secrets) AND kind<>'image')", [id])
+    try run("DELETE FROM blobs WHERE clipId IN (SELECT id \(secrets) AND \(Self.isText))", [id])
     found = changes() > 0 || found
     try run(
       """
       UPDATE clips SET meta=\(Self.secretMeta)
-        WHERE id IN (SELECT id \(secrets) AND kind<>'image') AND meta IS NOT \(Self.secretMeta)
+        WHERE id IN (SELECT id \(secrets) AND \(Self.isText)) AND meta IS NOT \(Self.secretMeta)
       """, [id])
     found = changes() > 0 || found
     guard let box = Self.box else { return found }

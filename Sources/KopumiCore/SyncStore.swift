@@ -320,7 +320,7 @@ extension Store {
     return out
   }
 
-  /// A downloaded picture. Not for a clip deleted while it downloaded (no orphan blob), and no file or
+  /// A downloaded picture or file. Not for a clip deleted while it downloaded (no orphan blob), and no
   /// rich text for a secret (F12): false then.
   @discardableResult
   public func saveBlob(id: String, uti: String, data: Data) throws -> Bool {
@@ -328,7 +328,7 @@ extension Store {
       """
       INSERT OR REPLACE INTO blobs(clipId, uti, data)
         SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM clips WHERE id=?1 AND deleted=0
-          AND (sensitive=0 OR kind='image'))
+          AND (sensitive=0 OR \(Self.isText)=0))
       """, [id, uti, data])
     guard changes() > 0 else { return false }
     try run("UPDATE clips SET enrichedAt=NULL WHERE id=?", [id])  // now its picture can be read
