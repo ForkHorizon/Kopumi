@@ -36,7 +36,7 @@ extension Store {
   /// A clip's size: its text fields, blobs and embedding.
   // ponytail: length() counts characters, not bytes; close enough for a user-picked budget.
   static let clipBytes = """
-    length(coalesce(text,''))+length(coalesce(title,''))+length(coalesce(meta,''))
+    length(coalesce(text,''))+length(coalesce(sealed,''))+length(coalesce(title,''))+length(coalesce(meta,''))
     +length(coalesce(ocr,''))
     +coalesce((SELECT sum(length(data)) FROM blobs WHERE clipId=clips.id),0)
     +coalesce((SELECT length(vec) FROM embeddings WHERE clipId=clips.id),0)

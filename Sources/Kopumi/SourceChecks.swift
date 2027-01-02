@@ -313,7 +313,7 @@ private func checkSourceStore() throws {
   }
 }
 
-/// A clip that becomes a secret, on any path, loses its source.
+/// A clip that becomes a secret, on any path, loses its source and what was made from its text.
 @MainActor
 private func checkSourceSecrets() throws {
   let from = SourceContext(url: prURL, title: "PR")
@@ -323,7 +323,7 @@ private func checkSourceSecrets() throws {
     c.meta["host"] = "h"
     let id = try s.upsert(c, now: 1)
     let secret = try s.setSecret(id: id, true, now: 2)!
-    expect(try raw(s, secret) == "{\"host\":\"h\"}" && raw(s, id) == nil, "⌘U")
+    expect(try raw(s, secret) == nil && raw(s, id) == nil, "⌘U: nor its host (F12)")
     let two = try s.upsert(sourced("plain two", from), now: 3)
     var again = sourced("plain two", from)
     (again.sensitive, again.meta) = (true, [:])

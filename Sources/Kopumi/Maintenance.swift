@@ -21,6 +21,7 @@ extension Store {
     try tombstone(
       where: "deleted=0 AND pinned=0 AND rowid <= ? AND \(Self.notUsedHereSince)\(except)",
       [upToRowid, usedUpTo, deviceId], now: now)
+    dropUpgradeCopies()  // F4
     try wipeSuggestions(all: false)  // T24: per-clip rows went with their clips (v9 triggers)
     do { try shred() } catch { print("shred:", error) }  // later maintenance does it; they are gone
   }
@@ -33,6 +34,7 @@ extension Store {
     try tombstone(
       where: "id=? AND deleted=0 AND \(Self.notUsedHereSince)", [id, usedUpTo, deviceId],
       now: nowMs())
+    dropUpgradeCopies()  // F4
   }
 }
 
