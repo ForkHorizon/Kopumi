@@ -10,6 +10,7 @@ signal(SIGPIPE, SIG_IGN)
 if let i = CommandLine.arguments.firstIndex(of: "--mcp") {  // T45: no database, no UI
   runMCPProxy(CommandLine.arguments.dropFirst(i + 1).first ?? agentSocketPath)
 }
+if CommandLine.arguments.contains("--check-hand-over") { runHandOverCopy() }  // A8: for --check
 if CommandLine.arguments.contains("--check") {
   Task {
     do {
@@ -51,6 +52,8 @@ if CommandLine.arguments.contains("--check") {
       try await checkVectorIndex()
       try await checkUserActionsFlow()  // T44
       try await checkAgentServer()  // T45
+      try await checkShortcuts()  // A8 (ShortcutChecks.swift)
+      try await checkHandOver()  // A8 (HandOverChecks.swift)
       try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)
     } catch {
@@ -179,8 +182,11 @@ let capturer: Capturer
 let historyRepaired: Bool
 do {
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-  if Autostart.handOver(lock: dir.appendingPathComponent("running.lock").path) { exit(0) }
   let path = dir.appendingPathComponent("kopumi.sqlite").path
+  let leaves = Autostart.handOver(lock: dir.appendingPathComponent("running.lock").path) {
+    waitForShortcuts(db: $0 ? path : nil, deviceId: deviceId)  // A8 (HandOver.swift)
+  }
+  if leaves { exit(0) }
   (store, historyRepaired) = try Store.openRepairing(path: path, deviceId: deviceId)
   capturer = Capturer(store: try Store(path: path, deviceId: deviceId))
 } catch {
@@ -472,6 +478,7 @@ watcher.onChange = {
 watcher.start()
 access.start()
 startAgentAccess()  // T45 (AgentAccess.swift)
+ShortcutsAccess.start(capturer: capturer, onSaved: { watcher.onChange() })  // A8
 let screenshots = Screenshots(capturer: capturer)
 screenshots.onChange = watcher.onChange
 screenshots.start()

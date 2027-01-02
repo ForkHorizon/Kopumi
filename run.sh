@@ -50,6 +50,32 @@ cat > "$APP/Contents/Library/LaunchAgents/$AGENT.plist" <<EOF
   <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 EOF
+# The actions for Apple's Shortcuts app (Shortcuts.swift). Shortcuts only knows an app's actions from
+# this folder, and only Xcode has the tool that makes it. Its input comes from `swift build`: the
+# constant values of each source file, listed in the build's output map (old files may lie next to them).
+xcrun --find appintentsmetadataprocessor >/dev/null 2>&1 || {
+  echo "The Shortcuts actions need Xcode (the Command Line Tools lack appintentsmetadataprocessor)." >&2
+  echo "Install Xcode, then: sudo xcode-select -s /Applications/Xcode.app" >&2
+  exit 1
+}
+BIN=$(swift build -c "$CONF" --show-bin-path)  # …/out/Products/Debug
+OBJ=${BIN%/Products/*}/Intermediates.noindex/Kopumi.build/${BIN##*/}/Kopumi-p.build/Objects-normal/arm64
+CONSTS=.build/shortcuts-$CONF.list
+sed -n 's/.*"const-values" : "\(.*\)".*/\1/p' "$OBJ/Kopumi-OutputFileMap.json" > "$CONSTS"
+XCODE=$(xcode-select -p)
+xcrun appintentsmetadataprocessor --force --no-app-shortcuts-localization \
+  --output "$APP/Contents/Resources" --module-name Kopumi \
+  --source-file-list "$OBJ/Kopumi.SwiftFileList" --swift-const-vals-list "$CONSTS" \
+  --toolchain-dir "$XCODE/Toolchains/XcodeDefault.xctoolchain" \
+  --sdk-root "$(xcrun --sdk macosx --show-sdk-path)" \
+  --xcode-version "$(xcodebuild -version | sed -n 's/^Build version //p')" \
+  --platform-family macOS --deployment-target 26.0 --target-triple arm64-apple-macos26.0
+ACTIONS=$(plutil -extract actions raw "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" |
+  sort | xargs)
+[ "$ACTIONS" = "FindClipsIntent RecentClipsIntent SaveTextIntent" ] || {
+  echo "The app bundle has the wrong Shortcuts actions: ${ACTIONS:-none}" >&2
+  exit 1
+}
 DEV_ID=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)
 SIGN_ID=${SIGN_ID:-${DEV_ID:--}}
 # shellcheck disable=SC2086 # CODESIGN_FLAGS is a list of flags

@@ -11,7 +11,7 @@ A smart clipboard manager for macOS 26+ (Apple Silicon). It lives in the menu ba
 .build/debug/Kopumi --snapshot <dir>    # render the panel and windows to PNGs offscreen
 ```
 
-Needs only the Xcode Command Line Tools. `run.sh` signs with your "Apple Development" certificate if you have one, so macOS keeps Kopumi's permission across rebuilds; otherwise it signs ad-hoc and may ask again.
+`swift build` needs only the Xcode Command Line Tools; `run.sh` and `release.sh` need Xcode itself (see [Shortcuts](#shortcuts)). `run.sh` signs with your "Apple Development" certificate if you have one, so macOS keeps Kopumi's permission across rebuilds; otherwise it signs ad-hoc and may ask again.
 
 **The permission** is what `AXIsProcessTrusted()` reports: the ⌘V key tap and pasting need it. macOS calls its page Accessibility (26), Device Control and Data Access (27.0–27.2) and System & App Protection Override (27.3 and later). From 27.3 a new app gets no switch there: click +, pick Kopumi, then Override System Protections. "Choose Apps" isn't enough, although `AXIsProcessTrusted()` is true then too, so Kopumi asks macOS about all apps (`ControlAccess.swift`).
 
@@ -97,6 +97,37 @@ claude mcp add kopumi -- "/Applications/Kopumi.app/Contents/MacOS/Kopumi" --mcp
 - Agents see clips used in the last 24 hours (or 1 hour, 7 days) and pins. They never see secrets, one-time codes, or clips from ignored, password-manager and banking apps. Secrets recognised inside other clips become `[redacted:api-key]`. That is a safety net, not a guarantee: what an agent reads goes to its AI model.
 - Pausing Kopumi pauses agents too. The menu-bar icon shows a dot after each read, and Settings lists the calls of the last 7 days.
 - `Kopumi --mcp` only passes lines between the agent and the running app, over `~/Library/Application Support/Kopumi/agent.sock` (readable only by you). It never opens the database.
+
+### Shortcuts
+
+Three actions in Apple's Shortcuts app, listed under Kopumi:
+
+- **Get Recent Clips**: the text of your 1–50 latest clips, newest first.
+- **Find Clips**: the clips the panel finds by these words, up to 30. Filters such as `type:url` and `app:safari` work; search by meaning isn't used.
+- **Save Text to Kopumi**: saves and syncs a text like a copy; the clipboard doesn't change. A text that looks like a secret is stored as one. It also works while Kopumi is paused.
+
+The first two work only with Settings → Agent access → "Allow Shortcuts to read the history" on (off by default). They follow the same rules as agents: the same time window and "Only pinned clips", nothing while Kopumi is paused, never secrets, one-time codes or clips from ignored, password-manager and banking apps, and secrets inside other clips become `[redacted:api-key]`. Pictures, files and texts over 1 MB are left out. Each read shows the menu-bar dot and a line "Shortcuts" in the log.
+
+With "Open at login" on and Kopumi quit, macOS starts a copy of its own for the action. That copy runs the action first, without an icon, capture or key tap, and then hands over to launchd's copy (`HandOver.swift`). While it waits it holds `running.lock`, so only one copy has the history open. Nothing tells a copy why it was started, so one that doesn't become the front app waits 3 seconds for an action before it hands over.
+
+A shortcut runs from a terminal too:
+
+```sh
+shortcuts run "My Kopumi shortcut" | cat
+```
+
+Shortcuts only knows the actions listed in `Kopumi.app/Contents/Resources/Metadata.appintents`. Xcode's own builds make that folder; `swift build` doesn't, so `run.sh` runs Xcode's tool on the output of `swift build` and stops if the three actions aren't in it:
+
+```sh
+xcrun appintentsmetadataprocessor --force --no-app-shortcuts-localization \
+  --output Kopumi.app/Contents/Resources --module-name Kopumi \
+  --source-file-list <build>/Kopumi.SwiftFileList --swift-const-vals-list <list of .swiftconstvalues files> \
+  --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" \
+  --sdk-root "$(xcrun --sdk macosx --show-sdk-path)" --xcode-version <build number> \
+  --platform-family macOS --deployment-target 26.0 --target-triple arm64-apple-macos26.0
+```
+
+`<build>` is `.build/out/Intermediates.noindex/Kopumi.build/Debug/Kopumi-p.build/Objects-normal/arm64` (or `Release`). The tool comes only with Xcode (tried with 27.3, build 27C47), and the `.swiftconstvalues` files only with SwiftPM's default build system, not with `--build-system native`.
 
 ## Release
 

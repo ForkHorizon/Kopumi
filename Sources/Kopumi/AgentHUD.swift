@@ -16,7 +16,7 @@ enum AgentDot {
       return true
     }
     image.isTemplate = true
-    image.accessibilityDescription = "Kopumi: an AI agent just used your clipboard history"
+    image.accessibilityDescription = "Kopumi: an agent or shortcut just used your clipboard history"
     return image
   }()
 

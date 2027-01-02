@@ -1,5 +1,5 @@
 // T45: Settings → Agent access: the switch, what agents may see, who asked, the log, and ready
-// commands for connecting Claude Code, Codex and Cursor.
+// commands for connecting Claude Code, Codex and Cursor. A8: the same for Apple's Shortcuts.
 import AppKit
 import KopumiCore
 import SwiftUI
@@ -7,6 +7,7 @@ import SwiftUI
 struct AgentSection: View {
   @ObservedObject var access: AgentAccess
   @AppStorage(Prefs.agentAccessKey) private var on = false
+  @AppStorage(Prefs.shortcutsAccessKey) private var shortcuts = false
   @AppStorage(Prefs.agentWindowKey) private var window = 24
   @AppStorage(Prefs.agentPinsOnlyKey) private var pinsOnly = false
   @State private var log: [AgentLogRow] = []
@@ -22,26 +23,39 @@ struct AgentSection: View {
           + "inside other clips are removed; that is a safety net, not a guarantee.")
       if let problem = access.problem { caption(problem) }
       if on {
-        Picker("Agents see clips used in the last", selection: $window) {
-          Text("1 hour").tag(1)
-          Text("24 hours").tag(24)
-          Text("7 days").tag(168)
-        }
-        .disabled(pinsOnly)
-        Toggle("Only pinned clips", isOn: $pinsOnly)
-        if !pinsOnly { caption("Pinned clips are always included.") }
         ForEach(access.consent.known.sorted { $0.value.lastAt > $1.value.lastAt }, id: \.key) {
           client($0.key, $0.value)
         }
         connect
-        DisclosureGroup("Log of the last 7 days (newest 200 calls)") {
-          if log.isEmpty { caption("No calls yet.") }
-          ForEach(log) { row($0) }
-        }
-        .task(id: access.consent.known) { log = await Capturer.shared?.agentLog() ?? [] }
       }
+      Toggle("Allow Shortcuts to read the history", isOn: $shortcuts)
+      caption(
+        "Actions for Apple's Shortcuts app: Get Recent Clips, Find Clips, Save Text. They see what "
+          + "agents may see: recent clips and pins, never passwords or one-time codes. Saving text "
+          + "works without this switch.")
+      if on || shortcuts { limits }
     }
   }
+
+  /// For every reader: agents and Shortcuts.
+  @ViewBuilder private var limits: some View {
+    Picker("Agents and Shortcuts see the last", selection: $window) {
+      Text("1 hour").tag(1)
+      Text("24 hours").tag(24)
+      Text("7 days").tag(168)
+    }
+    .disabled(pinsOnly)
+    Toggle("Only pinned clips", isOn: $pinsOnly)
+    if !pinsOnly { caption("Pinned clips are always included.") }
+    DisclosureGroup("Log of the last 7 days (newest 200 calls)") {
+      if log.isEmpty { caption("No calls yet.") }
+      ForEach(log) { row($0) }
+    }
+    .task(id: access.consent.known) { await readLog() }
+    .task(id: access.shortcutReads) { await readLog() }
+  }
+
+  private func readLog() async { log = await Capturer.shared?.agentLog() ?? [] }
 
   @ViewBuilder private func client(_ key: String, _ c: AgentConsent.Known) -> some View {
     let session = access.consent.sessions.values.contains(key)
