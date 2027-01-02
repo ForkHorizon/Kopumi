@@ -14,6 +14,8 @@ actor Capturer {
 
   /// Copies aren't being saved, and the user was told; said again after one that is.
   private var failing = false
+  /// F12: the user was told once that secrets can't be stored.
+  private var toldNoKey = false
   private let tell: @Sendable (String) -> Void
 
   init(
@@ -61,6 +63,10 @@ actor Capturer {
       let id = try store.upsert(clip, id: id)
       failing = false
       return id
+    } catch let error as NoSecretKey {
+      if !toldNoKey { tell(error.localizedDescription) }
+      toldNoKey = true
+      throw error
     } catch {
       print("copy not saved:", error)  // SQLite's words, never the clip's
       if !failing { tell("Your copies aren't being saved: \(dbTrouble(error))") }

@@ -44,7 +44,7 @@ public struct Clip: Sendable {
   /// One-line title for menus and lists.
   public var label: String {
     // Never a secret's value, pinned or not. A one-time code shows: it's read and typed by hand.
-    if kind == .otp { return otpLabel(text) }
+    if kind == .otp, text != nil { return otpLabel(text) }
     if sensitive { return maskedLabel(text, sourceApp: sourceApp) }
     if pinned {
       return "📌 " + (name.map { $0 + " — " } ?? "")

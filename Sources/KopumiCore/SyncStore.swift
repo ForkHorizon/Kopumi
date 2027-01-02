@@ -49,7 +49,7 @@ extension Store {
   private static let syncCols = """
     id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, title, meta,
     contentHash, pinned, derivedFrom, deleted, extra, pinnedAt, titleAt, titleSrc, lastUsedBy,
-    name, nameAt, template, templateAt
+    name, nameAt, template, templateAt, sealed
     """
 
   /// Clips changed here since the last push. Secrets never leave the device; the deletion of one
@@ -69,8 +69,8 @@ extension Store {
     var id: String?
     try run(
       """
-      SELECT id FROM clips WHERE deleted=0 AND (id=?1 OR contentHash=?2) ORDER BY id<>?1 LIMIT 1
-      """, [r.id, r.contentHash]
+      SELECT id FROM clips WHERE deleted=0 AND (id=?1 OR contentHash IN (?2,?3)) ORDER BY id<>?1 LIMIT 1
+      """, [r.id] + Self.storedHashes(r.contentHash)
     ) { id = String(cString: sqlite3_column_text($0, 0)) }
     return id
   }
@@ -83,12 +83,13 @@ extension Store {
   private func records(_ tail: String, _ args: [Any?]) throws -> [SyncRecord] {
     var out: [SyncRecord] = []
     try run("SELECT \(Self.syncCols) FROM clips \(tail)", args) { st in
+      let c = self.content(st, text: 7, hash: 10, sealed: 23)
       var r = SyncRecord(
         id: self.text(st, 0)!, createdAt: sqlite3_column_int64(st, 1),
         updatedAt: sqlite3_column_int64(st, 2), lastUsedAt: sqlite3_column_int64(st, 3),
         deviceId: self.text(st, 4)!, kind: self.text(st, 5)!, sourceApp: self.text(st, 6),
-        text: self.text(st, 7), title: self.text(st, 8), meta: self.text(st, 9),
-        contentHash: self.text(st, 10)!, pinned: sqlite3_column_int(st, 11) != 0,
+        text: c.text, title: self.text(st, 8), meta: self.text(st, 9),
+        contentHash: c.hash, pinned: sqlite3_column_int(st, 11) != 0,
         derivedFrom: self.text(st, 12), deleted: sqlite3_column_int(st, 13) != 0,
         pinnedAt: sqlite3_column_int64(st, 15), titleAt: sqlite3_column_int64(st, 16),
         titleSrc: self.text(st, 17), lastUsedBy: self.text(st, 18) ?? self.text(st, 4),
@@ -178,7 +179,8 @@ extension Store {
       }
       let t = hlc.next(now)
       if push { r.updatedAt = max(t, r.updatedAt + 1) }
-      try store(r, secret: secret, kind: kind, push: push, now: now)
+      secret = secret || sensitive  // F12: a row that is a secret here stays one
+      let exposed = try store(r, secret: secret, kind: kind, push: push, now: now)
       if let absorbed {  // our own copy of it may be newer than the other device's
         try run(
           """
@@ -188,6 +190,7 @@ extension Store {
         for b in picture { try saveBlob(id: r.id, uti: b.uti, data: b.data) }
       }
       try run("COMMIT")
+      if exposed || (secret && absorbed != nil) { shredPlain() }
       if push, hlc.used(t) { try saveClock() }
       return took ?? r
     } catch {
@@ -200,8 +203,10 @@ extension Store {
   private func twin(of r: SyncRecord) throws -> (id: String, secret: Bool)? {
     var twin: (id: String, secret: Bool)?
     try run(
-      "SELECT id, sensitive FROM clips WHERE contentHash=? AND id<>? AND deleted=0",
-      [r.contentHash, r.id]
+      """
+      SELECT id, sensitive FROM clips WHERE contentHash IN (?,?) AND id<>? AND deleted=0
+        ORDER BY sensitive DESC LIMIT 1
+      """, Self.storedHashes(r.contentHash) + [r.id]
     ) {
       twin = (self.text($0, 0)!, sqlite3_column_int($0, 1) != 0)
     }
@@ -217,9 +222,17 @@ extension Store {
     return try blobs(id: twin.id)
   }
 
-  /// Writes a merged record (applyRemote's last step); a tombstone is never stored as a secret.
-  private func store(_ r: SyncRecord, secret: Bool, kind: String?, push: Bool, now: Int64) throws {
+  /// Writes a merged record (applyRemote's last step); a tombstone is never stored as a secret. True if
+  /// a plain clip here became one (F12).
+  private func store(_ r: SyncRecord, secret: Bool, kind: String?, push: Bool, now: Int64) throws
+    -> Bool
+  {
     let secret = secret && !r.deleted
+    var exposed = false
+    if secret {
+      try run("SELECT 1 FROM clips WHERE id=? AND text IS NOT NULL", [r.id]) { _ in exposed = true }
+      try forgetHash(r.contentHash)
+    }
     // T18: a clip new here while a Clear History is pending is never swept into it (its rowid may
     // be a reused one at or below the clear's bound).
     if Self.hidden.withLock({ $0.clear != nil }) {
@@ -227,10 +240,11 @@ extension Store {
       try run("SELECT 1 FROM clips WHERE id=? AND localOnly=0", [r.id]) { _ in exists = true }
       if !exists { Self.updateHidden { $0.clear?.keep.insert(r.id) } }
     }
+    let (text, hash, sealed) = try sealed(r, secret: secret)
     try run(
       """
       INSERT INTO clips(\(Self.syncCols), sensitive, expiresAt, dirty, copiedAt)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET
         sensitive=MAX(clips.sensitive, excluded.sensitive),
         expiresAt=CASE WHEN excluded.sensitive=1 AND clips.sensitive=0 THEN excluded.expiresAt
@@ -238,7 +252,11 @@ extension Store {
         createdAt=excluded.createdAt, updatedAt=excluded.updatedAt,
         lastUsedAt=excluded.lastUsedAt, deviceId=excluded.deviceId, kind=excluded.kind,
         sourceApp=excluded.sourceApp, text=excluded.text, title=excluded.title,
-        meta=excluded.meta, contentHash=excluded.contentHash, pinned=excluded.pinned,
+        -- F12: without the key, what is sealed here stays as it is
+        sealed=CASE WHEN excluded.sensitive=1 THEN coalesce(excluded.sealed, clips.sealed) END,
+        contentHash=CASE WHEN excluded.sensitive=1 AND excluded.sealed IS NULL
+          AND clips.sealed IS NOT NULL THEN clips.contentHash ELSE excluded.contentHash END,
+        meta=excluded.meta, pinned=excluded.pinned,
         derivedFrom=excluded.derivedFrom, deleted=excluded.deleted, extra=excluded.extra,
         pinnedAt=excluded.pinnedAt, titleAt=excluded.titleAt, titleSrc=excluded.titleSrc,
         lastUsedBy=excluded.lastUsedBy, name=excluded.name, nameAt=excluded.nameAt,
@@ -248,12 +266,13 @@ extension Store {
         enrichedAt=CASE WHEN clips.text IS excluded.text THEN clips.enrichedAt ELSE NULL END
       """,
       [
-        r.id, r.createdAt, r.updatedAt, r.lastUsedAt, r.deviceId, r.kind, r.sourceApp, r.text,
+        r.id, r.createdAt, r.updatedAt, r.lastUsedAt, r.deviceId, r.kind, r.sourceApp, text,
         // A secret is searchable by a synthetic title only (another device's title may quote it).
         secret ? secretTitle(kind: kind, app: r.sourceApp.flatMap(AppNames.name)) : r.title,
-        r.meta, r.contentHash, r.pinned, r.derivedFrom, r.deleted, r.extraColumn,
+        r.meta, hash, r.pinned, r.derivedFrom, r.deleted, r.extraColumn,
         r.pinnedAt, r.titleAt, r.titleSrc, r.lastUsedBy,
         secret ? nil : r.name, r.nameAt, r.template && !secret, r.templateAt,  // T47
+        sealed,
         // A tombstone holds no secret and must reach the other devices.
         secret, secret ? now + Store.sensitiveTTL : nil, push,
         // T27: a clip new here counts as copied when the other device last used it (never ahead of
@@ -266,6 +285,7 @@ extension Store {
       try run("DELETE FROM blobs WHERE clipId=?", [r.id])
       try run("DELETE FROM embeddings WHERE clipId=?", [r.id])
     }
+    return exposed
   }
 
   /// Saves the clock (kv "hlc"), never moving the saved value back (two connections share it).

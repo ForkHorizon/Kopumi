@@ -10,12 +10,14 @@ signal(SIGPIPE, SIG_IGN)
 if let i = CommandLine.arguments.firstIndex(of: "--mcp") {  // T45: no database, no UI
   runMCPProxy(CommandLine.arguments.dropFirst(i + 1).first ?? agentSocketPath)
 }
+useTestKey(for: CommandLine.arguments)  // F12 (SealChecks.swift)
 if CommandLine.arguments.contains("--check") {
   Task {
     do {
       try checkTempFolder()  // (CheckTemp.swift)
       try checkAutostart()
       try await checkDataKept()  // (DataChecks.swift)
+      try await checkSealing()  // F12 (SealChecks.swift)
       try runChecks()
       try checkOTP()  // T23
       try await checkSuggestions()  // T24
@@ -181,6 +183,7 @@ do {
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   if Autostart.handOver(lock: dir.appendingPathComponent("running.lock").path) { exit(0) }
   let path = dir.appendingPathComponent("kopumi.sqlite").path
+  Store.secrets.withLock { $0 = SyncKeychain.mac.historyKey() }  // F12, before any connection
   (store, historyRepaired) = try Store.openRepairing(path: path, deviceId: deviceId)
   capturer = Capturer(store: try Store(path: path, deviceId: deviceId))
 } catch {

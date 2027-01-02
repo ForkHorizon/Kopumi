@@ -204,7 +204,7 @@ private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) 
   var rows: [String: [String: JSONValue]] = [:]
   try st.run(
     """
-    SELECT id, kind, deleted, pinned, text, sensitive, updatedAt, lastUsedAt, deviceId, pinnedAt,
+    SELECT id, kind, deleted, pinned, sensitive, updatedAt, lastUsedAt, deviceId, pinnedAt,
       title, titleSrc, lastUsedBy, name, template FROM clips
     """
   ) { q in
@@ -212,11 +212,15 @@ private func syncMismatch(_ st: Store, _ e: SyncVector.Expect, exactRows: Bool) 
     let flag = { (i: Int32) in JSONValue.bool(sqlite3_column_int64(q, i) != 0) }
     let num = { (i: Int32) in JSONValue.num(sqlite3_column_int64(q, i)) }
     rows[st.text(q, 0) ?? ""] = [
-      "kind": str(1), "deleted": flag(2), "pinned": flag(3), "text": str(4), "sensitive": flag(5),
-      "updatedAt": num(6), "lastUsedAt": num(7), "deviceId": str(8), "pinnedAt": num(9),
-      "title": str(10), "titleSrc": str(11), "lastUsedBy": str(12),
-      "name": str(13), "template": flag(14),
+      "kind": str(1), "deleted": flag(2), "pinned": flag(3), "sensitive": flag(4),
+      "updatedAt": num(5), "lastUsedAt": num(6), "deviceId": str(7), "pinnedAt": num(8),
+      "title": str(9), "titleSrc": str(10), "lastUsedBy": str(11),
+      "name": str(12), "template": flag(13),
     ]
+  }
+  // F12: a secret's text is sealed in its row: as the store reads it back
+  for id in rows.keys {
+    rows[id]?["text"] = try st.record(id: id)?.text.map(JSONValue.str) ?? .null
   }
   if let want = e.live, case let got = try st.recent(limit: 100_000, now: 0).map(\.id), got != want
   {

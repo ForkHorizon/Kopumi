@@ -156,6 +156,8 @@ private func checkSubstringMigration() throws {
   var s: Store? = try Store(path: path, deviceId: "mac")
   try s!.upsert(textClip("old clip with hash 9a8b7c6d5e4f"), now: 1)
   try s!.upsert(textClip("old secret q_w_e_r", secret: true), now: 2)
+  // in the clear, as before F12
+  try s!.run("UPDATE clips SET text='old secret q_w_e_r' WHERE sensitive=1")
   for t in ["TRIGGER clips_st_gone", "TRIGGER clips_tri_ai", "TRIGGER clips_tri_ad"] {
     try s!.run("DROP \(t)")
   }
@@ -166,7 +168,7 @@ private func checkSubstringMigration() throws {
   try s!.run("ALTER TABLE clips DROP COLUMN copiedAt")
   try s!.run("DROP TABLE action_usage")  // T44's v12
   try s!.run("DROP TABLE agent_log")  // T45's v13
-  try s!.exec(undoPinMigrations)  // T47's v14, v15
+  try s!.exec(undoPinMigrations)  // T47's v14, v15, F12's v16
   try s!.run("PRAGMA user_version = 9")
   s = nil
   s = try Store(path: path, deviceId: "mac")

@@ -27,11 +27,14 @@ extension Store {
   /// secure_delete zeroes freed pages, the FTS trigger drops the index row, a checkpoint the WAL.
   /// Not the tombstone of another device's clip that still has to go out (`pendingSync`).
   public func dropExpiredSecrets(now: Int64 = nowMs()) throws {
-    try run(
-      """
-      DELETE FROM clips WHERE sensitive=1 AND expiresAt < ?
-        AND NOT (deleted=1 AND dirty=1 AND deviceId<>?)
-      """, [now, deviceId])
+    try drop(
+      where: "sensitive=1 AND expiresAt < ? AND NOT (deleted=1 AND dirty=1 AND deviceId<>?)",
+      [now, deviceId])
+  }
+
+  /// Hard-deletes clips here, without a tombstone, and shreds them.
+  func drop(where cond: String, _ args: [Any?]) throws {
+    try run("DELETE FROM clips WHERE \(cond)", args)
     guard sqlite3_changes(db) > 0 else { return }
     try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
     try run("DELETE FROM embeddings WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
@@ -50,8 +53,8 @@ extension Store {
   public func tombstone(where cond: String, _ args: [Any?], now: Int64, sync: Bool = true) throws {
     try stamped(
       """
-      UPDATE clips SET deleted=1, text=NULL, title=NULL, meta=NULL, ocr=NULL, pixelKey=NULL,
-        contentHash='deleted:' || id, updatedAt=max(?, updatedAt + 1), dirty=?, localOnly=? WHERE \(cond)
+      UPDATE clips SET deleted=1, text=NULL, sealed=NULL, title=NULL, meta=NULL, ocr=NULL,
+        pixelKey=NULL, contentHash='deleted:' || id, updatedAt=max(?, updatedAt + 1), dirty=?, localOnly=? WHERE \(cond)
       """, [sync, !sync] + args, now: now)
     try run("DELETE FROM blobs WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
     try run("DELETE FROM embeddings WHERE clipId NOT IN (SELECT id FROM clips WHERE deleted=0)")
@@ -69,14 +72,21 @@ extension Store {
   /// again next launch, when free disk is under 2× the file.
   func enableIncrementalVacuum() throws {
     guard try int("PRAGMA auto_vacuum") != 2 else { return }
+    _ = try rebuild("auto_vacuum")
+  }
+
+  /// Writes the whole file anew with a VACUUM. Also the only way to be sure that a changed row's old
+  /// text is gone (F12): secure_delete zeroes what is freed, but when SQLite moves rows between pages
+  /// it may leave copies in a page's unused part. False if there isn't enough free disk.
+  func rebuild(_ why: String) throws -> Bool {
     let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
     let free =
       (try? URL(fileURLWithPath: path).deletingLastPathComponent()
         .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         .volumeAvailableCapacityForImportantUsage) ?? 0
     guard Int64(free) > Int64(size) * 2 else {
-      print("auto_vacuum: skipped, \(free) bytes free for a \(size)-byte database")
-      return
+      print("\(why): skipped, \(free) bytes free for a \(size)-byte database")
+      return false
     }
     let t0 = uptimeMs()
     // VACUUM may renumber rowids and the FTS index is keyed by them: reindex after, even after a crash.
@@ -88,7 +98,13 @@ extension Store {
     try reindex()
     try setKV(Self.reindexPendingKey, nil)
     try checkpoint()
-    print("auto_vacuum: incremental after a \(uptimeMs() - t0) ms VACUUM (\(size) bytes)")
+    print("\(why): a \(uptimeMs() - t0) ms VACUUM (\(size) bytes)")
+    return true
+  }
+
+  /// Live clips a prune could remove (pinned ones never are).
+  public func liveCount() throws -> Int {
+    Int(try int("SELECT count(*) FROM clips WHERE deleted=0 AND pinned=0"))
   }
 
   /// Rows the last statement changed.
@@ -231,6 +247,17 @@ extension Store {
     )
   }
 
+  /// The files a repair moved aside.
+  static func removeDamagedCopies(of path: String) {
+    let (dir, name) = (
+      (path as NSString).deletingLastPathComponent, (path as NSString).lastPathComponent
+    )
+    for old in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+    where old.hasPrefix(name + ".corrupt-") {
+      try? FileManager.default.removeItem(atPath: dir + "/" + old)
+    }
+  }
+
   /// Opens the history, repairing it when it can't be opened or the last quick_check failed: the
   /// file (and its WAL) moves aside as `<name>.corrupt-<ts>` (only the newest kept), what's
   /// readable is copied back with VACUUM INTO, else a fresh database starts. Sync cursors are
@@ -246,12 +273,7 @@ extension Store {
       {}  // damaged: repair below; anything else (busy, disk, permissions) is rethrown
     }
     print("history database is damaged, repairing")
-    let dir = (path as NSString).deletingLastPathComponent
-    let name = (path as NSString).lastPathComponent
-    for old in (try? fm.contentsOfDirectory(atPath: dir)) ?? []
-    where old.hasPrefix(name + ".corrupt-") {
-      try? fm.removeItem(atPath: dir + "/" + old)
-    }
+    removeDamagedCopies(of: path)
     let aside = path + ".corrupt-\(Int(Date().timeIntervalSince1970))"
     for ext in ["", "-wal", "-shm"] where fm.fileExists(atPath: path + ext) {
       try fm.moveItem(atPath: path + ext, toPath: aside + ext)
