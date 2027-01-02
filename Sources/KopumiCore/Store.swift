@@ -7,6 +7,8 @@ public struct DBError: LocalizedError, Sendable {
   let message: String
   /// SQLite's primary result code (SQLITE_CORRUPT, SQLITE_BUSY, …); 0 when not from SQLite.
   public var code: Int32 = 0
+  /// F4: the history was refused before anything in it was changed.
+  public var refused: Refused?
 
   public init(message: String, code: Int32 = 0) {
     self.message = message
@@ -48,7 +50,8 @@ public final class Store: @unchecked Sendable {
   /// Every local version stamp comes from here (T10), shared with the other connection to this file.
   public private(set) var hlc = Hlc(0)
 
-  /// Append-only (frozen by checkMigrationsFrozen): index i upgrades user_version i → i+1.
+  /// Append-only (frozen by checkMigrationsFrozen): index i upgrades user_version i → i+1. Never change
+  /// text, title, ocr, sensitive or deleted in one: a restored copy's search index is empty then (F4).
   public static let migrations = [
     // v1: enrichment (OCR, title, embeddings) + FTS over text/title/ocr
     """
@@ -187,6 +190,7 @@ public final class Store: @unchecked Sendable {
     actionUsageMigration,  // v12 (T44, StoreActions.swift)
     agentLogMigration,  // v13 (T45, StoreAgentLog.swift)
     pinNameMigration, templateMigration,  // v14, v15 (T47, PinNames.swift)
+    sealedMigration,  // v16 (F12, StoreSeal.swift)
   ]
 
   /// Search index = live clips; a secret by its title only (same CASE as the triggers). Never
@@ -198,21 +202,28 @@ public final class Store: @unchecked Sendable {
       FROM clips WHERE deleted=0;
     """
 
-  /// `readOnly` (`Kopumi --diagnostics`): no setup, no migration, never a write.
-  public init(path: String, deviceId: String, readOnly: Bool = false) throws {
+  /// Only a connection, whatever the file's version (StoreUpgradeCopy.swift).
+  init(raw path: String, deviceId: String = "", flags: Int32 = SQLITE_OPEN_READWRITE) throws {
     self.deviceId = deviceId
     self.path = path
-    if readOnly {
-      guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-        throw error()
-      }
-      sqlite3_busy_timeout(db, 3000)
-      addSourceMatch()
-      return
-    }
-    guard sqlite3_open(path, &db) == SQLITE_OK else { throw error() }
+    guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK else { throw error() }
     sqlite3_busy_timeout(db, 3000)  // the other connection's write: wait, don't fail
     addSourceMatch()  // T33: `from:`
+  }
+
+  /// `readOnly` (`Kopumi --diagnostics`): no setup, no migration, never a write. F4: a file of a newer
+  /// version is refused; without `upgrade` an older one too. `migrations`: checks play other versions.
+  public convenience init(
+    path: String, deviceId: String, readOnly: Bool = false, upgrade: Bool = true,
+    migrations: [String] = Store.migrations
+  ) throws {
+    if readOnly {
+      try self.init(raw: path, deviceId: deviceId, flags: SQLITE_OPEN_READONLY)
+      try refuseNewer(than: migrations.count)
+      return
+    }
+    try Self.prepareUpgrade(path, to: migrations.count, allowed: upgrade)
+    try self.init(raw: path, deviceId: deviceId, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
     // auto_vacuum here takes effect on a new file only (an old one: enableIncrementalVacuum).
     // secure_delete=ON (T08). FAST also passes T09's raw-bytes check; ON is kept as the safer one.
     // ponytail: mmap 64 MB, Mac only; a file truncated under the map can SIGBUS.
@@ -246,7 +257,7 @@ public final class Store: @unchecked Sendable {
       """)
     var version = 0
     try run("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
-    for (i, sql) in Self.migrations.enumerated() where i >= version {
+    for (i, sql) in migrations.enumerated() where i >= version {
       try exec("BEGIN; \(sql) PRAGMA user_version = \(i + 1); COMMIT;")
     }
     // No index work on a normal launch (the triggers keep it honest; Capturer.checkIndex verifies
@@ -256,37 +267,21 @@ public final class Store: @unchecked Sendable {
     hlc = try Hlc.shared(path: path) { Int64(try kv("hlc") ?? "") ?? 0 }
     try setUpSubstring()  // T26 (Search.swift): may ask for a reindex
     let reindexPending = try kv(Self.reindexPendingKey) != nil
-    if version < Self.migrations.count || reindexPending {
+    if version < migrations.count || reindexPending {
       try reindex()
       try setKV(Self.reindexPendingKey, nil)
       try checkpoint()
     }
     // Not fatal: busy, low disk or an I/O error only postpone it to the next launch.
     do { try enableIncrementalVacuum() } catch { print("auto_vacuum: not now:", error) }
+    settleSecrets(upgraded: (1..<16).contains(version))  // F12
   }
 
   deinit { sqlite3_close_v2(db) }
 
-  /// Moves the WAL into the database and empties it: deleted text no longer lingers there.
-  public func checkpoint() throws {
-    var busy = false
-    try run("PRAGMA wal_checkpoint(TRUNCATE)") { busy = sqlite3_column_int($0, 0) != 0 }
-    // A reader on the other connection: the WAL keeps old pages until the next checkpoint.
-    if busy { print("checkpoint: busy, WAL not emptied yet") }
-  }
-
   /// Search index = live, non-secret clips, from scratch. O(history).
   public func reindex() throws {
     try exec("BEGIN; \(Self.reindexSQL) \(Self.trigramOK ? Self.trigramFillSQL : "") COMMIT;")
-  }
-
-  /// Live clips a prune could remove (pinned ones never are).
-  public func liveCount() throws -> Int {
-    var n = 0
-    try run("SELECT count(*) FROM clips WHERE deleted=0 AND pinned=0") {
-      n = Int(sqlite3_column_int64($0, 0))
-    }
-    return n
   }
 
   /// Insert, or bump the existing row if the same content was copied before. Returns the clip id.
@@ -298,16 +293,19 @@ public final class Store: @unchecked Sendable {
     var id = id ?? uuidv7(now: now)
     let t = hlc.next(now)
     var c = c
+    var exposed = false
     try run("BEGIN IMMEDIATE")  // see applyRemote
     do {
       // Same pixels as a live clip: bump it through the conflict path, keep its bytes (T13).
       if let twin = try pixelTwin(c) { (c.contentHash, c.blobs) = (twin, []) }
+      let plainHash = c.contentHash
+      let sealed = try sealed(&c)  // F12: a secret's text never reaches the file
       try run(
         """
-        INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, meta,
+        INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text, sealed, meta,
                           contentHash, sensitive, expiresAt, derivedFrom, title, lastUsedBy, pixelKey,
                           copiedAt)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(contentHash) DO UPDATE SET
           -- a re-copy is a use here; it only has to beat the old one (a skewed device's version
           -- mustn't push it hours ahead), the row's version grows past any (see Store.stamped)
@@ -329,15 +327,14 @@ public final class Store: @unchecked Sendable {
         RETURNING id
         """,
         [
-          id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, meta, c.contentHash,
+          id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, sealed, meta, c.contentHash,
           c.sensitive, c.sensitive ? now + (c.kind == .otp ? Self.otpTTL : Self.sensitiveTTL) : nil,
           c.derivedFrom,
           c.sensitive ? c.title : nil, deviceId, c.pixelKey, c.copiedAt ?? now, c.copiedAt != nil,
         ]
       ) { id = self.text($0, 0)! }
       try refreshSearchText(id: id)  // T26
-      // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
-      if c.sensitive { try run("DELETE FROM embeddings WHERE clipId=?", [id]) }
+      if c.sensitive { exposed = try sealSecrets(id: id, hash: plainHash) }  // it was a plain clip
       // Never on a secret row: a re-copy of text marked secret by hand still carries its rich text.
       for b in c.blobs {
         try run(
@@ -353,6 +350,7 @@ public final class Store: @unchecked Sendable {
     }
     try used(t)
     Self.kept(id)  // T18
+    if exposed { shredPlain() }
     return id
   }
 
@@ -519,7 +517,7 @@ public final class Store: @unchecked Sendable {
     + ", clips.expiresAt, coalesce(instr(clips.meta, '\"pasted\":\"1\"'), 0) > 0"
     // T33: 15, T34: 16, T42: 17
     + ", CASE WHEN json_valid(clips.meta) THEN json_remove(clips.meta, '$.thumb') END, " + ocrBits
-    + ", clips.copiedAt, clips.name, clips.template"  // T47: 18, 19
+    + ", clips.copiedAt, clips.name, clips.template, clips.sealed"  // T47: 18, 19, F12: 20
 
   /// `cols` 16: bit 0 = a code in the picture, bit 1 = text in it.
   static let ocrBits =
@@ -529,7 +527,8 @@ public final class Store: @unchecked Sendable {
   public func clip(_ st: OpaquePointer) -> Clip {
     let cloud = cloudMeta(st)
     return Clip(
-      id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text, text: text(st, 2),
+      id: text(st, 0)!, kind: ClipKind(rawValue: text(st, 1)!) ?? .text,
+      text: content(st, text: 2, hash: 0, sealed: 20).text,
       title: text(st, 3), sourceApp: text(st, 4), sensitive: sqlite3_column_int(st, 5) != 0,
       lastUsedAt: sqlite3_column_int64(st, 6), pinned: sqlite3_column_int(st, 7) != 0,
       lastUsedElsewhere: text(st, 8).map { $0 != deviceId } ?? false, lastUsedBy: text(st, 8),

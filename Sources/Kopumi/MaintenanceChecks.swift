@@ -78,13 +78,14 @@ private func checkShred(_ path: String) throws {
   let plain = "plainT09shred\(UUID().uuidString.prefix(8))"
   try s.upsert(textClip(plain + " ordinary words"), now: 3)
   try s.checkpoint()
+  expect(!onDisk(path, secret), "a secret is never written as it is (F12, SealChecks.swift)")
   expect(
-    onDisk(path, secret) && onDisk(path, plain) && onDisk(path, plain.lowercased()),
+    onDisk(path, plain) && onDisk(path, plain.lowercased()),
     "written to disk first (row and index term)")
   try s.prune(maxItems: 1000, now: 2 + Store.sensitiveTTL + 1)  // the secret expires
   try s.clearHistory(now: 4)  // and the plain clip is cleared
   try s.maintain(budgetMs: .max, full: true, now: 5)
-  expect(!onDisk(path, secret), "expired secret shredded from .sqlite and -wal")
+  expect(!onDisk(path, secret), "nor left behind when it expires")
   expect(!onDisk(path, plain), "cleared clip shredded from .sqlite and -wal")
   expect(!onDisk(path, plain.lowercased()), "and its search-index term")
   expect(try s.int("PRAGMA freelist_count") == 0, "freed pages returned")

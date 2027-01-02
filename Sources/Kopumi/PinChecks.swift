@@ -2,12 +2,13 @@
 import AppKit
 import KopumiCore
 
-/// Takes v14 and v15 off again, for checks that rebuild an older database.
+/// Takes v14, v15 and v16 (F12) off again, for checks that rebuild an older database.
 let undoPinMigrations = """
   DROP TRIGGER clips_name_gone; DROP TRIGGER clips_template_gone; DROP TRIGGER clips_tpl_gone;
   DROP TRIGGER clips_tpl_dropped; DROP INDEX clips_name;
   ALTER TABLE clips DROP COLUMN name; ALTER TABLE clips DROP COLUMN nameAt;
   ALTER TABLE clips DROP COLUMN template; ALTER TABLE clips DROP COLUMN templateAt;
+  ALTER TABLE clips DROP COLUMN sealed;
   """
 
 @MainActor

@@ -52,6 +52,7 @@ extension Store {
       where:
         "deleted=0 AND pinned=0 AND coalesce(copiedAt, 0) <= ? AND id IN (\(Self.literals(ids)))",
       [at], now: now)
+    dropUpgradeCopies()  // F4
   }
 
   /// Age retention: unpinned clips not used (copied or pasted) in `days`, pictures after
