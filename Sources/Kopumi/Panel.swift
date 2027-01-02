@@ -289,11 +289,17 @@ final class PanelController {
     if model.demo != nil, !PanelModel.demoAllows(code: code, flags: flags, chars: chars) {
       return true  // T35: nothing that works on stored clips
     }
-    // A3: Esc, ↩ and the arrows belong to an input method while it composes
-    if model.pin.edit != nil, (panel.firstResponder as? NSTextView)?.hasMarkedText() == true {
+    // A3, A4: Esc, ↩ and the arrows belong to an input method while it composes
+    if model.pin.edit != nil || model.pin.naming != nil,
+      (panel.firstResponder as? NSTextView)?.hasMarkedText() == true
+    {
       return false
     }
-    if let ours = model.editKey(code, flags) ?? model.keepsTyping(code, flags) { return ours }
+    if let ours = model.editKey(code, flags) ?? model.namingKey(code)
+      ?? model.keepsTyping(code, flags)
+    {
+      return ours
+    }
     switch code {
     // T30: ⇧↑/⇧↓ pick rows for a queue, ⌥↑/⌥↓ reorder a running one
     case 125 where flags.contains(.shift): model.pickMove(1)
@@ -333,11 +339,13 @@ final class PanelController {
       return model.retryInCloud() || model.startRename()  // T47: names the pin
     case KeyLayout.iKey where flags.contains(.command): return model.makeField()  // T47
     case KeyLayout.eKey where flags.contains(.command): return model.startEdit()  // A3
+    case KeyLayout.dKey where flags.contains(.command): model.startSaveSearch()  // A4
     case KeyLayout.pKey where flags.contains(.control): model.togglePill("pinned")  // T25
     case KeyLayout.tKey where flags.contains(.control): model.togglePill("today")
     case KeyLayout.mKey where flags.contains(.option) && !flags.contains(.command):
       return model.toggleMarkdown()  // T32
     default:
+      if model.savedKey(code, flags) { return true }  // A4: ⌃1–9
       if model.actionKey(code, flags) { return true }  // T34: 1–9 run an action
       if model.actionChord(code, flags, chars) { return true }  // T44: ⌘⇧1–9 too
       if let k = chipKey(code: code, flags: flags) {  // ⌥1–3 / ⇧⌥1–3 (T22); no chip: typed

@@ -11,6 +11,7 @@ struct FilterState {
   /// The user removed the auto pill: not again until the query is cleared.
   var autoOff = false
   var facets = Facets()
+  var saved: [SavedSearch] = []  // A4, read when the panel opened
   /// `Store.version` when they were last asked for.
   var facetsVersion = -1
 }
@@ -18,7 +19,7 @@ struct FilterState {
 extension PanelModel {
   /// What is searched: the pills, then the typed text (typed operators work too).
   var typedQuery: SearchQuery {
-    SearchQuery((filter.pills.map(\.token) + [query]).joined(separator: " "))
+    SearchQuery(searched)
   }
 
   /// The keyword search (`prefetched`: the empty query's list, read already), or the implicit kind
@@ -49,7 +50,7 @@ extension PanelModel {
   /// The ghost row: filters for the token being typed (none after a space, or off the list).
   var ghost: [FilterSuggestion] {
     guard demo == nil, focus == .clips, running == nil, result == nil, consent == nil,
-      filter.auto == nil, let last = query.last, !last.isWhitespace
+      filter.auto == nil, pin.naming == nil, let last = query.last, !last.isWhitespace
     else { return [] }
     let token = query.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
     return filterSuggestions(token, filter.facets)
@@ -90,7 +91,8 @@ extension PanelModel {
   }
 
   func resetFilters() {
-    filter = FilterState(facets: filter.facets)  // the old counts until the new ones land
+    // the old counts until the new ones land
+    filter = FilterState(facets: filter.facets, saved: Prefs.savedSearches)
     loadFacets()
   }
 
@@ -117,6 +119,33 @@ extension PanelModel {
         if let self, self.filter.facetsVersion == version { self.filter.facets = f }
       }
     }
+  }
+}
+
+/// The search field with its pills and hint. While a search is being named (A4) the same field
+/// holds the name, so the keyboard stays in it.
+struct SearchField: View {
+  @ObservedObject var model: PanelModel
+  let field: FocusState<PanelField?>.Binding
+
+  var body: some View {
+    let naming = model.pin.naming != nil
+    if naming {
+      Image(systemName: "bookmark").fontWeight(.light)
+    } else {
+      FilterPills(model: model)
+    }
+    TextField(
+      naming ? "Name this search" : "Search by words or meaning", text: $model.fieldText
+    )
+    .textFieldStyle(.plain).font(.system(size: 17))
+    .focused(field, equals: .search)
+    // not when it's set: the field would go on showing the rest
+    .onChange(of: model.pin.naming?.name) { _, name in
+      guard let name, name.count > SavedSearch.nameLimit else { return }
+      model.fieldText = String(name.prefix(SavedSearch.nameLimit))
+    }
+    if !naming { FilterHint(model: model) }
   }
 }
 
@@ -155,14 +184,14 @@ struct FilterHint: View {
 
   var body: some View {
     if model.demo == nil, model.filter.pills.isEmpty, model.filter.auto == nil {
-      Text("type:  app:  from:  today  pinned  ;name").font(.system(size: 11)).foregroundStyle(
-        Theme.muted)
+      Text("type:  app:  from:  today  week  pinned  ;name").font(.system(size: 11))
+        .foregroundStyle(Theme.muted)
     }
   }
 }
 
-/// One line under the search field: "⇥ App: Safari (42)", then the other matches, muted; then
-/// the field's rule.
+/// One line under the search field: "⇥ App: Safari (42)", then the other matches, muted; without
+/// any, the saved searches (A4); then the field's rule.
 struct GhostRow: View {
   @ObservedObject var model: PanelModel
 
@@ -176,6 +205,12 @@ struct GhostRow: View {
       }
       .font(.system(size: 12)).lineLimit(1)
       .frame(maxWidth: .infinity, alignment: .leading)
+    } else if let naming = model.pin.naming {
+      Text(naming.note ?? model.searched).font(.system(size: 12)).lineLimit(1)
+        .foregroundStyle(naming.note == nil ? Theme.muted : Theme.warn)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    } else if !model.savedRow.isEmpty {
+      SavedRow(model: model)
     }
     Theme.hairline.frame(height: 1)
   }

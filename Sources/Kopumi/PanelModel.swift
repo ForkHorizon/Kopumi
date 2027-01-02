@@ -11,7 +11,7 @@ final class PanelModel: ObservableObject {
     didSet { if query != oldValue, !resetting { queryChanged(oldValue) } }
   }
   /// `reset()` clears the query itself: no refresh of its own for that.
-  private var resetting = false
+  var resetting = false  // applySaved() too (SavedSearches.swift)
   @Published var clips: [Clip] = []
   /// T17: where the meaning-only hits start, below the "Related" divider (= the keyword count once
   /// they merged; nil before). Keyword rows above it never move.

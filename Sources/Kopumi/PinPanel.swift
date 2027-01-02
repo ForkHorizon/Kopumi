@@ -11,9 +11,10 @@ struct PinState {
   var rename: Rename?
   var form: TemplateForm?  // TemplatePanel.swift
   var edit: Edit?  // EditPanel.swift
+  var naming: NewSearch?  // SavedSearches.swift
 
   /// One of them has the keyboard.
-  var isTyping: Bool { rename != nil || form != nil || edit != nil }
+  var isTyping: Bool { rename != nil || form != nil || edit != nil || naming != nil }
 }
 
 extension PanelModel {

@@ -222,6 +222,7 @@ struct SettingsView: View {
         }
         .onChange(of: maxAgeDays) { Task { await Capturer.shared?.prune() } }
         HistoryLimitRows()
+        SavedSearchRows()  // A4 (SavedSearches.swift)
         holdRows
         Picker("Paste queue shortcut", selection: $queueChord) {  // T30
           Text("⇧⌘C").tag("shiftCmdC")

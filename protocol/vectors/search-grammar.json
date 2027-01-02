@@ -29,6 +29,15 @@
     { "q": "yesterday", "text": "", "day": "yesterday" },
     { "q": "Is:Yesterday", "text": "", "day": "yesterday" },
     { "q": "-today", "text": "", "notDay": "today" },
+    { "q": "week", "text": "", "day": "week" },
+    { "q": "IS:Week", "text": "", "day": "week" },
+    { "q": "-week", "text": "", "notDay": "week" },
+    { "q": "-is:week cat", "text": "cat", "notDay": "week" },
+    { "q": "\"week\"", "text": "\"week\"" },
+    { "q": "weeks Weekly", "text": "weeks Weekly" },
+    { "q": "week today", "text": "", "day": "today" },
+    { "q": "today week", "text": "", "day": "week" },
+    { "q": "type:url app:safari week", "text": "", "kind": "url", "app": "safari", "day": "week" },
     { "q": "\"today\"", "text": "\"today\"" },
     { "q": "\"pinned\" notes", "text": "\"pinned\" notes" },
     { "q": "is:pinned", "text": "", "pinned": true },
@@ -90,6 +99,7 @@
       { "token": "-pin", "out": [] },
       { "token": "\"pin", "out": [] },
       { "token": "safari", "out": [] },
+      { "token": "week", "out": [] },
       { "token": "", "out": [] }
     ]
   }

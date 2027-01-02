@@ -52,6 +52,7 @@ func checkSearchGrammar() throws {
     expect(got == c.out, "suggest \(c.token): \(got)")
   }
   try checkStoreFilters()
+  try checkWeek()
   try checkPanelFilters()
 }
 
@@ -113,6 +114,43 @@ private func checkStoreFilters() throws {
         && SearchQuery("-type:url -today -app:safari").matches(pic, startOfToday: start),
       "meaning hits are filtered the same way")
   }
+}
+
+/// A4: `week` is today and the 6 calendar days before it, also when one of them has 23 or 25 hours, or
+/// today has no midnight.
+@MainActor
+private func checkWeek() throws {
+  @MainActor func check(_ zone: String, now: String, out: [String], in days: [String]) throws {
+    let was = NSTimeZone.default
+    NSTimeZone.default = TimeZone(identifier: zone)!
+    defer { NSTimeZone.default = was }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone(identifier: zone)
+    f.dateFormat = "yyyy-MM-dd HH:mm"
+    func ms(_ s: String) -> Int64 { Int64(f.date(from: s)!.timeIntervalSince1970 * 1000) }
+    try withTempStore { s in
+      for d in out + days { try s.upsert(textClip(d), now: ms(d)) }  // oldest first
+      let midnight = SearchQuery.startOfToday(now: ms(now))
+      for (q, want) in [("week", days), ("-week", out), ("is:week", days)] {
+        let query = SearchQuery(q)
+        let hits = try s.search(query, limit: 9, now: ms(now)).compactMap(\.text).sorted()
+        expect(hits == want, "\(q) in \(zone) on \(now): \(hits)")
+        let all = try s.recent(limit: 9).filter { query.matches($0, startOfToday: midnight) }
+        expect(all.compactMap(\.text).sorted() == want, "\(q): meaning hits the same way")
+      }
+      expect(try s.search("\"week\"", limit: 9).isEmpty, "quoted: the word")
+    }
+  }
+  try check(
+    "Europe/Berlin", now: "2026-06-10 09:00", out: ["2026-06-03 23:59"],
+    in: ["2026-06-04 00:00", "2026-06-07 12:00", "2026-06-10 08:00"])
+  try check(
+    "Europe/Berlin", now: "2026-03-30 09:00", out: ["2026-03-23 23:30"], in: ["2026-03-24 00:00"])
+  try check(
+    "Europe/Berlin", now: "2026-10-26 09:00", out: ["2026-10-19 23:30"], in: ["2026-10-20 00:30"])
+  try check(
+    "Africa/Cairo", now: "2026-04-24 12:00", out: ["2026-04-17 23:30"], in: ["2026-04-18 00:30"])
 }
 
 @MainActor

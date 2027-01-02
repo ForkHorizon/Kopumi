@@ -12,7 +12,7 @@ import Synchronization
 /// Anything not understood stays free text (protocol/SEARCH.md is the contract, Kotlin twin:
 /// Search.kt).
 public struct SearchQuery: Equatable, Sendable {
-  public enum Day: String, Sendable { case today, yesterday }
+  public enum Day: String, Sendable { case today, yesterday, week }
 
   public var text = ""
   public var kind: ClipKind?
@@ -78,12 +78,18 @@ public struct SearchQuery: Equatable, Sendable {
     kindWord(raw.trimmingCharacters(in: .whitespaces))
   }
 
-  /// `[start, end)` in ms for a day; today has no end.
+  /// `[start, end)` in ms for a day; today and the week (7 days, today included) have no end.
   static func range(_ d: Day, startOfToday: Int64) -> (Int64, Int64?) {
-    guard d == .yesterday else { return (startOfToday, nil) }
-    let today = Date(timeIntervalSince1970: Double(startOfToday) / 1000)
-    let y = Calendar.current.date(byAdding: .day, value: -1, to: today) ?? today
-    return (Int64(y.timeIntervalSince1970 * 1000), startOfToday)
+    func start(daysAgo: Int) -> Int64 {  // by the calendar: a day may have 23 or 25 hours
+      let today = Date(timeIntervalSince1970: Double(startOfToday) / 1000)
+      let day = Calendar.current.date(byAdding: .day, value: -daysAgo, to: today) ?? today
+      return Int64(Calendar.current.startOfDay(for: day).timeIntervalSince1970 * 1000)
+    }
+    return switch d {
+    case .today: (startOfToday, nil)
+    case .yesterday: (start(daysAgo: 1), startOfToday)
+    case .week: (start(daysAgo: 6), nil)
+    }
   }
 
   public func matches(_ c: Clip, startOfToday: Int64) -> Bool {
