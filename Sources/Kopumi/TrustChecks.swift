@@ -332,7 +332,7 @@ func checkPairingLinkSecret() throws {
   }
   for col in [
     "localOnly", "extra", "pinnedAt", "titleAt", "titleSrc", "lastUsedBy", "pixelKey", "searchText",
-    "copiedAt", "name", "nameAt", "template", "templateAt",
+    "copiedAt", "name", "nameAt", "template", "templateAt", "sealed",
   ] {
     try store!.run("ALTER TABLE clips DROP COLUMN \(col)")
   }

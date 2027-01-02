@@ -20,7 +20,8 @@ extension Store {
   private func pinnedTwin(_ c: NewClip) -> Bool {
     var found = false
     try? run(
-      "SELECT 1 FROM clips WHERE contentHash=? AND pinned=1 AND deleted=0", [c.contentHash]
+      "SELECT 1 FROM clips WHERE contentHash IN (?,?) AND pinned=1 AND deleted=0",
+      Self.storedHashes(c.contentHash)
     ) { _ in found = true }
     return found
   }
@@ -36,10 +37,13 @@ extension Store {
       var row: (hash: String, text: String?, app: String?)?
       try run(
         """
-        SELECT contentHash, text, sourceApp FROM clips
-          WHERE id=? AND deleted=0 AND sensitive=? AND kind NOT IN ('image','files')
+        SELECT contentHash, text, sourceApp, sealed FROM clips
+          WHERE id=? AND deleted=0 AND sensitive=? AND \(Self.isText)
         """, [id, !secret]
-      ) { row = (self.text($0, 0)!, self.text($0, 1), self.text($0, 2)) }
+      ) {
+        let c = self.content($0, text: 1, hash: 0, sealed: 3)
+        row = (c.hash, c.text, self.text($0, 2))
+      }
       guard let row, let text = row.text else {
         try run("COMMIT")
         return nil
@@ -47,32 +51,44 @@ extension Store {
       var out = id
       if secret {
         out = uuidv7(now: now)
+        let box = try Self.needBox()
+        let keyed = box.keyedHash(row.hash)
+        try freeHash(keyed, for: id, sync: false)
         let title = secretTitle(
           kind: secretKind(text, sourceApp: row.app), app: row.app.flatMap(AppNames.name))
-        // Copy (pin, derivedFrom, meta but its source kept), then tombstone the old id: drops blobs, frees the hash.
+        // Copy (pin and derivedFrom kept), then tombstone the old id: drops text, meta and blobs.
         try run(
           """
-          INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, text,
+          INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, sealed,
                             title, meta, contentHash, pinned, sensitive, expiresAt, derivedFrom, dirty,
                             pinnedAt, lastUsedBy, copiedAt)
-          SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, text, ?,
-                 \(Self.metaWithoutSource), 'rekey:' || ?,
+          SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, ?, ?,
+                 \(Self.secretMeta), ?,
                  pinned, 1, ?, derivedFrom, 1, pinnedAt, lastUsedBy, copiedAt FROM clips WHERE id=?
-          """, [out, hlc.next(now), deviceId, title, out, now + Self.sensitiveTTL, id])
+          """,
+          [
+            out, hlc.next(now), deviceId, try box.seal(text, hash: row.hash), title, keyed,
+            now + Self.sensitiveTTL, id,
+          ])
         try tombstone(where: "id=?", [id], now: now)
-        try run("UPDATE clips SET contentHash=? WHERE id=?", [row.hash, out])
-        try run("DELETE FROM kv WHERE key=?", [Self.notSecretKey(row.hash)])
+        _ = try forgetHash(row.hash)
       } else {
+        try freeHash(row.hash, for: id, sync: true)
         try stamped(
           """
-          UPDATE clips SET sensitive=0, expiresAt=NULL, title=NULL, titleAt=0, titleSrc=NULL,
+          UPDATE clips SET sensitive=0, text=?3, contentHash=?4, sealed=NULL, expiresAt=NULL,
+            title=NULL, titleAt=0, titleSrc=NULL,
             kind=CASE WHEN kind='otp' THEN 'text' ELSE kind END, enrichedAt=NULL, updatedAt=max(?1, updatedAt + 1), dirty=1 WHERE id=?2
-          """, [id], now: now)
+          """, [id, text, row.hash], now: now)
         try refreshSearchText(id: id)  // T26: searchable again
         try run(
           "INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(row.hash), "1"])
       }
       try run("COMMIT")
+      if secret {
+        shredPlain()
+        dropUpgradeCopies()  // F4
+      }
       return out
     } catch {
       try? run("ROLLBACK")

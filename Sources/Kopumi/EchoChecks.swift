@@ -150,7 +150,7 @@ func checkEchoWatcher() async throws {
     pb.setData(Data(), forType: Watcher.universalClipboardType)
     w.tick()
     await w.settled()
-    let label = try store.kv("via:" + r.contentHash)
+    let label = try store.kv("via:" + r.id)
     let again = try store.clip(id: r.id)
     pending = try store.pendingSync(limit: 10)
     precondition(

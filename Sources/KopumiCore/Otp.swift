@@ -149,16 +149,18 @@ extension Store {
 
   /// ⌘K: the code becomes a normal clip (indexed, synced, no expiry); a copy of it later stays one.
   public func keep(id: String, now: Int64 = nowMs()) throws {
-    var hash: String?
-    try run("SELECT contentHash FROM clips WHERE id=? AND kind='otp' AND deleted=0", [id]) {
-      hash = self.text($0, 0)
-    }
-    guard let hash else { return }
+    var code: (text: String?, hash: String)?
+    try run(
+      "SELECT text, contentHash, sealed FROM clips WHERE id=? AND kind='otp' AND deleted=0", [id]
+    ) { code = self.content($0, text: 0, hash: 1, sealed: 2) }
+    guard let hash = code?.hash, let text = code?.text else { return }
+    try freeHash(hash, for: id, sync: true)
     try stamped(
       """
-      UPDATE clips SET kind='text', sensitive=0, expiresAt=NULL, title=NULL, meta=NULL,
+      UPDATE clips SET kind='text', text=?3, contentHash=?4, sealed=NULL, sensitive=0,
+        expiresAt=NULL, title=NULL, meta=NULL,
         enrichedAt=NULL, updatedAt=max(?1, updatedAt + 1), dirty=1 WHERE id=?2
-      """, [id], now: now)
+      """, [id, text, hash], now: now)
     try refreshSearchText(id: id)  // T26: a kept code is searchable
     try run("INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(hash), "1"])
   }
