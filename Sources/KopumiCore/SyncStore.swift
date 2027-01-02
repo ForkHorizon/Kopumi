@@ -231,7 +231,6 @@ extension Store {
     var exposed = false
     if secret {
       try run("SELECT 1 FROM clips WHERE id=? AND text IS NOT NULL", [r.id]) { _ in exposed = true }
-      try forgetHash(r.contentHash)
     }
     // T18: a clip new here while a Clear History is pending is never swept into it (its rowid may
     // be a reused one at or below the clear's bound).
@@ -279,7 +278,7 @@ extension Store {
         // now); an update keeps the row's own copiedAt (not in ON CONFLICT: it never syncs).
         min(r.lastUsedAt, now),
       ])
-    if secret { try run("DELETE FROM embeddings WHERE clipId=?", [r.id]) }
+    if secret { exposed = try sealSecrets(id: r.id, hash: r.contentHash) || exposed }
     try refreshSearchText(id: r.id)  // T26
     if r.deleted {
       try run("DELETE FROM blobs WHERE clipId=?", [r.id])
@@ -321,13 +320,15 @@ extension Store {
     return out
   }
 
-  /// A downloaded picture. Not for a clip deleted while it downloaded (no orphan blob): false then.
+  /// A downloaded picture. Not for a clip deleted while it downloaded (no orphan blob), and no file or
+  /// rich text for a secret (F12): false then.
   @discardableResult
   public func saveBlob(id: String, uti: String, data: Data) throws -> Bool {
     try run(
       """
       INSERT OR REPLACE INTO blobs(clipId, uti, data)
-        SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM clips WHERE id=?1 AND deleted=0)
+        SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM clips WHERE id=?1 AND deleted=0
+          AND (sensitive=0 OR kind='image'))
       """, [id, uti, data])
     guard changes() > 0 else { return false }
     try run("UPDATE clips SET enrichedAt=NULL WHERE id=?", [id])  // now its picture can be read
@@ -355,17 +356,17 @@ extension Store {
 
 extension Store {
   /// T11: a Universal Clipboard copy of a clip used in the last 2 min (`since`), e.g. one Kopumi just
-  /// synced: never restamped or pushed, only labelled on this Mac (kv `via:<hash>`, never synced, for
+  /// synced: never restamped or pushed, only labelled on this Mac (kv `via:<id>`, never synced, for
   /// T12). True if there was one.
   public func labelUniversalClipboard(contentHash: String, since: Int64) throws -> Bool {
-    var found = false
+    var id: String?
     try run(
-      // never a secret: the key would keep a hash of it after the row is gone
-      "SELECT 1 FROM clips WHERE contentHash=? AND deleted=0 AND sensitive=0 AND lastUsedAt>? LIMIT 1",
+      // by id: a hash would stay after the row is gone, and a secret may have it later (F12)
+      "SELECT id FROM clips WHERE contentHash=? AND deleted=0 AND sensitive=0 AND lastUsedAt>? LIMIT 1",
       [contentHash, since]
-    ) { _ in found = true }
-    if found { try setKV("via:" + contentHash, "universal-clipboard") }
-    return found
+    ) { id = self.text($0, 0) }
+    if let id { try setKV("via:" + id, "universal-clipboard") }
+    return id != nil
   }
 }
 

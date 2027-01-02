@@ -56,14 +56,14 @@ extension Store {
         try freeHash(keyed, for: id, sync: false)
         let title = secretTitle(
           kind: secretKind(text, sourceApp: row.app), app: row.app.flatMap(AppNames.name))
-        // Copy (pin, derivedFrom, meta but its source kept), then tombstone the old id: drops text and blobs.
+        // Copy (pin and derivedFrom kept), then tombstone the old id: drops text, meta and blobs.
         try run(
           """
           INSERT INTO clips(id, createdAt, updatedAt, lastUsedAt, deviceId, kind, sourceApp, sealed,
                             title, meta, contentHash, pinned, sensitive, expiresAt, derivedFrom, dirty,
                             pinnedAt, lastUsedBy, copiedAt)
           SELECT ?, createdAt, ?, lastUsedAt, ?, kind, sourceApp, ?, ?,
-                 \(Self.metaWithoutSource), ?,
+                 \(Self.secretMeta), ?,
                  pinned, 1, ?, derivedFrom, 1, pinnedAt, lastUsedBy, copiedAt FROM clips WHERE id=?
           """,
           [
@@ -71,8 +71,7 @@ extension Store {
             now + Self.sensitiveTTL, id,
           ])
         try tombstone(where: "id=?", [id], now: now)
-        try run("DELETE FROM kv WHERE key=?", [Self.notSecretKey(row.hash)])
-        try forgetHash(row.hash)
+        _ = try forgetHash(row.hash)
       } else {
         try freeHash(row.hash, for: id, sync: true)
         try stamped(

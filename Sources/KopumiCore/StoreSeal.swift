@@ -6,11 +6,13 @@ import Synchronization
 
 extension Store {
   /// v16: a secret's text and unkeyed hash, sealed (SecretBox). A file that held plain ones is written
-  /// anew once (`settleSecrets`).
+  /// anew once (`settleSecrets`). `via:<hash>` outlived its clip, and a secret may have that hash.
   static let sealedMigration = """
     ALTER TABLE clips ADD COLUMN sealed BLOB;
     INSERT OR REPLACE INTO kv(key, value)
-      SELECT 'secrets.rebuild', '1' WHERE EXISTS (SELECT 1 FROM clips);
+      SELECT 'secrets.rebuild', '1' WHERE EXISTS (SELECT 1 FROM clips)
+        OR EXISTS (SELECT 1 FROM kv WHERE key LIKE 'via:%');
+    DELETE FROM kv WHERE key LIKE 'via:%';
     """
   static let rebuildKey = "secrets.rebuild"
 
@@ -36,6 +38,14 @@ extension Store {
     if sqlite3_column_type(st, s) != SQLITE_NULL, let c = Self.box?.open(blob(st, s)) { return c }
     return (text(st, t), text(st, h) ?? "")
   }
+
+  /// What a secret keeps of its `meta`: how it came and that it was pasted. The rest is made from its
+  /// text (`host`, `iso`, a file's name) or says where it came from. Not for a picture, which has none.
+  static let secretMetaKeys = ["via", "pasted"]
+  static let secretMeta = """
+    CASE WHEN json_valid(meta) THEN nullif(json_patch('{}', json_object(\(secretMetaKeys
+      .map { "'\($0)', json_extract(meta, '$.\($0)')" }.joined(separator: ", ")))), '{}') END
+    """
 
   // MARK: - Writing
 
@@ -64,10 +74,22 @@ extension Store {
     return (nil, box.keyedHash(r.contentHash), try box.seal(text, hash: r.contentHash))
   }
 
-  /// Seals every secret (or only `id`) that still has its text in the clear: a plain clip that became
-  /// one, a row of an older version. Call in a transaction, then `shredPlain`. True if it did any.
-  func sealSecrets(id: String? = nil) throws -> Bool {
-    guard let box = Self.box else { return false }
+  /// Leaves nothing readable of every secret (or only `id`, whose unkeyed hash is `hash`): a plain clip
+  /// that became one, a row of an older version. Its text is sealed, if there is a key; its rich text,
+  /// embedding and meta go. Call in a transaction. True if there was any: then `shredPlain`.
+  func sealSecrets(id: String? = nil, hash: String? = nil) throws -> Bool {
+    var found = try hash.map(forgetHash) ?? false
+    let secrets = "FROM clips WHERE sensitive=1 AND deleted=0 AND (?1 IS NULL OR id=?1)"
+    try run("DELETE FROM embeddings WHERE clipId IN (SELECT id \(secrets))", [id])
+    try run("DELETE FROM blobs WHERE clipId IN (SELECT id \(secrets) AND kind<>'image')", [id])
+    found = changes() > 0 || found
+    try run(
+      """
+      UPDATE clips SET meta=\(Self.secretMeta)
+        WHERE id IN (SELECT id \(secrets) AND kind<>'image') AND meta IS NOT \(Self.secretMeta)
+      """, [id])
+    found = changes() > 0 || found
+    guard let box = Self.box else { return found }
     var rows: [(id: String, text: String, hash: String)] = []
     try run(
       """
@@ -81,14 +103,16 @@ extension Store {
       try run(
         "UPDATE clips SET sealed=?, text=NULL, contentHash=? WHERE id=?",
         [try box.seal(r.text, hash: r.hash), keyed, r.id])
-      try forgetHash(r.hash)
+      _ = try forgetHash(r.hash)
     }
-    return !rows.isEmpty
+    return found || !rows.isEmpty
   }
 
-  /// A hash kept as a key elsewhere (labelUniversalClipboard) would be a secret's unkeyed one.
-  func forgetHash(_ hash: String) throws {
-    try run("DELETE FROM kv WHERE key=?", ["via:" + hash])
+  /// ⌘U's "Not a secret" is kept by the unkeyed hash: not once the content is a secret again. True if
+  /// it was there.
+  func forgetHash(_ hash: String) throws -> Bool {
+    try run("DELETE FROM kv WHERE key=?", [Self.notSecretKey(hash)])
+    return changes() > 0
   }
 
   /// The same content twice, sealed and plain (an older version, or a copy made without the key): the
@@ -112,6 +136,7 @@ extension Store {
       // contentHash's own index: SQLite leaves copies of moved entries in a page's unused part, which
       // secure_delete doesn't zero. Made anew, its old pages are freed, and those are zeroed.
       try run("REINDEX sqlite_autoindex_clips_2")
+      try run("REINDEX kv")  // the same for a hash in there (`forgetHash`)
       try checkpoint()
     } catch { print("shred:", error) }
   }
@@ -136,7 +161,7 @@ extension Store {
           lost.insert(self.text($0, 0)!)
         }
       }
-      if plain {
+      if plain || rebuilding {
         try run("BEGIN IMMEDIATE")
         do {
           _ = try sealSecrets()

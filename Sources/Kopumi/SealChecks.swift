@@ -25,6 +25,7 @@ func checkSealing() async throws {
   defer { try? FileManager.default.removeItem(atPath: dir) }
   try checkSealedOnDisk(dir + "/disk.sqlite")
   try checkSealedConversions(dir + "/converted.sqlite")
+  try checkSealedLeftovers(dir + "/leftovers.sqlite")
   try checkSealMigration(dir + "/old.sqlite")
   try checkSealRoundTrips(dir + "/trips.sqlite")
   try checkSealedRemote(dir + "/remote.sqlite")
@@ -153,6 +154,93 @@ private func checkSealedConversions(_ path: String) throws {
   }
 }
 
+/// A copy from a page: its text is in its rich text and its meta too.
+private func rich(_ text: String, secret: Bool = false) -> NewClip {
+  var c = entry(text, secret: secret).with(meta: ["host": text, "iso": text, "srcTitle": text])
+  c.blobs = [
+    ("public.html", Data("<b>\(text)</b>".utf8)),
+    ("public.rtf", Data((String(repeating: "rtf ", count: 3000) + text).utf8)),
+  ]
+  return c
+}
+
+/// What a secret has besides its text (rich text, meta, its unkeyed hash in kv) is in none of the files
+/// either, on any way to become one.
+@MainActor
+private func checkSealedLeftovers(_ path: String) throws {
+  let s = try Store(path: path, deviceId: "mac")
+  try fill(s)
+  func gone(_ text: String, _ id: String, _ how: String) throws {
+    expect(onDisk(path, traces(text)).isEmpty, "\(how): nothing readable")
+    let c = try s.clip(id: id)!
+    expect(c.sensitive && c.text == text && c.meta.isEmpty, "\(how): a secret, \(c.meta)")
+    expect(try s.blobs(id: id).isEmpty, "\(how): no rich text")
+  }
+  func plain(_ text: String) throws -> String {
+    let id = try s.upsert(rich(text))
+    try s.checkpoint()
+    expect(onDisk(path, traces(text)).count == 3, "readable while plain")
+    expect(try s.blobs(id: id).count == 2, "with its rich text")
+    return id
+  }
+  let (a, b, c, d) = ("Aardvark1marked", "Bandicoot2recopied", "Capybara3new", "Dromedary4allowed")
+  try gone(a, s.setSecret(id: plain(a), true)!, "marked")
+  let recopied = try plain(b)
+  expect(try s.upsert(rich(b, secret: true)) == recopied, "the same row")
+  try gone(b, recopied, "copied again")
+  _ = try s.upsert(rich(b))
+  expect(try !s.saveBlob(id: recopied, uti: "public.html", data: Data(b.utf8)), "refused")
+  try gone(b, recopied, "and once more as a plain copy")
+  try gone(c, s.upsert(rich(c, secret: true)), "captured")
+
+  // From another device, which doesn't flag it: a newer version, and the same content as another clip.
+  let tokens = ["q8ZtR2mVx7LpN4sKw9", "w3HsD6kQz1TbM8nRj5", "x2YcF7pGv4WdK9tBq6"].map {
+    "ghp_\($0)YbC3dF6hJ1gU5eA0oI"
+  }
+  let ids = try [plain(tokens[0]), plain(tokens[1]), "1-new"]
+  for (t, id) in zip(tokens, [ids[0], "00-twin", ids[2]]) {
+    var r = remote(id, t, at: nowMs() + 1000)
+    r.meta = #"{"host":"\#(t)","via":"universal-clipboard"}"#
+    try s.applyRemote(r)
+    expect(try s.clip(id: id)?.meta == ["via": "universal-clipboard"], "how it came is kept")
+    expect(onDisk(path, traces(t)).isEmpty && !r.deleted, "received: nothing readable")
+    expect(try s.clip(id: id)?.text == t && s.blobs(id: id).isEmpty, "sealed, no rich text")
+    expect(try s.applyRemote(r) == nil, "the same version again changes nothing")
+  }
+
+  // Many, so that SQLite moves rows while their meta goes.
+  for i in 0..<400 {
+    let meta = ["host": "fossa\(i).example " + String(repeating: "h", count: (i * 53) % 700)]
+    try s.upsert(entry("Fossa captured \(i)", secret: true).with(meta: meta))
+    var r = remote("2-\(i)", "ghp_\(100_000 + i)q8ZtR2mVx7LpN4sKw9YbC3dF6hJ1gU")
+    r.meta = String(decoding: try JSONEncoder().encode(meta), as: UTF8.self)
+    try s.applyRemote(r)
+  }
+  try s.checkpoint()
+  let hosts = onDisk(path, (0..<400).map { Data("fossa\($0).example".utf8) })
+  expect(hosts.isEmpty, "\(hosts.count) hosts of new secrets readable")
+
+  let snap = PasteSnapshot(changeCount: 1, sourceApp: nil, payload: .text("739154", rich: []))
+  let code = try s.upsert(Watcher.build(snap)!)
+  try s.expireSoon(id: code)
+  _ = try s.upsert(Watcher.build(snap)!)
+  expect(try s.clip(id: code)?.pasted == true, "a pasted code still shows as pasted")
+
+  // kv: the label of a clip that is gone, and a "Not a secret" that no longer holds.
+  let e = "Echidna5labelled"
+  let labelled = try s.upsert(entry(e, secret: false))
+  expect(try s.labelUniversalClipboard(contentHash: hash(e), since: 0), "labelled")
+  expect(try s.kv("via:" + labelled) != nil, "by its id")
+  try s.delete(id: labelled)
+  try s.maintain(budgetMs: .max, full: true)  // as the app does: the plain clip itself goes (T09)
+  try gone(e, s.upsert(entry(e, secret: true)), "labelled, deleted, captured")
+  let allowed = try s.setSecret(id: s.upsert(entry(d, secret: true)), false)!
+  expect(try s.kv(Store.notSecretKey(hash(d))) != nil, "allowed")
+  try s.delete(id: allowed)
+  try s.maintain(budgetMs: .max, full: true)
+  try gone(d, s.upsert(entry(d, secret: true)), "allowed, deleted, copied as concealed")
+}
+
 /// A file as version 15 left it: plain secrets among clips that were added, grew and were deleted in
 /// between, so that SQLite moved rows from page to page. The same file each time.
 private func makeV15(_ path: String, _ secrets: [String]) throws {
@@ -193,6 +281,12 @@ private func makeV15(_ path: String, _ secrets: [String]) throws {
       }
     }
   }
+  // plain once, when it got these, and a label whose clip is gone
+  for (i, t) in secrets.enumerated() {
+    sql("INSERT INTO blobs VALUES('secret\(i)', 'public.html', CAST('<b>\(t)</b>' AS BLOB))")
+    sql("INSERT INTO kv VALUES('via:\(hash(t))', 'universal-clipboard')")
+  }
+  sql("UPDATE clips SET meta=json_object('host', substr(text, 1, 30)) WHERE id='secret1'")
 }
 
 /// Criterion 2: one open cleans a file with plain secrets, whatever their size, and the damaged copies
@@ -220,8 +314,10 @@ private func checkSealMigration(_ path: String) throws {
   let left = onDisk(path, needles)
   expect(left.isEmpty, "\(left.count) of \(needles.count) still readable after one open")
   for (i, t) in secrets.enumerated() {
-    expect(try s.clip(id: "secret\(i)")?.text == t, "secret \(i) reads back")
+    let c = try s.clip(id: "secret\(i)")
+    expect(c?.text == t && c?.meta == [:], "secret \(i) reads back")
   }
+  expect(try s.int("SELECT count(*) FROM blobs") == 0, "no rich text")
   let names = try FileManager.default.contentsOfDirectory(
     atPath: (path as NSString).deletingLastPathComponent)
   expect(!names.contains { $0.contains(".corrupt-") }, "damaged copies gone")

@@ -296,6 +296,7 @@ public final class Store: @unchecked Sendable {
     do {
       // Same pixels as a live clip: bump it through the conflict path, keep its bytes (T13).
       if let twin = try pixelTwin(c) { (c.contentHash, c.blobs) = (twin, []) }
+      let plainHash = c.contentHash
       let sealed = try sealed(&c)  // F12: a secret's text never reaches the file
       try run(
         """
@@ -331,9 +332,7 @@ public final class Store: @unchecked Sendable {
         ]
       ) { id = self.text($0, 0)! }
       try refreshSearchText(id: id)  // T26
-      // Text copied before it counted as a secret may have an embedding: secrets are never embedded.
-      if c.sensitive { try run("DELETE FROM embeddings WHERE clipId=?", [id]) }
-      if c.sensitive { exposed = try sealSecrets(id: id) }  // it was a plain clip
+      if c.sensitive { exposed = try sealSecrets(id: id, hash: plainHash) }  // it was a plain clip
       // Never on a secret row: a re-copy of text marked secret by hand still carries its rich text.
       for b in c.blobs {
         try run(
