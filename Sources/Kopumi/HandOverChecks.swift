@@ -1,6 +1,7 @@
 // A8 self-checks: a copy that Shortcuts started finishes its action before launchd's copy takes over.
 import Foundation
 import KopumiCore
+import Synchronization
 
 @MainActor
 func checkHandOver() async throws {
@@ -8,7 +9,7 @@ func checkHandOver() async throws {
   checkLeaving()
   try await withTempStores { store, _ in
     let saved = try await handOverCopy(store.path)
-    expect(saved == "saved\nleft\n", "the action first, then it leaves: \(saved)")
+    expect(saved == "1 clip\nsaved\nleft\n", "the action first, then it leaves: \(saved)")
     let clips = try store.recent(limit: 9)
     expect(
       clips.map(\.text) == ["from a shortcut"] && clips[0].sourceApp == "shortcuts",
@@ -53,7 +54,8 @@ private func checkLeaving() {
   expect(steps(true, alone: true) == ["start", "true"], "the switch's own copy doesn't wait")
 }
 
-/// This program as such a copy, in its own process: `waitForShortcuts` runs the app's event loop.
+/// This program as such a copy, in its own process: `waitForShortcuts` runs the app's event loop. It
+/// always ends by itself (`runHandOverCopy`), so reading to the end can't hang.
 private func handOverCopy(_ db: String?) async throws -> String {
   let p = Process()
   let out = Pipe()
@@ -68,21 +70,41 @@ private func handOverCopy(_ db: String?) async throws -> String {
   }.value
 }
 
+/// Seconds the child stays when it gets no action. Only broken code takes this long.
+private let handOverStay = 600.0
+
 /// The child's side: a Save Text action, as macOS would bring it, in a copy that is about to leave.
-/// It leaves because the action is done, never because 10 minutes are over: no tight time limit.
+/// What it prints doesn't depend on how busy the Mac is: the history is read at the moment the wait
+/// is over, and only then the action's own answer is waited for.
 @MainActor
 func runHandOverCopy() -> Never {
   let db = CommandLine.arguments.drop { $0 != "--check-hand-over" }.dropFirst().first
+  let start = ProcessInfo.processInfo.systemUptime
+  // also when the parent is gone
+  DispatchQueue.global().asyncAfter(deadline: .now() + handOverStay + 60) {
+    print("the action never ended")
+    fflush(stdout)
+    _exit(1)
+  }
+  let answer = Mutex("the action got no answer")
+  let answered = DispatchSemaphore(value: 0)
   Task.detached {
     let action = SaveTextIntent()
     action.text = "from a shortcut"
     do {
       _ = try await action.perform()
-      print("saved")
-    } catch { print(error) }
+      answer.withLock { $0 = "saved" }
+    } catch { answer.withLock { $0 = "\(error)" } }
+    answered.signal()
   }
-  let start = ProcessInfo.processInfo.systemUptime
-  waitForShortcuts(db: db, deviceId: "check", first: 600)
-  print(ProcessInfo.processInfo.systemUptime - start < 600 ? "left" : "the action wasn't counted")
+  waitForShortcuts(db: db, deviceId: "check", first: handOverStay)
+  let counted = ProcessInfo.processInfo.systemUptime - start < handOverStay
+  if let db {
+    let clips = try? Store(path: db, deviceId: "check", readOnly: true).recent(limit: 9).count
+    print("\(clips ?? 0) clip")
+  }
+  _ = answered.wait(timeout: .now() + handOverStay / 2)
+  print(answer.withLock { $0 })
+  print(counted ? "left" : "the action wasn't counted")
   exit(0)
 }
