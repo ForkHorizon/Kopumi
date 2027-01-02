@@ -9,6 +9,17 @@ import Synchronization
 /// so the app you're pasting into stays frontmost.
 final class KopumiPanel: NSPanel {
   override var canBecomeKey: Bool { true }
+
+  /// A3: an edited clip stays as typed: no curly quotes, long dashes or text replacements in code.
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    if let editor = responder as? NSTextView, editor.isEditable, !editor.isFieldEditor {
+      editor.isAutomaticQuoteSubstitutionEnabled = false
+      editor.isAutomaticDashSubstitutionEnabled = false
+      editor.isAutomaticTextReplacementEnabled = false
+      editor.isAutomaticSpellingCorrectionEnabled = false
+    }
+    return super.makeFirstResponder(responder)
+  }
 }
 
 /// Drag handle on the panel's bottom edge, right edge or bottom-right corner: a borderless
@@ -278,7 +289,11 @@ final class PanelController {
     if model.demo != nil, !PanelModel.demoAllows(code: code, flags: flags, chars: chars) {
       return true  // T35: nothing that works on stored clips
     }
-    if let ours = model.keepsTyping(code, flags) { return ours }  // T47
+    // A3: Esc, ↩ and the arrows belong to an input method while it composes
+    if model.pin.edit != nil, (panel.firstResponder as? NSTextView)?.hasMarkedText() == true {
+      return false
+    }
+    if let ours = model.editKey(code, flags) ?? model.keepsTyping(code, flags) { return ours }
     switch code {
     // T30: ⇧↑/⇧↓ pick rows for a queue, ⌥↑/⌥↓ reorder a running one
     case 125 where flags.contains(.shift): model.pickMove(1)
@@ -317,6 +332,7 @@ final class PanelController {
     case KeyLayout.rKey where flags.contains(.command):
       return model.retryInCloud() || model.startRename()  // T47: names the pin
     case KeyLayout.iKey where flags.contains(.command): return model.makeField()  // T47
+    case KeyLayout.eKey where flags.contains(.command): return model.startEdit()  // A3
     case KeyLayout.pKey where flags.contains(.control): model.togglePill("pinned")  // T25
     case KeyLayout.tKey where flags.contains(.control): model.togglePill("today")
     case KeyLayout.mKey where flags.contains(.option) && !flags.contains(.command):
@@ -373,11 +389,12 @@ final class PanelController {
     panel.contentView?.layoutSubtreeIfNeeded()
   }
 
-  /// Checks: the text of the field that has the keyboard, laid out off screen.
-  var focusedText: String? {
+  /// Checks: the field that has the keyboard (and its text), laid out off screen.
+  var focusedEditor: NSTextView? {
     layoutOffscreen()
-    return (panel.firstResponder as? NSTextView)?.string
+    return panel.firstResponder as? NSTextView
   }
+  var focusedText: String? { focusedEditor?.string }
 
   /// Below the text caret if the app exposes it, else at the mouse; kept on screen.
   private func placement(caret: CGRect?) -> NSRect {

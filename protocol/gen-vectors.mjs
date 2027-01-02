@@ -515,6 +515,19 @@ const scenarios = [
     { op: "applyRemote", record: rec({ id: I(2), v: 2, text: "x", ts: 20, dev: "dev-b", name: "old", nameAt: 20, pinned: true, pinnedAt: 20 }), now: 60, expectChanged: true },
   ], expect: { "dev-a": { live: [I(1)], rows: { [I(1)]: { name: "new", pinned: true } } } } },
 
+  { name: "an edit is a new clip that takes over the pin and the name; the old one is deleted after the undo window (A3)", devices: ["dev-a", "dev-b"], steps: [
+    { op: "upsertLocal", on: "dev-a", id: I(1), text: "1 Main Stret", now: 10 },
+    { op: "setName", on: "dev-a", id: I(1), name: "addr", now: 20 }, // pins it too
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 30, expectApplied: [I(1)] },
+    { op: "upsertLocal", on: "dev-a", id: I(2), text: "1 Main Street", now: 40 },
+    { op: "setPinned", on: "dev-a", id: I(2), pinned: true, now: 41 },
+    { op: "setName", on: "dev-a", id: I(2), name: "addr", now: 42 },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 50, expectApplied: [I(2)] }, // both for a moment, never neither
+    { op: "delete", on: "dev-a", id: I(1), now: 60 },
+    { op: "deliver", from: "dev-a", to: "dev-b", now: 70, expectApplied: [I(1)] },
+  ], expect: Object.fromEntries(["dev-a", "dev-b"].map((d) => [d, { live: [I(2)], rows: {
+    [I(1)]: { deleted: true, text: null, name: null }, [I(2)]: { text: "1 Main Street", name: "addr", pinned: true } }, pending: [] }])) },
+
   { name: "a +3 h clock: our clock moves at most 10 min ahead, an edit of its clip still wins (T10)", devices: ["dev-a"], steps: [
     up(1, "skewed", 10), { op: "ackSynced", ids: [I(1)] },
     { op: "applyRemote", record: rec({ id: I(1), text: "skewed", ts: 10 + H3, created: 10, dev: "dev-a", lastUsedBy: "dev-b", v: 2 }), now: 11, expectChanged: true },

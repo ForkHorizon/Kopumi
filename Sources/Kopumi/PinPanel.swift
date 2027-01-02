@@ -10,6 +10,10 @@ struct PinState {
   }
   var rename: Rename?
   var form: TemplateForm?  // TemplatePanel.swift
+  var edit: Edit?  // EditPanel.swift
+
+  /// One of them has the keyboard.
+  var isTyping: Bool { rename != nil || form != nil || edit != nil }
 }
 
 extension PanelModel {
@@ -97,6 +101,12 @@ struct RowMenu: View {
       Button(clip.name == nil ? "Name… (⌘R)" : "Rename… (⌘R)") {
         model.select(clip.id)
         _ = model.startRename()
+      }
+      if clip.isEditable {
+        Button("Edit… (⌘E)") {
+          model.select(clip.id)
+          _ = model.startEdit()
+        }
       }
       if clip.kind != .image, clip.kind != .files {
         Toggle(

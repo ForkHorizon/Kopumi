@@ -282,5 +282,6 @@ func snapshotPins(_ shoot: (PanelModel, String, NSAppearance.Name) throws -> Voi
     m.selection = m.clips.firstIndex { $0.id == addr }!
     _ = m.startRename()
     try shoot(m, "rename-light", .aqua)
+    try snapshotEdit(shoot)  // A3
   }
 }

@@ -135,15 +135,20 @@ extension Store {
         contentHash: contentHash(prefix: "text", data: Data(text.utf8))), now: now)
     try setTemplate(id: new, true, now: now)
     if let name = c.name { try setName(id: new, name, now: now) }
-    let old = templateKey(c.id, "")
+    try copyTemplateValues(from: c.id, to: new)
+    try saveTemplateValue(new, field, value)
+    try delete(id: c.id, now: now)  // last: a crash before it leaves both, never neither
+    return new
+  }
+
+  /// What the fields of `id` were last filled with, for the clip that takes its place.
+  func copyTemplateValues(from id: String, to new: String) throws {
+    let old = templateKey(id, "")
     try run(
       """
       INSERT OR REPLACE INTO kv(key, value) SELECT ?1 || substr(key, ?2), value FROM kv
         WHERE key >= ?3 AND key < ?4
-      """, [templateKey(new, ""), old.count + 1, old, "tpl:\(c.id);"])
-    try saveTemplateValue(new, field, value)
-    try delete(id: c.id, now: now)  // last: a crash before it leaves both, never neither
-    return new
+      """, [templateKey(new, ""), old.count + 1, old, "tpl:\(id);"])
   }
 
   /// A value that looks like a secret isn't kept.

@@ -312,7 +312,7 @@ public final class Store: @unchecked Sendable {
           lastUsedAt=max(excluded.updatedAt, clips.lastUsedAt + 1),
           updatedAt=max(excluded.updatedAt, clips.updatedAt + 1),
           lastUsedBy=excluded.lastUsedBy, sourceApp=excluded.sourceApp,
-          copiedAt=excluded.copiedAt,  -- T27: a re-copy is a copy (touch, a paste, never sets it)
+          copiedAt=iif(?, clips.copiedAt, excluded.copiedAt),  -- T27: a re-copy; not an edit (A3)
           -- T23: plain text stored before codes counted becomes a code when copied as one (a pinned
           -- twin stays plain, see notSecretApplied; a secret stays masked)
           kind=CASE WHEN excluded.kind='otp' AND clips.sensitive=0 THEN 'otp' ELSE clips.kind END,
@@ -330,7 +330,7 @@ public final class Store: @unchecked Sendable {
           id, t, t, t, deviceId, c.kind.rawValue, c.sourceApp, c.text, sealed, meta, c.contentHash,
           c.sensitive, c.sensitive ? now + (c.kind == .otp ? Self.otpTTL : Self.sensitiveTTL) : nil,
           c.derivedFrom,
-          c.sensitive ? c.title : nil, deviceId, c.pixelKey, now,
+          c.sensitive ? c.title : nil, deviceId, c.pixelKey, c.copiedAt ?? now, c.copiedAt != nil,
         ]
       ) { id = self.text($0, 0)! }
       try refreshSearchText(id: id)  // T26
