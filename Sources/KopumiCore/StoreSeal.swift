@@ -82,6 +82,7 @@ extension Store {
   /// that became one, a row of an older version. Its text is sealed, if there is a key; its rich text,
   /// embedding and meta go. Call in a transaction. True if there was any: then `shredPlain`.
   func sealSecrets(id: String? = nil, hash: String? = nil) throws -> Bool {
+    if let id, let hash { dropUpgradeCopies(holding: id, hash: hash) }  // F4: plain in there
     var found = try hash.map(forgetHash) ?? false
     let secrets = "FROM clips WHERE sensitive=1 AND deleted=0 AND (?1 IS NULL OR id=?1)"
     try run("DELETE FROM embeddings WHERE clipId IN (SELECT id \(secrets))", [id])

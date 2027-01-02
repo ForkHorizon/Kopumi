@@ -236,6 +236,8 @@ func checkMigrateCopy(path: String) throws {
   print(
     "user_version \(try count(s, "PRAGMA user_version")), open+migrate \(ms) ms, live \(live1),"
       + " searchText \(filled), on secrets/tombstones \(leaked), clips_tri rows \(tri)")
+  let size = try? FileManager.default.attributesOfItem(atPath: path + ".before-upgrade")[.size]
+  print("copy before the upgrade (F4): \(size.map { "\($0) bytes" } ?? "none")")
   expect(leaked == 0 && tri == filled, "index matches searchText, no secret indexed")
 }
 
