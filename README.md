@@ -108,6 +108,8 @@ Three actions in Apple's Shortcuts app, listed under Kopumi:
 
 The first two work only with Settings → Agent access → "Allow Shortcuts to read the history" on (off by default). They follow the same rules as agents: the same time window and "Only pinned clips", nothing while Kopumi is paused, never secrets, one-time codes or clips from ignored, password-manager and banking apps, and secrets inside other clips become `[redacted:api-key]`. Pictures, files and texts over 1 MB are left out. Each read shows the menu-bar dot and a line "Shortcuts" in the log.
 
+With "Open at login" on and Kopumi quit, macOS starts a copy of its own for the action. That copy runs the action first, without an icon, capture or key tap, and then hands over to launchd's copy (`HandOver.swift`). While it waits it holds `running.lock`, so only one copy has the history open. Nothing tells a copy why it was started, so one that doesn't become the front app waits 3 seconds for an action before it hands over.
+
 A shortcut runs from a terminal too:
 
 ```sh

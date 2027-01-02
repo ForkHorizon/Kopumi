@@ -48,10 +48,13 @@ func checkShortcuts() async throws {
 
 /// Off by default, and the real settings reach it (only this process sees the argument domain).
 private func checkShortcutsSwitch() {
+  let suite = "kopumi-check-shortcuts-\(UUID())"
+  let fresh = UserDefaults(suiteName: suite)!
+  defer { fresh.removePersistentDomain(forName: suite) }
+  expect(!Prefs.shortcutsAccess(fresh), "off by default")
   let d = UserDefaults.standard
   let was = d.volatileDomain(forName: UserDefaults.argumentDomain)
   defer { d.setVolatileDomain(was, forName: UserDefaults.argumentDomain) }
-  expect(!Prefs.shortcutsAccess, "off by default")
   d.setVolatileDomain([Prefs.shortcutsAccessKey: true], forName: UserDefaults.argumentDomain)
   expect(Prefs.shortcutsAccess, "the switch in Settings")
   expect(
@@ -144,10 +147,12 @@ private func checkShortcutSaves(_ access: ShortcutsAccess, _ store: Store) async
   expect(
     hello.count == 1 && hello[0].kind == .text && hello[0].sourceApp == "shortcuts"
       && !hello[0].sensitive, "saved: \(hello)")
+  let old = hello[0].lastUsedAt - 60_000
+  try store.run("UPDATE clips SET lastUsedAt=? WHERE id=?", [old, hello[0].id])
   try await access.save("hello")
   let again = try clips("hello")
   expect(again.map(\.id) == hello.map(\.id), "the same text is one clip: \(again)")
-  expect(again[0].lastUsedAt >= hello[0].lastUsedAt, "and the newest")
+  expect(again[0].lastUsedAt > old, "used again just now")
 
   let password = "ghp_" + String(repeating: "c", count: 36)
   try await access.save(password)

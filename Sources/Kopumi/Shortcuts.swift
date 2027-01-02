@@ -13,7 +13,7 @@ struct RecentClipsIntent: AppIntent {
   @Parameter(title: "How many", default: 1, inclusiveRange: (1, 50)) var count: Int
 
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
-    .result(value: try await ShortcutsAccess.running().recent(n: count))
+    .result(value: try await ShortcutsAccess.run { [count] in try await $0.recent(n: count) })
   }
 }
 
@@ -26,7 +26,8 @@ struct FindClipsIntent: AppIntent {
   @Parameter(title: "How many", default: 10, inclusiveRange: (1, 30)) var count: Int
 
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
-    .result(value: try await ShortcutsAccess.running().find(query, n: count))
+    .result(
+      value: try await ShortcutsAccess.run { [query, count] in try await $0.find(query, n: count) })
   }
 }
 
@@ -38,7 +39,7 @@ struct SaveTextIntent: AppIntent {
   @Parameter(title: "Text") var text: String
 
   func perform() async throws -> some IntentResult {
-    try await ShortcutsAccess.running().save(text)
+    try await ShortcutsAccess.run { [text] in try await $0.save(text) }
     return .result()
   }
 }

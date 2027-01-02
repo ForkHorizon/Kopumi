@@ -24,6 +24,12 @@ actor ShortcutsAccess {
   private static let seconds = 20.0
 
   @MainActor private static var shared: ShortcutsAccess?
+  private static let notRunning: @MainActor @Sendable () throws -> ShortcutsAccess = {
+    throw ShortcutsError.notRunning
+  }
+  /// Makes `shared` at the first action, for a copy that is about to leave (HandOver.swift).
+  @MainActor static var open = notRunning
+  @MainActor static var wait = HandOverWait(now: 0)
 
   private let capturer: Capturer
   private let allowed: @Sendable () -> Bool
@@ -50,9 +56,20 @@ actor ShortcutsAccess {
       capturer: capturer, onRead: { AgentAccess.shared.shortcutRead() }, onSaved: onSaved)
   }
 
-  @MainActor static func running() throws -> ShortcutsAccess {
-    guard let shared else { throw ShortcutsError.notRunning }
-    return shared
+  /// Every action goes through here.
+  @MainActor static func run<T: Sendable>(
+    _ action: @Sendable (ShortcutsAccess) async throws -> T
+  ) async throws -> T {
+    wait.began()
+    defer { wait.ended(now: ProcessInfo.processInfo.systemUptime) }
+    let access = try shared ?? open()
+    shared = access
+    return try await action(access)
+  }
+
+  @MainActor static func close() {
+    shared = nil
+    open = notRunning
   }
 
   func recent(n: Int) async throws -> [String] {

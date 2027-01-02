@@ -49,7 +49,8 @@ enum Prefs {
   static let shortcutsAccessKey = "shortcutsAccess"  // A8: Shortcuts may read; default off
 
   static var agentAccess: Bool { UserDefaults.standard.bool(forKey: agentAccessKey) }
-  static var shortcutsAccess: Bool { UserDefaults.standard.bool(forKey: shortcutsAccessKey) }
+  static var shortcutsAccess: Bool { shortcutsAccess(.standard) }
+  static func shortcutsAccess(_ d: UserDefaults) -> Bool { d.bool(forKey: shortcutsAccessKey) }
   static var agentWindowHours: Int { int(agentWindowKey, 24) }
   static var agentPinsOnly: Bool { UserDefaults.standard.bool(forKey: agentPinsOnlyKey) }
   static var maxItems: Int { int(maxItemsKey, 500) }

@@ -53,7 +53,8 @@ enum Autostart {
   }
 
   /// Before the database is opened. True: another copy is or will be running, so this one must exit.
-  static func handOver(lock path: String) -> Bool {
+  /// `wait`: called before leaving, with true when this copy alone may open the history.
+  @MainActor static func handOver(lock path: String, wait: (Bool) -> Void) -> Bool {
     guard getppid() == 1 else { return false }  // from a terminal (run.sh): stay there
     let managed = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == label
     let change = change(CommandLine.arguments)
@@ -78,6 +79,18 @@ enum Autostart {
     }
     guard change != false, isOn else { return false }
     if old { try? SMAppService.mainApp.unregister() }
+    return leave(change: change, alone: alone, wait: wait, start: startAgent)
+  }
+
+  /// The copy that makes the switch's change was opened by Kopumi itself: nothing to wait for. Any
+  /// other may have been opened by Shortcuts, for an action that only this process gets.
+  static func leave(change: Bool?, alone: Bool, wait: (Bool) -> Void, start: () -> Bool) -> Bool {
+    if change == nil { wait(alone) }
+    return start()
+  }
+
+  /// launchd's copy waits for the lock, so until this one has exited.
+  private static func startAgent() -> Bool {
     let start = Process()
     start.executableURL = URL(fileURLWithPath: "/bin/launchctl")
     start.arguments = ["kickstart", "gui/\(getuid())/\(label)"]
