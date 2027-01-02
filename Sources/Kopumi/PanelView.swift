@@ -92,11 +92,7 @@ struct PanelView: View {
   private var search: some View {
     VStack(spacing: 10) {
       HStack(spacing: 10) {
-        FilterPills(model: model)  // T25: the magnifier, then the pills
-        TextField("Search by words or meaning", text: $model.query)
-          .textFieldStyle(.plain).font(.system(size: 17))
-          .focused($field, equals: .search)
-        FilterHint(model: model)
+        SearchField(model: model, field: $field)  // T25 (PanelFilters.swift)
         targetIcon
         Button(action: model.openSettings) { Image(systemName: "gearshape") }
           .buttonStyle(.plain).foregroundStyle(Theme.muted).help("Settings (⌘,)")
@@ -134,6 +130,8 @@ struct PanelView: View {
         [("esc", "Cancel")]
       } else if model.pin.rename != nil {
         [("↩", "Save name"), ("esc", "Cancel")]
+      } else if model.pin.naming != nil {
+        [("↩", "Save search"), ("esc", "Cancel")]
       } else if model.pin.edit != nil {
         [("⌘↩", "Save"), ("esc", "Cancel")]
       } else if let form = model.pin.form {
@@ -193,14 +191,14 @@ struct PanelView: View {
     if !model.armed,
       let held = heldHints(
         model.trust.heldModifier, plain: plain, chips: !model.chips.isEmpty,
-        markdown: model.markdownHint, source: model.sourceHints)
+        markdown: model.markdownHint, source: model.sourceHints + model.saveHint)
     {
       return held
     }
     return [("↩", plans.map { pasteHint(app: model.targetName, $0.main) } ?? "Paste")]
       + (plain.map { [("⌥↩", $0.label.capitalizedFirst)] } ?? [])
       + (model.plainTip ? [ChordPaste.tip] : [])  // T31
-      + model.sourceHints  // T33
+      + model.sourceHints + model.saveHint  // T33, A4
       + (model.chips.isEmpty ? [] : [("⌥1–3", "Paste part")])
       + (model.markdownHint.map { [("⌥M", $0)] } ?? [])  // T32
       + (model.selected?.kind == .otp ? [("⌘K", "Keep")] : [])  // T23: it then syncs
@@ -256,7 +254,8 @@ struct PanelView: View {
     } else if let c = model.selected {
       Preview(clip: c, model: model)
     } else {
-      Text(model.query.isEmpty ? "Nothing copied yet" : "No matches").foregroundStyle(Theme.muted)
+      Text(model.searched.isEmpty ? "Nothing copied yet" : "No matches")
+        .foregroundStyle(Theme.muted)
     }
   }
 

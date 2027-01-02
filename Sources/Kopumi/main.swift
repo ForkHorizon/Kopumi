@@ -51,6 +51,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkVectorIndex()
       try await checkUserActionsFlow()  // T44
       try await checkEditor()  // A3 (EditChecks.swift)
+      try await checkNameField()  // A4 (SavedSearchChecks.swift)
       try await checkAgentServer()  // T45
       try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)
@@ -70,6 +71,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     try snapshotSource(to: CommandLine.arguments[i + 1])  // T33
     try snapshotCopyActions(to: CommandLine.arguments[i + 1])  // T34
     try snapshotAgents(to: CommandLine.arguments[i + 1])  // T45
+    try snapshotSaved(to: CommandLine.arguments[i + 1])  // A4
     exit(0)
   } catch {
     print("snapshot failed:", error)

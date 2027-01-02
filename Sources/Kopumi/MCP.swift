@@ -122,7 +122,7 @@ enum MCP {
       tool(
         "search",
         "Search the user's clipboard history by words and by meaning. The query also takes "
-          + "type:url, app:safari, from:github, today, yesterday, pinned, and - to exclude.",
+          + "type:url, app:safari, from:github, today, yesterday, week, pinned, and - to exclude.",
         [
           "query": prop("string", "What to look for"), "kind": kind, "app": app,
           "today": prop("boolean", "Only clips used today"), "limit": limit(10, 30),

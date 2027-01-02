@@ -54,6 +54,12 @@ The clipboard is put back as it was, and the fixed text is never saved as a clip
 
 ⌘E in the panel turns the preview of a text clip into an editor: ⌘↩ saves, esc cancels, ↩ types a new line. The edited text is a new clip that keeps the pin, the name and the template flag (a clip's text never changes, see [SYNC.md](protocol/SYNC.md)); the old one is deleted after the undo window, so ⌘Z right after brings it back. Secrets, one-time codes, pictures and files can't be edited. A text that now looks like a password is stored as one, after the editor has said so.
 
+### Saved searches
+
+⌘D in the panel saves the current search (filters and words) under a name, up to nine, on this Mac only. With nothing typed they are listed under the search field: ⌃1–9 or a click opens one, the same key again clears it, a right-click deletes it. If macOS uses ⌃1–9 to switch desktops (System Settings → Keyboard → Keyboard Shortcuts → Mission Control), it takes those keys first.
+
+A saved search is a live list: it always shows what matches now, such as `type:url app:safari week`. `week` is a filter like `today`: last used in the last 7 days, today included. To search for the word itself, type `"week"`.
+
 ### Your own actions
 
 In the panel, ⇥ then type to ask something about the clip: ↩ asks the model on this Mac, ⌥↩ your cloud CLI. ⌘S on the answer keeps the prompt as an action. ⌘⇧1–9 run the first nine actions from anywhere in the panel; macOS takes ⌘⇧3, 4 and 5 for screenshots first, unless you turn those off. The actions you use most for this kind of clip in this app come first.
