@@ -51,6 +51,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkVectorIndex()
       try await checkUserActionsFlow()  // T44
       try await checkAgentServer()  // T45
+      try await checkShortcuts()  // A8 (ShortcutChecks.swift)
       try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)
     } catch {
@@ -472,6 +473,7 @@ watcher.onChange = {
 watcher.start()
 access.start()
 startAgentAccess()  // T45 (AgentAccess.swift)
+ShortcutsAccess.start(capturer: capturer, onSaved: { watcher.onChange() })  // A8
 let screenshots = Screenshots(capturer: capturer)
 screenshots.onChange = watcher.onChange
 screenshots.start()

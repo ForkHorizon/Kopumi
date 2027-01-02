@@ -80,6 +80,8 @@ final class AgentAccess: ObservableObject {
 
   @Published private(set) var consent = AgentConsent()
   @Published private(set) var problem: String?
+  /// A8: reads by Shortcuts, which has no entry in `consent`: Settings reads its log again.
+  @Published private(set) var shortcutReads = 0
   private let defaults: UserDefaults
   private var server: AgentServer?
   private var makeServer: () throws -> AgentServer? = { nil }
@@ -133,6 +135,11 @@ final class AgentAccess: ObservableObject {
       if !shown { consent.answered(nil) }
     }
     return v
+  }
+
+  func shortcutRead() {
+    shortcutReads += 1
+    onServed()
   }
 
   func closed(_ conn: Int) { consent.closed(conn) }

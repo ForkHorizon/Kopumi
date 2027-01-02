@@ -46,8 +46,10 @@ enum Prefs {
   static let agentAccessKey = "agentAccess"  // T45: AI agents may ask over MCP; default off
   static let agentWindowKey = "agentWindowHours"  // T45: 1, 24 (default) or 168
   static let agentPinsOnlyKey = "agentPinsOnly"
+  static let shortcutsAccessKey = "shortcutsAccess"  // A8: Shortcuts may read; default off
 
   static var agentAccess: Bool { UserDefaults.standard.bool(forKey: agentAccessKey) }
+  static var shortcutsAccess: Bool { UserDefaults.standard.bool(forKey: shortcutsAccessKey) }
   static var agentWindowHours: Int { int(agentWindowKey, 24) }
   static var agentPinsOnly: Bool { UserDefaults.standard.bool(forKey: agentPinsOnlyKey) }
   static var maxItems: Int { int(maxItemsKey, 500) }
