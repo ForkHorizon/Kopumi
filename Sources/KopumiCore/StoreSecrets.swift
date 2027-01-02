@@ -85,7 +85,10 @@ extension Store {
           "INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [Self.notSecretKey(row.hash), "1"])
       }
       try run("COMMIT")
-      if secret { shredPlain() }
+      if secret {
+        shredPlain()
+        dropUpgradeCopies()  // F4
+      }
       return out
     } catch {
       try? run("ROLLBACK")

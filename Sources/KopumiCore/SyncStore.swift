@@ -119,11 +119,7 @@ extension Store {
   /// of the same content and that took its send over (T38, `takeSend`), returns our clip.
   @discardableResult
   public func applyRemote(_ remote: SyncRecord, now: Int64 = nowMs()) throws -> SyncRecord? {
-    // A clock far ahead elsewhere: noted once for Sync settings; ours moves at most 10 min.
-    if remote.updatedAt - now > Hlc.maxAhead {
-      try setKV(Self.clockSkewKey, String(remote.updatedAt - now))
-    }
-    if hlc.observe(remote.updatedAt, now: now) { try saveClock() }
+    try observe(remote.updatedAt, now: now)
     // Another device may not flag what this one does: a secret is stored as one and never pushed.
     // ⌘U "Not a secret" on this Mac holds for the copy coming back from another device too.
     let kind =
@@ -191,12 +187,21 @@ extension Store {
       }
       try run("COMMIT")
       if exposed || (secret && absorbed != nil) { shredPlain() }
+      if remote.deleted, r.deleted {  // F4
+        dropUpgradeCopies(holding: r.id, hash: r.contentHash, or: local?.deleted == false)
+      }
       if push, hlc.used(t) { try saveClock() }
       return took ?? r
     } catch {
       try? run("ROLLBACK")
       throw error
     }
+  }
+
+  /// A clock far ahead elsewhere: noted once for Sync settings; ours moves at most 10 min.
+  private func observe(_ stamp: Int64, now: Int64) throws {
+    if stamp - now > Hlc.maxAhead { try setKV(Self.clockSkewKey, String(stamp - now)) }
+    if hlc.observe(stamp, now: now) { try saveClock() }
   }
 
   /// The other live clip here with the same content.

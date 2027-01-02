@@ -120,6 +120,7 @@ actor Capturer {
   /// Idle maintenance or "Compact now" (T09), on this actor's connection, never the main one.
   func maintain(budgetMs: Int, full: Bool = false, stop: @Sendable () -> Bool = { false }) {
     let t0 = uptimeMs()
+    store.dropUpgradeCopies(olderThan: Prefs.maxAgeDays)  // F4
     do {
       let steps = try store.maintain(budgetMs: budgetMs, full: full, stop: stop)
       print("maintenance: \(steps.joined(separator: ", ")) in \(uptimeMs() - t0) ms")

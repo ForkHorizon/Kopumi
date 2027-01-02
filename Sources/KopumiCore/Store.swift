@@ -7,6 +7,8 @@ public struct DBError: LocalizedError, Sendable {
   let message: String
   /// SQLite's primary result code (SQLITE_CORRUPT, SQLITE_BUSY, …); 0 when not from SQLite.
   public var code: Int32 = 0
+  /// F4: the history was refused before anything in it was changed.
+  public var refused: Refused?
 
   public init(message: String, code: Int32 = 0) {
     self.message = message
@@ -48,7 +50,8 @@ public final class Store: @unchecked Sendable {
   /// Every local version stamp comes from here (T10), shared with the other connection to this file.
   public private(set) var hlc = Hlc(0)
 
-  /// Append-only (frozen by checkMigrationsFrozen): index i upgrades user_version i → i+1.
+  /// Append-only (frozen by checkMigrationsFrozen): index i upgrades user_version i → i+1. Never change
+  /// text, title, ocr, sensitive or deleted in one: a restored copy's search index is empty then (F4).
   public static let migrations = [
     // v1: enrichment (OCR, title, embeddings) + FTS over text/title/ocr
     """
@@ -199,21 +202,28 @@ public final class Store: @unchecked Sendable {
       FROM clips WHERE deleted=0;
     """
 
-  /// `readOnly` (`Kopumi --diagnostics`): no setup, no migration, never a write.
-  public init(path: String, deviceId: String, readOnly: Bool = false) throws {
+  /// Only a connection, whatever the file's version (StoreUpgradeCopy.swift).
+  init(raw path: String, deviceId: String = "", flags: Int32 = SQLITE_OPEN_READWRITE) throws {
     self.deviceId = deviceId
     self.path = path
-    if readOnly {
-      guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-        throw error()
-      }
-      sqlite3_busy_timeout(db, 3000)
-      addSourceMatch()
-      return
-    }
-    guard sqlite3_open(path, &db) == SQLITE_OK else { throw error() }
+    guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK else { throw error() }
     sqlite3_busy_timeout(db, 3000)  // the other connection's write: wait, don't fail
     addSourceMatch()  // T33: `from:`
+  }
+
+  /// `readOnly` (`Kopumi --diagnostics`): no setup, no migration, never a write. F4: a file of a newer
+  /// version is refused; without `upgrade` an older one too. `migrations`: checks play other versions.
+  public convenience init(
+    path: String, deviceId: String, readOnly: Bool = false, upgrade: Bool = true,
+    migrations: [String] = Store.migrations
+  ) throws {
+    if readOnly {
+      try self.init(raw: path, deviceId: deviceId, flags: SQLITE_OPEN_READONLY)
+      try refuseNewer(than: migrations.count)
+      return
+    }
+    try Self.prepareUpgrade(path, to: migrations.count, allowed: upgrade)
+    try self.init(raw: path, deviceId: deviceId, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
     // auto_vacuum here takes effect on a new file only (an old one: enableIncrementalVacuum).
     // secure_delete=ON (T08). FAST also passes T09's raw-bytes check; ON is kept as the safer one.
     // ponytail: mmap 64 MB, Mac only; a file truncated under the map can SIGBUS.
@@ -247,7 +257,7 @@ public final class Store: @unchecked Sendable {
       """)
     var version = 0
     try run("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
-    for (i, sql) in Self.migrations.enumerated() where i >= version {
+    for (i, sql) in migrations.enumerated() where i >= version {
       try exec("BEGIN; \(sql) PRAGMA user_version = \(i + 1); COMMIT;")
     }
     // No index work on a normal launch (the triggers keep it honest; Capturer.checkIndex verifies
@@ -257,7 +267,7 @@ public final class Store: @unchecked Sendable {
     hlc = try Hlc.shared(path: path) { Int64(try kv("hlc") ?? "") ?? 0 }
     try setUpSubstring()  // T26 (Search.swift): may ask for a reindex
     let reindexPending = try kv(Self.reindexPendingKey) != nil
-    if version < Self.migrations.count || reindexPending {
+    if version < migrations.count || reindexPending {
       try reindex()
       try setKV(Self.reindexPendingKey, nil)
       try checkpoint()
@@ -268,14 +278,6 @@ public final class Store: @unchecked Sendable {
   }
 
   deinit { sqlite3_close_v2(db) }
-
-  /// Moves the WAL into the database and empties it: deleted text no longer lingers there.
-  public func checkpoint() throws {
-    var busy = false
-    try run("PRAGMA wal_checkpoint(TRUNCATE)") { busy = sqlite3_column_int($0, 0) != 0 }
-    // A reader on the other connection: the WAL keeps old pages until the next checkpoint.
-    if busy { print("checkpoint: busy, WAL not emptied yet") }
-  }
 
   /// Search index = live, non-secret clips, from scratch. O(history).
   public func reindex() throws {

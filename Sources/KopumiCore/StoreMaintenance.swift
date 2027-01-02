@@ -13,7 +13,7 @@ extension Store {
   /// Hard-deletes expired secrets (`dropExpiredSecrets`) and tombstones clips beyond `maxItems`.
   /// Retention is per device, so these tombstones stay local (a phone keeping 500 clips must not
   /// delete a Mac's 5000).
-  /// `maxAgeDays` (T27, Forget.swift): age retention too, local in the same way.
+  /// `maxAgeDays` (T27, Forget.swift): age retention too, local in the same way, and for F4's copies.
   public func prune(maxItems: Int, maxAgeDays: Int = 0, now: Int64 = nowMs()) throws {
     try dropExpiredSecrets(now: now)
     try tombstone(
@@ -21,6 +21,7 @@ extension Store {
         id IN (SELECT id FROM clips WHERE deleted=0 AND pinned=0 ORDER BY lastUsedAt DESC LIMIT -1 OFFSET ?)
         """, [maxItems], now: now, sync: false)
     try pruneByAge(days: maxAgeDays, now: now)
+    dropUpgradeCopies(olderThan: maxAgeDays, now: now)
   }
 
   /// Hard-deletes expired secrets (on every capture, so a re-copy starts fresh) and shreds them:
@@ -45,6 +46,7 @@ extension Store {
   /// one must never become pending).
   public func delete(id: String, now: Int64 = nowMs()) throws {
     try tombstone(where: "id=? AND deleted=0", [id], now: now)
+    dropUpgradeCopies()  // F4
   }
 
   /// `sync: false` = local-only (localOnly=1, never pushed); `maintain` purges those at once and
@@ -79,12 +81,8 @@ extension Store {
   /// text is gone (F12): secure_delete zeroes what is freed, but when SQLite moves rows between pages
   /// it may leave copies in a page's unused part. False if there isn't enough free disk.
   func rebuild(_ why: String) throws -> Bool {
-    let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
-    let free =
-      (try? URL(fileURLWithPath: path).deletingLastPathComponent()
-        .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        .volumeAvailableCapacityForImportantUsage) ?? 0
-    guard Int64(free) > Int64(size) * 2 else {
+    let (size, free) = Self.room(for: path)
+    guard free > size * 2 else {
       print("\(why): skipped, \(free) bytes free for a \(size)-byte database")
       return false
     }
@@ -133,6 +131,14 @@ extension Store {
     }
   }
 
+  /// Moves the WAL into the database and empties it: deleted text no longer lingers there.
+  public func checkpoint() throws {
+    var busy = false
+    try run("PRAGMA wal_checkpoint(TRUNCATE)") { busy = sqlite3_column_int($0, 0) != 0 }
+    // A reader on the other connection: the WAL keeps old pages until the next checkpoint.
+    if busy { print("checkpoint: busy, WAL not emptied yet") }
+  }
+
   /// Right after Clear History or an expired secret: 50 ms of vacuum, then the WAL is emptied.
   public func shred() throws {
     let t0 = uptimeMs()
@@ -147,6 +153,7 @@ extension Store {
     budgetMs: Int, full: Bool = false, now: Int64 = nowMs(), clock: () -> Int64 = uptimeMs,
     stop: () -> Bool = { false }
   ) throws -> [String] {
+    dropUpgradeCopies(olderThan: 0, now: now)  // F4
     let t0 = clock()
     func over() -> Bool { clock() - t0 >= Int64(budgetMs) || stop() }
     var done: [String] = []
@@ -267,7 +274,9 @@ extension Store {
   ) {
     let fm = FileManager.default
     let marker = path + ".needs-repair"
-    if !fm.fileExists(atPath: marker) {
+    if fm.fileExists(atPath: marker) {  // F4: not one of a newer version, if that can be read
+      if let file = try? look(path) { try file.refuseNewer(than: migrations.count) }
+    } else {
       do { return (try Store(path: path, deviceId: deviceId), false) } catch let e as DBError
         where e.isCorrupt
       {}  // damaged: repair below; anything else (busy, disk, permissions) is rethrown
@@ -287,17 +296,18 @@ extension Store {
       }
     }
     sqlite3_close_v2(old)
-    let store: Store
-    if let salvaged = try? Store(path: path, deviceId: deviceId),
-      (try? salvaged.int("SELECT count(*) FROM clips")) != nil
-    {
-      store = salvaged
-    } else {
+    // Before the open: that may refuse for now (F4, no room for the copy), and the next one is no repair.
+    try? Store(raw: path).deleteKV(prefix: "cursor:")
+    var salvaged: Store?
+    do {
+      let s = try Store(path: path, deviceId: deviceId)
+      _ = try s.int("SELECT count(*) FROM clips")
+      salvaged = s
+    } catch let e as DBError where e.refused != nil { throw e } catch {
       for ext in ["", "-wal", "-shm"] { try? fm.removeItem(atPath: path + ext) }
-      store = try Store(path: path, deviceId: deviceId)
     }
+    let store = try salvaged ?? Store(path: path, deviceId: deviceId)
     try store.reindex()
-    try store.deleteKV(prefix: "cursor:")
     return (store, true)
   }
 }

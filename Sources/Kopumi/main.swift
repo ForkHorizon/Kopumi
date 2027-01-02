@@ -18,6 +18,7 @@ if CommandLine.arguments.contains("--check") {
       try checkAutostart()
       try await checkDataKept()  // (DataChecks.swift)
       try await checkSealing()  // F12 (SealChecks.swift)
+      try checkUpgrades()  // F4 (UpgradeChecks.swift)
       try runChecks()
       try checkOTP()  // T23
       try await checkSuggestions()  // T24
@@ -184,7 +185,7 @@ do {
   if Autostart.handOver(lock: dir.appendingPathComponent("running.lock").path) { exit(0) }
   let path = dir.appendingPathComponent("kopumi.sqlite").path
   Store.secrets.withLock { $0 = SyncKeychain.mac.historyKey() }  // F12, before any connection
-  (store, historyRepaired) = try Store.openRepairing(path: path, deviceId: deviceId)
+  (store, historyRepaired) = try openHistory(path, deviceId: deviceId)  // F4 (UpgradeAlerts.swift)
   capturer = Capturer(store: try Store(path: path, deviceId: deviceId))
 } catch {
   quitWithoutHistory(error)  // not even an empty one (disk, permissions)
