@@ -96,6 +96,8 @@ actor Capturer {
 
   /// An image clip's picture, read on this connection, not the main one (panel previews, T13).
   func picture(id: String) -> Data? { pictureData((try? store.blobs(id: id)) ?? []) }
+  /// A7: a clip as it is now and all its bytes, for a drag.
+  func clipAndBlobs(id: String) -> (clip: Clip, blobs: [Blob])? { try? store.clipAndBlobs(id: id) }
   /// T32: the HTML/RTF a Markdown conversion reads.
   func richBlobs(id: String) -> [Blob] {
     ((try? store.blobs(id: id)) ?? []).filter {

@@ -58,6 +58,7 @@ func runChecks() throws {
   try checkTemplates()  // T47
   try checkEdit()  // A3 (EditChecks.swift)
   try checkSavedSearches()  // A4 (SavedSearchChecks.swift)
+  try checkDragOut()  // A7 (DragChecks.swift)
   try checkUserActions()  // T44 (UserActionChecks.swift)
   try checkMCP()  // T45 (AgentChecks.swift)
   // the installed app's numbers (its own defaults domain), else this binary's

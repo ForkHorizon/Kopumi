@@ -71,6 +71,7 @@ final class PanelModel: ObservableObject {
   var readEdit: @Sendable (EditTarget) -> EditTarget? = EditTarget.now  // checks swap it
   var demo: [Clip]?  // T35: the practice's clips, shown instead of history (Practice.swift)
   let trust = TrustCues()  // T19: app names/icons, the held modifier (TrustCues.swift)
+  lazy var drag = DragOut(model: self)  // A7: a row dragged out of the panel
   var close: () -> Void = {}
   var pasteIntoField: () -> Void = {}  // T44: ⌘V in the Ask row or the save form
   var isOpen: () -> Bool = { false }
@@ -129,6 +130,7 @@ final class PanelModel: ObservableObject {
   /// computed off the main thread: no database read here.
   func reset(prewarmed p: Prewarmed? = nil) {
     disarm()
+    drag.opened()
     hovered = nil
     noPicture = []  // a picture still downloading then may be here at the next open
     cloudThumbs = [:]
@@ -253,7 +255,7 @@ final class PanelModel: ObservableObject {
       if delta == 0 { pasteIntoField() }
       return
     }
-    guard !clips.isEmpty else { return }
+    guard !clips.isEmpty, !drag.active else { return }
     resetAction()  // ⌘ up pastes the clip, so no AI result or prompt may stay on screen
     focus = .clips
     let to = max(0, min(clips.count - 1, selection + delta))

@@ -54,6 +54,10 @@ The clipboard is put back as it was, and the fixed text is never saved as a clip
 
 ⌘E in the panel turns the preview of a text clip into an editor: ⌘↩ saves, esc cancels, ↩ types a new line. The edited text is a new clip that keeps the pin, the name and the template flag (a clip's text never changes, see [SYNC.md](protocol/SYNC.md)); the old one is deleted after the undo window, so ⌘Z right after brings it back. Secrets, one-time codes, pictures and files can't be edited. A text that now looks like a password is stored as one, after the editor has said so.
 
+### Drag a clip out
+
+Drag a row of the panel onto another app or the Finder: text lands as text, files as files, a picture as a picture or, where a file is wanted, as a file named `Kopumi <date>`. A drop counts as a use and closes the panel. Secrets, one-time codes and pictures that aren't downloaded yet can't be dragged.
+
 ### Saved searches
 
 ⌘D in the panel saves the current search (filters and words) under a name, up to nine, on this Mac only. With nothing typed they are listed under the search field: ⌃1–9 or a click opens one, the same key again clears it, a right-click deletes it. If macOS uses ⌃1–9 to switch desktops (System Settings → Keyboard → Keyboard Shortcuts → Mission Control), it takes those keys first.

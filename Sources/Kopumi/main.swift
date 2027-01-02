@@ -55,6 +55,7 @@ if CommandLine.arguments.contains("--check") {
       try await checkUserActionsFlow()  // T44
       try await checkEditor()  // A3 (EditChecks.swift)
       try await checkNameField()  // A4 (SavedSearchChecks.swift)
+      try await checkDragFlow()  // A7 (DragChecks.swift)
       try await checkAgentServer()  // T45
       try await checkReadiness()  // T35 (ReadinessChecks.swift)
       exit(0)

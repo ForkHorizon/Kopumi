@@ -288,6 +288,7 @@ struct PanelView: View {
                     ? armedLabel : model.pickLabel(c.id),
                   why: model.why(c)
                 )
+                .draggedOut(c.id, model)  // A7
                 .hoverTracked(c.id, model)
                 .onTapGesture(count: 2) { model.paste(i) }
                 .onTapGesture {
